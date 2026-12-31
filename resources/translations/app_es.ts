@@ -2,589 +2,966 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="es_ES">
 <context>
-    <name>AboutDialog</name>
+    <name>AppWindow</name>
     <message>
-        <location filename="../../source/macos/AboutDialog.cpp" line="19"/>
-        <source>About SpeedyNote</source>
-        <translation>Acerca de SpeedyNote</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="424"/>
+        <source>SpeedyNote can&apos;t draw its window.</source>
+        <translation type="unfinished">SpeedyNote no puede dibujar su ventana.</translation>
     </message>
     <message>
-        <location filename="../../source/macos/AboutDialog.cpp" line="50"/>
-        <source>SpeedyNote</source>
-        <translation type="unfinished">SpeedyNote</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="425"/>
+        <source>The graphics driver may be missing or too old, or graphics may be turned off in a remote or virtual computer. Your notebooks are safe.</source>
+        <translation type="unfinished">Puede que falte el controlador gráfico o que sea demasiado antiguo, o que los gráficos estén desactivados en un equipo remoto o virtual. Sus cuadernos están a salvo.</translation>
     </message>
     <message>
-        <location filename="../../source/macos/AboutDialog.cpp" line="57"/>
-        <source>Version %1</source>
-        <translation type="unfinished">Versión %1</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="471"/>
+        <source>Drawing without the GPU</source>
+        <translation type="unfinished">Dibujando sin la GPU</translation>
     </message>
     <message>
-        <location filename="../../source/macos/AboutDialog.cpp" line="65"/>
-        <source>A fast and intuitive note-taking application with PDF annotation support</source>
-        <translation type="unfinished">Una aplicación de toma de notas rápida e intuitiva con soporte para anotación de PDF</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="472"/>
+        <source>SpeedyNote ended unexpectedly last time, just as it began to draw with the graphics processor (GPU). It now uses the main processor (CPU) instead, which works everywhere but can be slower.
+
+The GPU can be tried again in Settings, About.</source>
+        <translation type="unfinished">La última vez, SpeedyNote se cerró inesperadamente justo cuando empezaba a dibujar con el procesador gráfico (GPU). Ahora usa el procesador principal (CPU), que funciona en cualquier equipo, pero puede ser más lento.
+
+Puede volver a probar la GPU en Ajustes, Acerca de.</translation>
     </message>
     <message>
-        <location filename="../../source/macos/AboutDialog.cpp" line="75"/>
-        <source>Developed by GitHub @alpha-liu-01 and various contributors</source>
-        <translation type="unfinished">Desarrollado por @alpha-liu-01 en GitHub y varios colaboradores</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="477"/>
+        <source>Getting the file</source>
+        <translation type="unfinished">Obteniendo el archivo</translation>
     </message>
     <message>
-        <location filename="../../source/macos/AboutDialog.cpp" line="84"/>
-        <source>© 2026 SpeedyNote. All rights reserved.</source>
-        <translation type="unfinished">© 2026 SpeedyNote. Todos los derechos reservados.</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="481"/>
+        <source>The file can&apos;t be opened</source>
+        <translation type="unfinished">No se puede abrir el archivo</translation>
     </message>
     <message>
-        <location filename="../../source/macos/AboutDialog.cpp" line="91"/>
-        <source>Built with Qt %1</source>
-        <translation type="unfinished">Creado con Qt %1</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="481"/>
+        <source>The other app didn&apos;t give it to SpeedyNote.</source>
+        <translation type="unfinished">La otra aplicación no entregó el archivo a SpeedyNote.</translation>
     </message>
     <message>
-        <location filename="../../source/macos/AboutDialog.cpp" line="100"/>
-        <source>Close</source>
-        <translation>Cerrar</translation>
-    </message>
-</context>
-<context>
-    <name>BatchExportDialog</name>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="37"/>
-        <source>Share Notebook</source>
-        <translation type="unfinished">Compartir cuaderno</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="828"/>
+        <source>Do you want to write with a finger? Two fingers move the page then.</source>
+        <translation type="unfinished">¿Quiere escribir con el dedo? Entonces, dos dedos moverán la página.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="38"/>
-        <source>Share Notebooks</source>
-        <translation>Compartir cuadernos</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="828"/>
+        <source>Write</source>
+        <translation type="unfinished">Escribir</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="41"/>
-        <source>Export Notebook</source>
-        <translation type="unfinished">Exportar cuaderno</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="840"/>
+        <source>A pen is here: one finger moves the page again.</source>
+        <translation type="unfinished">Hay un lápiz: un dedo vuelve a mover la página.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="42"/>
-        <source>Export Notebooks</source>
-        <translation>Exportar cuadernos</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="840"/>
+        <source>Keep writing with it</source>
+        <translation type="unfinished">Seguir escribiendo con él</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="94"/>
-        <source>Choose how to share the selected notebook(s).</source>
-        <translation>Elija cómo compartir el cuaderno o los cuadernos seleccionados.</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1018"/>
+        <source>This can&apos;t be opened</source>
+        <translation type="unfinished">No se puede abrir esto</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="95"/>
-        <source>Share the selected notebook(s) as a notebook package.</source>
-        <translation>Compartir el bloc o los blocs de notas seleccionados como un paquete de bloc de notas.</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1033"/>
+        <source>Pages recovered</source>
+        <translation type="unfinished">Páginas recuperadas</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1034"/>
+        <source>SpeedyNote was closed unexpectedly before this notebook was saved. %n page(s) were recovered and added at the end.</source>
+        <translation type="unfinished">
+            <numerusform>SpeedyNote se cerró inesperadamente antes de guardar este cuaderno. Se ha recuperado %n página y se ha añadido al final.</numerusform>
+            <numerusform>SpeedyNote se cerró inesperadamente antes de guardar este cuaderno. Se han recuperado %n páginas y se han añadido al final.</numerusform>
+        </translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="98"/>
-        <source>Choose an export format and configure its options.</source>
-        <translation>Elija un formato de exportación y configure sus opciones.</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1038"/>
+        <source>Also changed by SpeedyNote 1.x</source>
+        <translation type="unfinished">También modificado por SpeedyNote 1.x</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="99"/>
-        <source>Export the selected notebook(s) as a notebook package.</source>
-        <translation>Exportar el bloc o los blocs de notas seleccionados como un paquete de bloc de notas.</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1039"/>
+        <source>An older SpeedyNote has saved into this notebook after it was changed to the new format. What it changed on pages is here. Its list of pages was kept in the folder of the notebook as
+%1
+
+Please use SpeedyNote 2 for this notebook on all your devices.</source>
+        <translation type="unfinished">Un SpeedyNote anterior ha guardado en este cuaderno después de que se convirtiera al nuevo formato. Lo que cambió en las páginas está aquí. Su lista de páginas se guardó en la carpeta del cuaderno como
+%1
+
+Use SpeedyNote 2 para este cuaderno en todos sus dispositivos.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="112"/>
-        <source>PDF</source>
-        <translation type="unfinished">PDF</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1061"/>
+        <source>&quot;%1&quot; is being moved. It can be opened when that is done.</source>
+        <translation type="unfinished">“%1” se está moviendo. Podrá abrirse cuando termine.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="113"/>
-        <source>Notebook Package (.snbx)</source>
-        <translation>Paquete de cuadernos (.snbx)</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1072"/>
+        <source>Not found</source>
+        <translation type="unfinished">No encontrado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="128"/>
-        <source>Cancel</source>
-        <translation type="unfinished">Cancelar</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1072"/>
+        <source>There is no notebook here any more:
+%1</source>
+        <translation type="unfinished">Ya no hay ningún cuaderno aquí:
+%1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="136"/>
-        <source>Share</source>
-        <translation type="unfinished">Compartir</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1073"/>
+        <source>Remove from the list</source>
+        <translation type="unfinished">Quitar de la lista</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="138"/>
-        <source>Export</source>
-        <translation type="unfinished">Exportar</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1073"/>
+        <source>Keep</source>
+        <translation type="unfinished">Conservar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="165"/>
-        <source>Export paged notebooks as PDF documents.</source>
-        <translation>Exportar cuadernos paginados como documentos PDF.</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1086"/>
+        <source>You have written on this PDF before, in &quot;%1&quot;</source>
+        <translation type="unfinished">Ya ha escrito antes en este PDF, en “%1”</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="178"/>
-        <source>1 edgeless notebook will be skipped because it cannot be exported to PDF.</source>
-        <translation>Se omitirá 1 cuaderno infinito porque no se puede exportar a PDF.</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1086"/>
+        <source>Start a new one</source>
+        <translation type="unfinished">Empezar uno nuevo</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="179"/>
-        <source>%1 edgeless notebooks will be skipped because they cannot be exported to PDF.</source>
-        <translation>Se omitirán %1 cuadernos infinitos porque no se pueden exportar a PDF.</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1249"/>
+        <source>Write on a PDF</source>
+        <translation type="unfinished">Escribir en un PDF</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="187"/>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="315"/>
-        <source>Output Folder</source>
-        <translation type="unfinished">Carpeta de salida</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1515"/>
+        <source>Pen removed</source>
+        <translation type="unfinished">Bolígrafo quitado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="190"/>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="318"/>
-        <source>Select output folder...</source>
-        <translation type="unfinished">Seleccionar carpeta de salida...</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1533"/>
+        <source>Pens at the Edge, or Tabs and Tray</source>
+        <translation type="unfinished">Bolígrafos en el borde, o pestañas y barra de herramientas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="195"/>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="323"/>
-        <source>Browse...</source>
-        <translation type="unfinished">Examinar...</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1533"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="362"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="373"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="420"/>
+        <location filename="../../source/quick/ui/AppWindowPanes.cpp" line="711"/>
+        <location filename="../../source/quick/ui/AppWindowPanes.cpp" line="713"/>
+        <source>View</source>
+        <translation type="unfinished">Vista</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="203"/>
-        <source>Exported PDFs will be sent to the system share sheet.</source>
-        <translation>Los PDF exportados se enviarán a la hoja de compartir del sistema.</translation>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1534"/>
+        <source>Straight Lines</source>
+        <translation type="unfinished">Líneas rectas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="208"/>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1534"/>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1539"/>
+        <source>Tools</source>
+        <translation type="unfinished">Herramientas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1539"/>
+        <source>Finished Pen %1</source>
+        <translation type="unfinished">Bolígrafo %1 terminado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1609"/>
+        <source>New Folder</source>
+        <translation type="unfinished">Nueva carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1615"/>
+        <source>Rename</source>
+        <translation type="unfinished">Cambiar nombre</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1622"/>
+        <source>Move to Folder</source>
+        <translation type="unfinished">Mover a carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1623"/>
+        <source>Marks</source>
+        <translation type="unfinished">Etiquetas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1624"/>
+        <source>Duplicate</source>
+        <translation type="unfinished">Duplicar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1625"/>
+        <source>Delete Notebook</source>
+        <translation type="unfinished">Eliminar cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindow.cpp" line="1628"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="379"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="381"/>
+        <source>File</source>
+        <translation type="unfinished">Archivo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="105"/>
+        <source>Nothing was copied</source>
+        <translation type="unfinished">No se copió nada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="106"/>
+        <source>&quot;%1&quot; is a canvas and has no pages.</source>
+        <translation type="unfinished">“%1” es un lienzo y no tiene páginas.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="107"/>
+        <source>&quot;%1&quot; can only be read.</source>
+        <translation type="unfinished">“%1” solo se puede leer.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="123"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="387"/>
+        <source>There is nothing in this notebook yet.</source>
+        <translation type="unfinished">Este cuaderno aún no tiene nada.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="149"/>
+        <source>Changing the paper of all pages</source>
+        <translation type="unfinished">Cambiando el papel de todas las páginas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="180"/>
+        <source>Restoring the earlier version</source>
+        <translation type="unfinished">Restaurando la versión anterior</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="192"/>
+        <source>Not restored</source>
+        <translation type="unfinished">No restaurado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="192"/>
+        <source>This version could not be restored. The notebook is as it was.</source>
+        <translation type="unfinished">No se pudo restaurar esta versión. El cuaderno sigue como estaba.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="200"/>
+        <source>Restored. What was there before is in the history.</source>
+        <translation type="unfinished">Restaurado. Lo que había antes está en el historial.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="223"/>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="417"/>
+        <source>Save without a copy</source>
+        <translation type="unfinished">Guardar sin copia</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="225"/>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="150"/>
+        <source>Save somewhere else</source>
+        <translation type="unfinished">Guardar en otro lugar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="226"/>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="167"/>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="327"/>
+        <source>Name of the notebook</source>
+        <translation type="unfinished">Nombre del cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="231"/>
+        <source>Save a copy</source>
+        <translation type="unfinished">Guardar una copia</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="235"/>
+        <source>Only for reading: this notebook needs a newer SpeedyNote.</source>
+        <translation type="unfinished">Solo lectura: este cuaderno necesita una versión más reciente de SpeedyNote.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="238"/>
+        <source>Only for reading: this copy is kept for SpeedyNote 1.x.</source>
+        <translation type="unfinished">Solo lectura: esta copia se conserva para SpeedyNote 1.x.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="241"/>
+        <source>Only for reading: SpeedyNote may not write to this folder.</source>
+        <translation type="unfinished">Solo lectura: es posible que SpeedyNote no pueda escribir en esta carpeta.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="247"/>
+        <source>This notebook was changed on another device, too. Both changes are here.</source>
+        <translation type="unfinished">Este cuaderno también se cambió en otro dispositivo. Los dos cambios están aquí.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="247"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="276"/>
+        <source>History</source>
+        <translation type="unfinished">Historial</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="251"/>
+        <source>Where is it?</source>
+        <translation type="unfinished">¿Dónde está?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="295"/>
+        <source>Reading the handwriting</source>
+        <translation type="unfinished">Leyendo la escritura a mano</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="305"/>
+        <source>Handwriting found on %n page(s).</source>
+        <translation type="unfinished">
+            <numerusform>Escritura a mano encontrada en %n página.</numerusform>
+            <numerusform>Escritura a mano encontrada en %n páginas.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="306"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="310"/>
+        <source>No handwriting was recognized.</source>
+        <translation type="unfinished">No se ha reconocido escritura a mano.</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="308"/>
+        <source>%n word(s) recognized.</source>
+        <translation type="unfinished">
+            <numerusform>Se ha reconocido %n palabra.</numerusform>
+            <numerusform>Se han reconocido %n palabras.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="313"/>
+        <source>The handwriting could not be read: %1</source>
+        <translation type="unfinished">No se pudo leer la escritura a mano: %1</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="314"/>
+        <source>%n page(s) could not be read: %1</source>
+        <translation type="unfinished">
+            <numerusform>No se pudo leer %n página: %1</numerusform>
+            <numerusform>No se pudieron leer %n páginas: %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="318"/>
+        <source>Search finds it.</source>
+        <translation type="unfinished">La búsqueda lo encuentra.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="318"/>
+        <source>Show text</source>
+        <translation type="unfinished">Mostrar texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="346"/>
         <source>Pages</source>
         <translation type="unfinished">Páginas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="210"/>
-        <source>All pages</source>
-        <translation type="unfinished">Todas las páginas</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="350"/>
+        <source>Add Pages of a PDF</source>
+        <translation type="unfinished">Añadir páginas de un PDF</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="214"/>
-        <source>Page range:</source>
-        <translation type="unfinished">Rango de páginas:</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="352"/>
+        <source>Duplicate Page</source>
+        <translation type="unfinished">Duplicar página</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="217"/>
-        <source>e.g., 1-10, 15, 20-30</source>
-        <translation type="unfinished">p. ej., 1-10, 15, 20-30</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="354"/>
+        <source>Copy Pages to Another Notebook</source>
+        <translation type="unfinished">Copiar páginas a otro cuaderno</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="223"/>
-        <source>Page range applies to all notebooks</source>
-        <translation type="unfinished">El rango de páginas se aplica a todos los cuadernos</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="356"/>
+        <source>Move Pages</source>
+        <translation type="unfinished">Mover páginas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="234"/>
-        <source>Quality</source>
-        <translation type="unfinished">Calidad</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="358"/>
+        <source>Choose Pages</source>
+        <translation type="unfinished">Elegir páginas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="237"/>
-        <source>96 DPI (Screen)</source>
-        <translation type="unfinished">96 DPI (Pantalla)</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="360"/>
+        <source>Bookmark</source>
+        <translation type="unfinished">Marcador</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="238"/>
-        <source>150 DPI (Standard)</source>
-        <translation type="unfinished">150 DPI (Estándar)</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="362"/>
+        <source>Page Overview</source>
+        <translation type="unfinished">Vista general de páginas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="239"/>
-        <source>300 DPI (Print)</source>
-        <translation type="unfinished">300 DPI (Impresión)</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="373"/>
+        <source>Page Layout</source>
+        <translation type="unfinished">Diseño de página</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="240"/>
-        <source>Custom:</source>
-        <translation type="unfinished">Personalizado:</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="379"/>
+        <source>Notebook Settings</source>
+        <translation type="unfinished">Ajustes del cuaderno</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="254"/>
-        <source> DPI</source>
-        <translation type="unfinished">DPI</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="381"/>
+        <source>PDFs of the Notebook</source>
+        <translation type="unfinished">PDF del cuaderno</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="263"/>
-        <source>Options</source>
-        <translation type="unfinished">Opciones</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="383"/>
+        <source>Handwriting</source>
+        <translation type="unfinished">Escritura a mano</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="266"/>
-        <source>Annotations only (blank background)</source>
-        <translation type="unfinished">Solo anotaciones (fondo en blanco)</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="383"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="466"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="471"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="501"/>
+        <source>OCR</source>
+        <translation type="unfinished">OCR</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="268"/>
-        <source>Render PDF background in dark mode</source>
-        <translation type="unfinished">Renderizar fondo PDF en modo oscuro</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="420"/>
+        <source>Layers</source>
+        <translation type="unfinished">Capas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="270"/>
-        <source>Darken light-coloured strokes for printing</source>
-        <translation type="unfinished">Oscurecer trazos de color claro para imprimir</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="426"/>
+        <source>Picture Keeps Its Shape</source>
+        <translation type="unfinished">La imagen conserva su forma</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="272"/>
-        <source>Include PDF metadata</source>
-        <translation type="unfinished">Incluir metadatos del PDF</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="426"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="431"/>
+        <source>Objects</source>
+        <translation type="unfinished">Objetos</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="274"/>
-        <source>Include bookmarks/outline</source>
-        <translation type="unfinished">Incluir marcadores/esquema</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="431"/>
+        <source>Edit the Selected Text</source>
+        <translation type="unfinished">Editar el texto seleccionado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="308"/>
-        <source>Export notebook packages for backup, sharing, or transfer to another device.</source>
-        <translation>Exportar paquetes de cuadernos para copia de seguridad, compartir o transferir a otro dispositivo.</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="437"/>
+        <source>New Note or Link</source>
+        <translation type="unfinished">Nueva nota o enlace</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="331"/>
-        <source>Exported packages will be sent to the system share sheet.</source>
-        <translation>Los paquetes exportados se enviarán a la hoja de compartir del sistema.</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="437"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="442"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="446"/>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="458"/>
+        <source>Annotations</source>
+        <translation type="unfinished">Anotaciones</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="337"/>
-        <source>Include PDF copy in package</source>
-        <translation type="unfinished">Incluir copia en PDF en el paquete</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="442"/>
+        <source>Open Thing %1 of the Annotation</source>
+        <translation type="unfinished">Abrir elemento %1 de la anotación</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="339"/>
-        <source>Embed the source PDF content so the package remains portable.</source>
-        <translation>Incrustar el contenido del PDF de origen para que el paquete siga siendo portátil.</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="446"/>
+        <source>Make the Highlight Larger or Smaller</source>
+        <translation type="unfinished">Agrandar o reducir el resaltado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchExportDialog.cpp" line="470"/>
-        <source>Select Output Folder</source>
-        <translation type="unfinished">Seleccionar carpeta de salida</translation>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="457"/>
+        <source>Highlight as Colour</source>
+        <translation type="unfinished">Resaltar con color</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="457"/>
+        <source>Highlight as a Line</source>
+        <translation type="unfinished">Resaltar con línea</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="457"/>
+        <source>Highlight as Dots</source>
+        <translation type="unfinished">Resaltar con puntos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="466"/>
+        <source>Lock This Text</source>
+        <translation type="unfinished">Bloquear este texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="471"/>
+        <source>Turn Into a Text Box</source>
+        <translation type="unfinished">Convertir en cuadro de texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="475"/>
+        <source>Now it is a text box. Its handwriting won&apos;t be read again.</source>
+        <translation type="unfinished">Ahora es un cuadro de texto. Su escritura a mano ya no se volverá a leer.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="489"/>
+        <source>There is no handwriting recognition on this device.</source>
+        <translation type="unfinished">Este dispositivo no tiene reconocimiento de escritura a mano.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="501"/>
+        <source>Lock Recognized Text</source>
+        <translation type="unfinished">Bloquear texto reconocido</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="530"/>
+        <source>Go to page</source>
+        <translation type="unfinished">Ir a la página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="530"/>
+        <source>From 1 to %1</source>
+        <translation type="unfinished">Del 1 al %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowNotebook.cpp" line="539"/>
+        <source>There is no such page.</source>
+        <translation type="unfinished">No existe esa página.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowPanes.cpp" line="672"/>
+        <source>Copy before page 1</source>
+        <translation type="unfinished">Copiar antes de la página 1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowPanes.cpp" line="672"/>
+        <source>Copy after page %1</source>
+        <translation type="unfinished">Copiar después de la página %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowPanes.cpp" line="703"/>
+        <source>The window is too small for two.</source>
+        <translation type="unfinished">La ventana es demasiado pequeña para dos.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowPanes.cpp" line="711"/>
+        <source>Show the Notebook a Second Time</source>
+        <translation type="unfinished">Mostrar el cuaderno por segunda vez</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowPanes.cpp" line="713"/>
+        <source>Side by Side, or on Top of Each Other</source>
+        <translation type="unfinished">Lado a lado, o uno encima de otro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="101"/>
+        <source>Save &quot;%1&quot;?</source>
+        <translation type="unfinished">¿Guardar “%1”?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="101"/>
+        <source>It has changes that are not saved.</source>
+        <translation type="unfinished">Tiene cambios sin guardar.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="102"/>
+        <source>Save</source>
+        <translation type="unfinished">Guardar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="102"/>
+        <source>Don&apos;t save</source>
+        <translation type="unfinished">No guardar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="134"/>
+        <source>&quot;%1&quot; stays open</source>
+        <translation type="unfinished">“%1” sigue abierto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="135"/>
+        <source>Pages from other PDFs could not be put into the notebook. Look at them in the settings of the notebook.</source>
+        <translation type="unfinished">No se pudieron incluir en el cuaderno las páginas de otros PDF. Véalas en los ajustes del cuaderno.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="148"/>
+        <source>Keep it open</source>
+        <translation type="unfinished">Mantener abierto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="148"/>
+        <source>Close without saving</source>
+        <translation type="unfinished">Cerrar sin guardar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="153"/>
+        <location filename="../../source/quick/ui/AppWindowShelf.cpp" line="67"/>
+        <source>&quot;%1&quot; is not saved</source>
+        <translation type="unfinished">“%1” no está guardado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="155"/>
+        <source>If you close it now, the changes since the last save are lost.</source>
+        <translation type="unfinished">Si lo cierra ahora, se perderán los cambios desde el último guardado.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="270"/>
+        <source>There is a notebook with this name already.</source>
+        <translation type="unfinished">Ya hay un cuaderno con este nombre.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="277"/>
+        <source>Notebooks (*.snb)</source>
+        <translation type="unfinished">Cuadernos (*.snb)</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="309"/>
+        <source>Not saved</source>
+        <translation type="unfinished">No guardado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="361"/>
+        <source>Keeping a copy of &quot;%1&quot; for SpeedyNote 1.x</source>
+        <translation type="unfinished">Conservando una copia de “%1” para SpeedyNote 1.x</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="409"/>
+        <source>No copy for SpeedyNote 1.x</source>
+        <translation type="unfinished">Ninguna copia para SpeedyNote 1.x</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="411"/>
+        <source>There is not enough space to keep a copy of &quot;%1&quot; as it is now. %2 more are needed.</source>
+        <translation type="unfinished">No hay espacio suficiente para conservar una copia de “%1” tal como está ahora. Faltan %2.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="413"/>
+        <source>A copy of &quot;%1&quot; as it is now could not be made.</source>
+        <translation type="unfinished">No se pudo crear una copia de “%1” tal como está ahora.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="415"/>
+        <source>Saving changes the notebook to the format of SpeedyNote 2. SpeedyNote 1.x can&apos;t open it afterwards. Your changes stay open until you have decided.</source>
+        <translation type="unfinished">Al guardar, el cuaderno pasa al formato de SpeedyNote 2. Después, SpeedyNote 1.x no podrá abrirlo. Sus cambios seguirán abiertos hasta que decida.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="417"/>
+        <source>Not now</source>
+        <translation type="unfinished">Ahora no</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="436"/>
+        <source>A copy that SpeedyNote 1.x can open is kept in the app for %1 days.</source>
+        <translation type="unfinished">Una copia que SpeedyNote 1.x puede abrir se conserva en la aplicación durante %1 días.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="437"/>
+        <source>A copy that SpeedyNote 1.x can open is in this folder until you delete it:
+%1</source>
+        <translation type="unfinished">Una copia que SpeedyNote 1.x puede abrir está en esta carpeta hasta que la borre:
+%1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="439"/>
+        <source>New notebook format</source>
+        <translation type="unfinished">Nuevo formato de cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="440"/>
+        <source>SpeedyNote 2 saves notebooks in a new format. SpeedyNote 1.x can&apos;t open &quot;%1&quot; any more.</source>
+        <translation type="unfinished">SpeedyNote 2 guarda los cuadernos en un formato nuevo. SpeedyNote 1.x ya no puede abrir “%1”.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowSaving.cpp" line="442"/>
+        <source>This happens with each older notebook when it is changed for the first time. You won&apos;t be told again.</source>
+        <translation type="unfinished">Esto ocurre con cada cuaderno antiguo la primera vez que se modifica. No se le volverá a avisar.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/AppWindowShelf.cpp" line="68"/>
+        <source>So nothing else was done.</source>
+        <translation type="unfinished">Así que no se hizo nada más.</translation>
     </message>
 </context>
 <context>
-    <name>BatchImportDialog</name>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="35"/>
-        <source>Import Notebooks</source>
-        <translation>Importar cuadernos</translation>
+    <name>Book</name>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Book.qml" line="60"/>
+        <source>%n day(s) left</source>
+        <translation type="unfinished">
+            <numerusform>Queda %n día</numerusform>
+            <numerusform>Quedan %n días</numerusform>
+        </translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="91"/>
-        <source>Select Notebooks to Import</source>
-        <translation>Seleccionar cuadernos a importar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="102"/>
-        <source>Add .snbx notebook packages to import. You can add individual files or scan a folder for notebooks.</source>
-        <translation>Añada paquetes de cuadernos .snbx para importar. Puede añadir archivos individuales o escanear una carpeta en busca de cuadernos.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="113"/>
-        <source>Files to Import</source>
-        <translation>Archivos a importar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="118"/>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="379"/>
-        <source>No files selected</source>
-        <translation>No hay archivos seleccionados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="134"/>
-        <source>Add Files...</source>
-        <translation>Añadir archivos...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="139"/>
-        <source>Add Folder...</source>
-        <translation>Añadir carpeta...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="146"/>
-        <source>Remove</source>
-        <translation>Eliminar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="154"/>
-        <source>Clear All</source>
-        <translation>Limpiar todo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="163"/>
-        <source>Import To</source>
-        <translation>Importar a</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="168"/>
-        <source>Choose destination folder...</source>
-        <translation>Elegir carpeta de destino...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="172"/>
-        <source>Browse...</source>
-        <translation>Examinar...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="185"/>
-        <source>Cancel</source>
-        <translation type="unfinished">Cancelar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="190"/>
-        <source>Import</source>
-        <translation>Importar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="217"/>
-        <source>Select Notebook Files</source>
-        <translation>Seleccionar archivos de cuaderno</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="219"/>
-        <source>SpeedyNote Packages (*.snbx);;All Files (*)</source>
-        <translation>Paquetes de SpeedyNote (*.snbx);;Todos los archivos (*)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="245"/>
-        <source>Select Folder to Scan</source>
-        <translation>Seleccionar carpeta a escanear</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="264"/>
-        <source>No Notebooks Found</source>
-        <translation>No se encontraron cuadernos</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="265"/>
-        <source>No .snbx notebook files were found in the selected folder.</source>
-        <translation>No se encontraron archivos de cuaderno .snbx en la carpeta seleccionada.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="301"/>
-        <source>Select Destination Folder</source>
-        <translation>Seleccionar carpeta de destino</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="369"/>
-        <source>1 file was already in the list and was skipped.</source>
-        <translation>1 archivo ya estaba en la lista y fue omitido.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="370"/>
-        <source>%1 files were already in the list and were skipped.</source>
-        <translation>%1 archivos ya estaban en la lista y fueron omitidos.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="371"/>
-        <source>Duplicates Skipped</source>
-        <translation>Duplicados omitidos</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="381"/>
-        <source>1 file selected</source>
-        <translation>1 archivo seleccionado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/BatchImportDialog.cpp" line="383"/>
-        <source>%1 files selected</source>
-        <translation>%1 archivos seleccionados</translation>
+        <location filename="../../source/quick/ui/Book.qml" line="87"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
     </message>
 </context>
 <context>
     <name>CLI</name>
     <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="65"/>
-        <source>No input files specified. Use &apos;speedynote export-pdf --help&apos; for usage.</source>
-        <translation>No se especificaron archivos de entrada. Use &apos;speedynote export-pdf --help&apos; para ver el uso.</translation>
-    </message>
-    <message>
         <location filename="../../source/cli/CliHandler.cpp" line="73"/>
-        <location filename="../../source/cli/CliHandler.cpp" line="185"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="200"/>
         <source>Output path required. Use -o or --output to specify destination.</source>
         <translation>Se requiere la ruta de salida. Use -o o --output para especificar el destino.</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="89"/>
-        <location filename="../../source/cli/CliHandler.cpp" line="201"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="93"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="220"/>
         <source>No valid notebooks found in the specified paths.</source>
         <translation>No se encontraron blocs de notas válidos en las rutas especificadas.</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="97"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="101"/>
         <source>Cannot export %1 notebooks to a single PDF file.
 Use a directory as output destination, e.g.: -o ~/PDFs/</source>
         <translation>No se pueden exportar %1 blocs de notas a un único archivo PDF.
 Use un directorio como destino de salida, p. ej.: -o ~/PDFs/</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="142"/>
-        <location filename="../../source/cli/CliHandler.cpp" line="235"/>
-        <location filename="../../source/cli/CliHandler.cpp" line="322"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="132"/>
+        <source>--canvas is auto, page or sheets, and --sheet-size is auto or A4 to A0.</source>
+        <translation type="unfinished">--canvas es auto, page o sheets, y --sheet-size es auto o de A4 a A0.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHandler.cpp" line="162"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="254"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="339"/>
         <source>Stopping due to --fail-fast flag.</source>
         <translation>Deteniendo debido al indicador --fail-fast.</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="177"/>
-        <source>No input files specified. Use &apos;speedynote export-snbx --help&apos; for usage.</source>
-        <translation>No se especificaron archivos de entrada. Use &apos;speedynote export-snbx --help&apos; para ver el uso.</translation>
-    </message>
-    <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="209"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="228"/>
         <source>Cannot export %1 notebooks to a single SNBX file.
 Use a directory as output destination, e.g.: -o ~/Backup/</source>
         <translation>No se pueden exportar %1 blocs de notas a un único archivo SNBX.
 Use un directorio como destino de salida, p. ej.: -o ~/Backup/</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="270"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="289"/>
         <source>No input files specified. Use &apos;speedynote import --help&apos; for usage.</source>
         <translation>No se especificaron archivos de entrada. Use &apos;speedynote import --help&apos; para ver el uso.</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="278"/>
-        <source>Destination directory required. Use -d or --dest to specify.</source>
-        <translation>Se requiere el directorio de destino. Use -d o --dest para especificarlo.</translation>
-    </message>
-    <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="289"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="306"/>
         <source>Destination must be a directory, not a file.</source>
         <translation>El destino debe ser un directorio, no un archivo.</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliHandler.cpp" line="298"/>
+        <location filename="../../source/cli/CliHandler.cpp" line="315"/>
         <source>No valid .snbx packages found in the specified paths.</source>
         <translation>No se encontraron paquetes .snbx válidos en las rutas especificadas.</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="101"/>
+        <location filename="../../source/cli/CliParser.cpp" line="111"/>
         <source>SpeedyNote - A fast note-taking application</source>
         <translation>SpeedyNote - Una aplicación rápida para tomar notas</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="113"/>
-        <location filename="../../source/cli/CliParser.cpp" line="188"/>
+        <location filename="../../source/cli/CliParser.cpp" line="123"/>
+        <location filename="../../source/cli/CliParser.cpp" line="210"/>
         <source>Notebook paths (.snb folders) or directories</source>
         <translation>Rutas de blocs de notas (carpetas .snb) o directorios</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="118"/>
-        <location filename="../../source/cli/CliParser.cpp" line="193"/>
+        <location filename="../../source/cli/CliParser.cpp" line="128"/>
+        <location filename="../../source/cli/CliParser.cpp" line="215"/>
         <source>Output file (single) or directory (batch)</source>
         <translation>Archivo de salida (único) o directorio (lote)</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="123"/>
+        <location filename="../../source/cli/CliParser.cpp" line="133"/>
         <source>Export DPI (default: 150)</source>
         <translation>DPI de exportación (predeterminado: 150)</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="129"/>
+        <location filename="../../source/cli/CliParser.cpp" line="139"/>
         <source>Page range, e.g., &quot;1-10,15,20-25&quot;</source>
         <translation>Rango de páginas, p. ej., &quot;1-10,15,20-25&quot;</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="134"/>
+        <location filename="../../source/cli/CliParser.cpp" line="144"/>
+        <source>Edgeless canvas: auto, page or sheets (default: auto)</source>
+        <translation type="unfinished">Lienzo sin bordes: auto, page o sheets (predeterminado: auto)</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="150"/>
+        <source>Edgeless canvas: size of the sheets, A4 to A0 (default: auto)</source>
+        <translation type="unfinished">Lienzo sin bordes: tamaño de las hojas, de A4 a A0 (predeterminado: auto)</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="156"/>
         <source>Don&apos;t preserve PDF metadata</source>
         <translation>No conservar los metadatos del PDF</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="138"/>
+        <location filename="../../source/cli/CliParser.cpp" line="160"/>
         <source>Don&apos;t preserve PDF outline/bookmarks</source>
         <translation>No conservar el esquema/marcadores del PDF</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="142"/>
+        <location filename="../../source/cli/CliParser.cpp" line="164"/>
         <source>Export strokes only (blank background)</source>
         <translation>Exportar solo trazos (fondo en blanco)</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="146"/>
+        <location filename="../../source/cli/CliParser.cpp" line="168"/>
         <source>Apply dark mode lightness inversion to PDF backgrounds</source>
         <translation>Aplicar inversión de luminosidad del modo oscuro a los fondos PDF</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="150"/>
+        <location filename="../../source/cli/CliParser.cpp" line="172"/>
         <source>Darken light-coloured strokes for printing</source>
         <translation>Oscurecer trazos de color claro para imprimir</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="154"/>
+        <location filename="../../source/cli/CliParser.cpp" line="176"/>
         <source>Bypass image-region detection and invert entire page</source>
         <translation>Omitir la detección de regiones de imagen e invertir toda la página</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="158"/>
-        <location filename="../../source/cli/CliParser.cpp" line="202"/>
+        <location filename="../../source/cli/CliParser.cpp" line="180"/>
+        <location filename="../../source/cli/CliParser.cpp" line="224"/>
         <source>Overwrite existing output files</source>
         <translation>Sobrescribir archivos de salida existentes</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="162"/>
-        <location filename="../../source/cli/CliParser.cpp" line="206"/>
-        <location filename="../../source/cli/CliParser.cpp" line="250"/>
+        <location filename="../../source/cli/CliParser.cpp" line="184"/>
+        <location filename="../../source/cli/CliParser.cpp" line="228"/>
+        <location filename="../../source/cli/CliParser.cpp" line="342"/>
         <source>Search input directories recursively</source>
         <translation>Buscar directorios de entrada de forma recursiva</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="166"/>
-        <location filename="../../source/cli/CliParser.cpp" line="210"/>
+        <location filename="../../source/cli/CliParser.cpp" line="188"/>
+        <location filename="../../source/cli/CliParser.cpp" line="232"/>
         <source>Find bundles without .snb extension</source>
         <translation>Buscar paquetes sin la extensión .snb</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="170"/>
-        <location filename="../../source/cli/CliParser.cpp" line="214"/>
-        <location filename="../../source/cli/CliParser.cpp" line="254"/>
+        <location filename="../../source/cli/CliParser.cpp" line="192"/>
+        <location filename="../../source/cli/CliParser.cpp" line="236"/>
+        <location filename="../../source/cli/CliParser.cpp" line="346"/>
         <source>Stop on first error</source>
         <translation>Detenerse ante el primer error</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="174"/>
-        <location filename="../../source/cli/CliParser.cpp" line="218"/>
-        <location filename="../../source/cli/CliParser.cpp" line="258"/>
+        <location filename="../../source/cli/CliParser.cpp" line="196"/>
+        <location filename="../../source/cli/CliParser.cpp" line="240"/>
+        <location filename="../../source/cli/CliParser.cpp" line="350"/>
         <source>Show detailed progress</source>
         <translation>Mostrar progreso detallado</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="178"/>
-        <location filename="../../source/cli/CliParser.cpp" line="222"/>
-        <location filename="../../source/cli/CliParser.cpp" line="262"/>
+        <location filename="../../source/cli/CliParser.cpp" line="200"/>
+        <location filename="../../source/cli/CliParser.cpp" line="244"/>
+        <location filename="../../source/cli/CliParser.cpp" line="269"/>
+        <location filename="../../source/cli/CliParser.cpp" line="318"/>
+        <location filename="../../source/cli/CliParser.cpp" line="354"/>
         <source>Output results as JSON</source>
         <translation>Generar resultados como JSON</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="182"/>
-        <location filename="../../source/cli/CliParser.cpp" line="226"/>
-        <location filename="../../source/cli/CliParser.cpp" line="266"/>
+        <location filename="../../source/cli/CliParser.cpp" line="204"/>
+        <location filename="../../source/cli/CliParser.cpp" line="248"/>
+        <location filename="../../source/cli/CliParser.cpp" line="358"/>
         <source>Preview without creating files</source>
         <translation>Previsualizar sin crear archivos</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="198"/>
+        <location filename="../../source/cli/CliParser.cpp" line="220"/>
         <source>Don&apos;t embed source PDF in package</source>
         <translation>No incrustar el PDF de origen en el paquete</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="232"/>
+        <location filename="../../source/cli/CliParser.cpp" line="254"/>
+        <source>The notebook (.snb folder)</source>
+        <translation type="unfinished">El cuaderno (carpeta .snb)</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="259"/>
+        <source>Only this page: its number, or its id if it was deleted</source>
+        <translation type="unfinished">Solo esta página: su número, o su id si se ha borrado</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="264"/>
+        <source>Go back to the version of this time, as in the list</source>
+        <translation type="unfinished">Volver a la versión de este momento, como en la lista</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="274"/>
+        <source>Folders with notebooks, or single notebooks</source>
+        <translation type="unfinished">Carpetas con cuadernos, o cuadernos sueltos</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="279"/>
+        <source>The address of a folder on a WebDAV server</source>
+        <translation type="unfinished">La dirección de una carpeta en un servidor WebDAV</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="284"/>
+        <source>Your name on the server</source>
+        <translation type="unfinished">Su nombre en el servidor</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="289"/>
+        <source>A file with the password, that only you can read</source>
+        <translation type="unfinished">Un archivo con la contraseña, que solo usted puede leer</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="294"/>
+        <source>Get back notebooks that were deleted on one side</source>
+        <translation type="unfinished">Recuperar cuadernos borrados en un lado</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="298"/>
+        <source>Bring together a notebook that is there more than once</source>
+        <translation type="unfinished">Unir un cuaderno que está presente más de una vez</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="302"/>
+        <source>Show notebooks that are new on this device in the launcher</source>
+        <translation type="unfinished">Mostrar en el lanzador los cuadernos nuevos en este dispositivo</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="306"/>
+        <source>Also send the password without encryption</source>
+        <translation type="unfinished">Enviar también la contraseña sin cifrar</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="310"/>
+        <source>Only say what would be done</source>
+        <translation type="unfinished">Indicar solo lo que se haría</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="314"/>
+        <source>Name all notebooks</source>
+        <translation type="unfinished">Nombrar todos los cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="324"/>
         <source>SNBX package files or directories</source>
         <translation>Archivos o directorios de paquetes SNBX</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="237"/>
+        <location filename="../../source/cli/CliParser.cpp" line="329"/>
         <source>Destination directory for notebooks</source>
         <translation>Directorio de destino para los cuadernos</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="242"/>
+        <location filename="../../source/cli/CliParser.cpp" line="334"/>
         <source>Overwrite existing notebooks</source>
         <translation>Sobrescribir cuadernos existentes</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="246"/>
+        <location filename="../../source/cli/CliParser.cpp" line="338"/>
         <source>Add imported notebooks to the launcher timeline</source>
         <translation>Añadir cuadernos importados a la línea de tiempo del lanzador</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="285"/>
+        <location filename="../../source/cli/CliParser.cpp" line="377"/>
         <source>Usage: speedynote [command] [options] [files...]
 
 SpeedyNote - A fast note-taking application with PDF annotation support.
@@ -594,6 +971,8 @@ COMMANDS:
   export-pdf      Export notebooks to PDF format
   export-snbx     Export notebooks to .snbx packages (portable backup)
   import          Import .snbx packages as notebooks
+  history         List or restore earlier versions of a notebook
+  sync            Merge conflict files, and sync with a WebDAV server
   (no command)    Launch GUI application
 
 GLOBAL OPTIONS:
@@ -627,56 +1006,61 @@ EXIT CODES:
 
 Run &apos;speedynote &lt;command&gt; --help&apos; for command-specific options.
 </source>
-        <translation>Uso: speedynote [comando] [opciones] [archivos...]
+        <translation type="unfinished">Uso: speedynote [command] [options] [files...]
 
-SpeedyNote - Una aplicación rápida para tomar notas con soporte para anotaciones en PDF.
-Incluye una potente CLI para operaciones por lotes, scripting y automatización.
+SpeedyNote - Una aplicación rápida para tomar notas, con compatibilidad con anotaciones en PDF.
+Incluye una CLI potente para operaciones por lotes, scripts y automatización.
 
 COMANDOS:
-  export-pdf      Exportar cuadernos a formato PDF
+  export-pdf      Exportar cuadernos al formato PDF
   export-snbx     Exportar cuadernos a paquetes .snbx (copia de seguridad portátil)
   import          Importar paquetes .snbx como cuadernos
-  (sin comando)   Iniciar la aplicación GUI
+  history         Listar o restaurar versiones anteriores de un cuaderno
+  sync            Combinar archivos de conflicto y sincronizar con un servidor WebDAV
+  (sin comando)   Iniciar la aplicación con interfaz gráfica
 
-OPCIONES GLOBALES:
+OPCIONES GENERALES:
   -h, --help      Mostrar este mensaje de ayuda
-  -v, --version   Mostrar información de versión
+  -v, --version   Mostrar información de la versión
 
 OPCIONES COMUNES (funcionan con todos los comandos):
-  --verbose       Mostrar progreso detallado
-  --json          Generar resultados como JSON (para scripting)
-  --fail-fast     Detenerse ante el primer error
+  --verbose       Mostrar el progreso detallado
+  --json          Mostrar los resultados en JSON (para scripts)
+  --fail-fast     Detenerse al primer error
   --dry-run       Previsualizar sin crear archivos
-  --recursive     Buscar directorios de forma recursiva
-  --overwrite     Sobrescribir archivos existentes
+  --recursive     Buscar en los directorios de forma recursiva
+  --overwrite     Sobrescribir los archivos existentes
 
 INICIO RÁPIDO:
   # Exportar todos los cuadernos a PDF
   speedynote export-pdf ~/Notes/ -o ~/PDFs/
 
-  # Copia de seguridad de cuadernos a paquetes .snbx
+  # Hacer copia de seguridad de los cuadernos en paquetes .snbx
   speedynote export-snbx ~/Notes/ -o ~/Backup/
 
   # Importar paquetes .snbx
   speedynote import ~/Downloads/*.snbx -d ~/Notes/
 
 CÓDIGOS DE SALIDA:
-  0   Todas las operaciones tuvieron éxito
-  1   Algunos archivos fallaron o fueron omitidos
+  0   Todas las operaciones se completaron
+  1   Algunos archivos fallaron o se omitieron
   2   Todos los archivos fallaron
   3   Argumentos no válidos
   5   Cancelado (Ctrl+C)
 
-Ejecute &apos;speedynote &lt;comando&gt; --help&apos; para ver opciones específicas del comando.</translation>
+Ejecute &apos;speedynote &lt;command&gt; --help&apos; para ver las opciones de cada comando.
+</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="329"/>
-        <source>Usage: speedynote export-pdf [OPTIONS] &lt;input&gt;... -o &lt;output&gt;
+        <location filename="../../source/cli/CliParser.cpp" line="423"/>
+        <source>Usage: speedynote export-pdf [OPTIONS] [input]... -o &lt;output&gt;
 
 Export notebooks to PDF format.
 
 ARGUMENTS:
-  &lt;input&gt;...              Notebook paths (.snb folders) or directories
+  [input]...              Notebook paths (.snb folders) or directories. A notebook in
+                          the notes folder can be named as it is there: Physics/Optics.
+                          Without any: all notebooks in the notes folder
 
 OUTPUT OPTIONS:
   -o, --output &lt;path&gt;     Output file (single) or directory (batch) [required]
@@ -686,6 +1070,9 @@ EXPORT OPTIONS:
   --dpi &lt;N&gt;               Export resolution (default: 150)
                           Common values: 96 (screen), 150 (draft), 300 (print)
   --pages &lt;RANGE&gt;         Page range, e.g., &quot;1-10,15,20-25&quot;
+  --canvas &lt;LAYOUT&gt;       Edgeless canvas: page (one page), sheets (an overview and
+                          sheets), or auto (sheets if larger than 200 x 200 inches)
+  --sheet-size &lt;SIZE&gt;     Size of these sheets: A4, A3, A2, A1, A0, or auto
   --annotations-only      Export strokes only (blank background, no PDF/grid)
   --dark-background      Apply dark mode lightness inversion to PDF backgrounds
   --darken-strokes       Darken light-coloured strokes for printing
@@ -717,64 +1104,74 @@ EXAMPLES:
   # Preview what would be exported
   speedynote export-pdf ~/Notes/ -o ~/PDFs/ --dry-run
 
-NOTE: Edgeless canvas notebooks are skipped (PDF export requires pages).
+  # An edgeless canvas on A3 sheets
+  speedynote export-pdf ~/Notes/Map.snb -o ~/map.pdf --canvas sheets --sheet-size A3
 </source>
-        <translation>Uso: speedynote export-pdf [OPCIONES] &lt;entrada&gt;... -o &lt;salida&gt;
+        <translation type="unfinished">Uso: speedynote export-pdf [OPTIONS] [input]... -o &lt;output&gt;
 
-Exportar cuadernos a formato PDF.
+Exportar cuadernos al formato PDF.
 
 ARGUMENTOS:
-  &lt;entrada&gt;...            Rutas de cuadernos (carpetas .snb) o directorios
+  [input]...              Rutas de los cuadernos (carpetas .snb) o directorios. Un cuaderno de la carpeta de notas
+                          puede indicarse tal como aparece allí: Physics/Optics.
+                          Sin indicar nada: todos los cuadernos de la carpeta de notas
 
 OPCIONES DE SALIDA:
-  -o, --output &lt;ruta&gt;     Archivo de salida (único) o directorio (por lotes) [obligatorio]
-  --overwrite             Sobrescribir archivos existentes
+  -o, --output &lt;path&gt;     Archivo de salida (uno) o directorio (lote) [obligatorio]
+  --overwrite             Sobrescribir los archivos existentes
 
 OPCIONES DE EXPORTACIÓN:
-  --dpi &lt;N&gt;               Resolución de exportación (predeterminado: 150)
-                          Valores comunes: 96 (pantalla), 150 (borrador), 300 (impresión)
-  --pages &lt;RANGO&gt;         Rango de páginas, p. ej., &quot;1-10,15,20-25&quot;
-  --annotations-only      Exportar solo trazos (fondo en blanco, sin PDF/cuadrícula)
-  --dark-background      Aplicar inversión de luminosidad del modo oscuro a los fondos PDF
-  --darken-strokes       Oscurecer trazos de color claro para imprimir
-  --skip-image-masking   Omitir la detección de imágenes, invertir toda la página
+  --dpi &lt;N&gt;               Resolución de la exportación (predeterminado: 150)
+                          Valores habituales: 96 (pantalla), 150 (borrador), 300 (impresión)
+  --pages &lt;RANGE&gt;         Intervalo de páginas, p. ej.: &quot;1-10,15,20-25&quot;
+  --canvas &lt;LAYOUT&gt;       Lienzo sin bordes: page (una página), sheets (una vista general y hojas)
+                          o auto (hojas si es mayor que 200 x 200 pulgadas)
+  --sheet-size &lt;SIZE&gt;     Tamaño de esas hojas: A4, A3, A2, A1, A0 o auto
+  --annotations-only      Exportar solo los trazos (fondo en blanco, sin PDF ni cuadrícula)
+  --dark-background       Aplicar la inversión de luminosidad del modo oscuro a los fondos de PDF
+  --darken-strokes        Oscurecer los trazos de color claro para imprimir
+  --skip-image-masking    Omitir la detección de imágenes e invertir toda la página
   --no-metadata           No conservar los metadatos del PDF
-  --no-outline            No conservar los marcadores/esquema del PDF
+  --no-outline            No conservar los marcadores/índice del PDF
 
-OPCIONES DE DESCUBRIMIENTO:
-  --recursive             Buscar directorios de forma recursiva
-  --detect-all            Buscar paquetes sin la extensión .snb
+OPCIONES DE BÚSQUEDA:
+  --recursive             Buscar en los directorios de forma recursiva
+  --detect-all            Encontrar paquetes sin extensión .snb
 
 OPCIONES COMUNES:
-  --verbose               Mostrar progreso detallado
-  --json                  Generar resultados como JSON
-  --fail-fast             Detenerse ante el primer error
+  --verbose               Mostrar el progreso detallado
+  --json                  Mostrar los resultados en JSON
+  --fail-fast             Detenerse al primer error
   --dry-run               Previsualizar sin crear archivos
   -h, --help              Mostrar esta ayuda
 
 EJEMPLOS:
-  # Un solo cuaderno a PDF
+  # Un cuaderno a PDF
   speedynote export-pdf ~/Notes/Lecture.snb -o ~/Desktop/lecture.pdf
 
   # Todos los cuadernos a 300 DPI (alta calidad)
   speedynote export-pdf ~/Notes/ -o ~/PDFs/ --dpi 300 --recursive
 
-  # Exportar solo anotaciones (sin fondo)
+  # Exportar solo las anotaciones (sin fondo)
   speedynote export-pdf ~/Notes/*.snb -o ~/PDFs/ --annotations-only
 
   # Previsualizar lo que se exportaría
   speedynote export-pdf ~/Notes/ -o ~/PDFs/ --dry-run
 
-NOTA: Los cuadernos de lienzo infinito se omiten (la exportación a PDF requiere páginas).</translation>
+  # Un lienzo sin bordes en hojas A3
+  speedynote export-pdf ~/Notes/Map.snb -o ~/map.pdf --canvas sheets --sheet-size A3
+</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="379"/>
-        <source>Usage: speedynote export-snbx [OPTIONS] &lt;input&gt;... -o &lt;output&gt;
+        <location filename="../../source/cli/CliParser.cpp" line="479"/>
+        <source>Usage: speedynote export-snbx [OPTIONS] [input]... -o &lt;output&gt;
 
 Export notebooks to .snbx packages (portable backup format).
 
 ARGUMENTS:
-  &lt;input&gt;...              Notebook paths (.snb folders) or directories
+  [input]...              Notebook paths (.snb folders) or directories. A notebook in
+                          the notes folder can be named as it is there: Physics/Optics.
+                          Without any: all notebooks in the notes folder
 
 OUTPUT OPTIONS:
   -o, --output &lt;path&gt;     Output file (single) or directory (batch) [required]
@@ -809,49 +1206,52 @@ EXAMPLES:
 
 NOTE: .snbx packages can be imported on any device with SpeedyNote.
 </source>
-        <translation>Uso: speedynote export-snbx [OPCIONES] &lt;entrada&gt;... -o &lt;salida&gt;
+        <translation type="unfinished">Uso: speedynote export-snbx [OPTIONS] [input]... -o &lt;output&gt;
 
 Exportar cuadernos a paquetes .snbx (formato de copia de seguridad portátil).
 
 ARGUMENTOS:
-  &lt;entrada&gt;...            Rutas de cuadernos (carpetas .snb) o directorios
+  [input]...              Rutas de los cuadernos (carpetas .snb) o directorios. Un cuaderno de la carpeta de notas
+                          puede indicarse tal como aparece allí: Physics/Optics.
+                          Sin indicar nada: todos los cuadernos de la carpeta de notas
 
 OPCIONES DE SALIDA:
-  -o, --output &lt;ruta&gt;     Archivo de salida (único) o directorio (por lotes) [obligatorio]
-  --overwrite             Sobrescribir archivos existentes
+  -o, --output &lt;path&gt;     Archivo de salida (uno) o directorio (lote) [obligatorio]
+  --overwrite             Sobrescribir los archivos existentes
 
 OPCIONES DE EXPORTACIÓN:
   --no-pdf                No incrustar el PDF de origen (archivos de paquete más pequeños)
 
-OPCIONES DE DESCUBRIMIENTO:
-  --recursive             Buscar directorios de forma recursiva
-  --detect-all            Buscar paquetes sin la extensión .snb
+OPCIONES DE BÚSQUEDA:
+  --recursive             Buscar en los directorios de forma recursiva
+  --detect-all            Encontrar paquetes sin extensión .snb
 
 OPCIONES COMUNES:
-  --verbose               Mostrar progreso detallado
-  --json                  Generar resultados como JSON
-  --fail-fast             Detenerse ante el primer error
+  --verbose               Mostrar el progreso detallado
+  --json                  Mostrar los resultados en JSON
+  --fail-fast             Detenerse al primer error
   --dry-run               Previsualizar sin crear archivos
   -h, --help              Mostrar esta ayuda
 
 EJEMPLOS:
-  # Copia de seguridad de todos los cuadernos con PDFs incrustados
+  # Copia de seguridad de todos los cuadernos con los PDF incrustados
   speedynote export-snbx ~/Notes/ -o ~/Backup/
 
-  # Copia de seguridad sin PDFs (archivos más pequeños)
+  # Copia de seguridad sin PDF (archivos más pequeños)
   speedynote export-snbx ~/Notes/ -o ~/Backup/ --no-pdf
 
   # Copia de seguridad de un solo cuaderno
   speedynote export-snbx ~/Notes/Project.snb -o ~/Desktop/project.snbx
 
-  # Copia de seguridad recursiva con previsualización (dry-run)
+  # Copia de seguridad recursiva con previsualización (--dry-run)
   speedynote export-snbx ~/Notes/ -o ~/Backup/ --recursive --dry-run
 
-NOTA: Los paquetes .snbx se pueden importar en cualquier dispositivo con SpeedyNote.</translation>
+NOTA: los paquetes .snbx pueden importarse en cualquier dispositivo con SpeedyNote.
+</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="421"/>
-        <source>Usage: speedynote import [OPTIONS] &lt;input&gt;... -d &lt;dest&gt;
+        <location filename="../../source/cli/CliParser.cpp" line="523"/>
+        <source>Usage: speedynote import [OPTIONS] &lt;input&gt;... [-d &lt;dest&gt;]
 
 Import .snbx packages as notebooks.
 
@@ -859,12 +1259,12 @@ ARGUMENTS:
   &lt;input&gt;...              .snbx package files or directories containing them
 
 OUTPUT OPTIONS:
-  -d, --dest &lt;path&gt;       Destination directory for notebooks [required]
+  -d, --dest &lt;path&gt;       Destination directory (default: the notes folder)
   --overwrite             Overwrite existing notebooks
 
 LIBRARY OPTIONS:
   --add-to-library        Add imported notebooks to the launcher timeline
-                          (Without this, notebooks won&apos;t appear in launcher)
+                          (Not needed for what goes into the notes folder)
 
 DISCOVERY OPTIONS:
   --recursive             Search directories recursively for .snbx files
@@ -878,7 +1278,7 @@ COMMON OPTIONS:
 
 EXAMPLES:
   # Import packages
-  speedynote import ~/Downloads/*.snbx -d ~/Notes/
+  speedynote import ~/Downloads/*.snbx
 
   # Import and add to library (shows in launcher)
   speedynote import ~/Downloads/*.snbx -d ~/Notes/ --add-to-library
@@ -890,54 +1290,240 @@ EXAMPLES:
   speedynote import ~/Backup/*.snbx -d ~/Notes/ --dry-run
 
 NOTE: On Android, imported notebooks are automatically added to the library.
-      On desktop, use --add-to-library to make them appear in the launcher.
+      On desktop, use --add-to-library to make them appear in the launcher if they
+      don&apos;t go into the notes folder.
 </source>
-        <translation>Uso: speedynote import [OPCIONES] &lt;entrada&gt;... -d &lt;destino&gt;
+        <translation type="unfinished">Uso: speedynote import [OPTIONS] &lt;input&gt;... [-d &lt;dest&gt;]
 
 Importar paquetes .snbx como cuadernos.
 
 ARGUMENTOS:
-  &lt;entrada&gt;...            Archivos de paquete .snbx o directorios que los contienen
+  &lt;input&gt;...              Archivos de paquete .snbx o carpetas que los contengan
 
 OPCIONES DE SALIDA:
-  -d, --dest &lt;ruta&gt;       Directorio de destino para los cuadernos [obligatorio]
-  --overwrite             Sobrescribir cuadernos existentes
+  -d, --dest &lt;path&gt;       Carpeta de destino (predeterminado: la carpeta de notas)
+  --overwrite             Sobrescribir los cuadernos existentes
 
 OPCIONES DE BIBLIOTECA:
-  --add-to-library        Añadir cuadernos importados a la línea de tiempo del lanzador
-                          (Sin esto, los cuadernos no aparecerán en el lanzador)
+  --add-to-library        Añadir los cuadernos importados a la línea de tiempo del lanzador
+                          (no es necesario para lo que va a la carpeta de notas)
 
-OPCIONES DE DESCUBRIMIENTO:
-  --recursive             Buscar directorios de forma recursiva para archivos .snbx
+OPCIONES DE BÚSQUEDA:
+  --recursive             Buscar archivos .snbx en los directorios de forma recursiva
 
 OPCIONES COMUNES:
-  --verbose               Mostrar progreso detallado
-  --json                  Generar resultados como JSON
-  --fail-fast             Detenerse ante el primer error
+  --verbose               Mostrar el progreso detallado
+  --json                  Mostrar los resultados en JSON
+  --fail-fast             Detenerse al primer error
   --dry-run               Previsualizar sin importar
   -h, --help              Mostrar esta ayuda
 
 EJEMPLOS:
   # Importar paquetes
-  speedynote import ~/Downloads/*.snbx -d ~/Notes/
+  speedynote import ~/Downloads/*.snbx
 
-  # Importar y añadir a la biblioteca (se muestra en el lanzador)
+  # Importar y añadir a la biblioteca (aparece en el lanzador)
   speedynote import ~/Downloads/*.snbx -d ~/Notes/ --add-to-library
 
-  # Importar desde un directorio de copia de seguridad de forma recursiva
+  # Importar de forma recursiva desde una carpeta de copia de seguridad
   speedynote import ~/Backup/ -d ~/Notes/ --recursive --add-to-library
 
   # Previsualizar lo que se importaría
   speedynote import ~/Backup/*.snbx -d ~/Notes/ --dry-run
 
-NOTA: En Android, los cuadernos importados se añaden automáticamente a la biblioteca.
-      En escritorio, use --add-to-library para que aparezcan en el lanzador.</translation>
+NOTA: en Android, los cuadernos importados se añaden automáticamente a la biblioteca.
+      En el ordenador, use --add-to-library para que aparezcan en el lanzador si
+      no van a la carpeta de notas.
+</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliParser.cpp" line="516"/>
-        <location filename="../../source/cli/CliProgress.cpp" line="264"/>
+        <location filename="../../source/cli/CliParser.cpp" line="566"/>
+        <source>Usage: speedynote history [OPTIONS] &lt;notebook&gt;
+
+List the earlier versions of a notebook that this device has, or go back to one.
+
+ARGUMENTS:
+  &lt;notebook&gt;              The notebook (.snb folder), or its name in the notes folder
+
+OPTIONS:
+  --page &lt;page&gt;           Only this page: its number, or its id if it was deleted
+  --restore &lt;time&gt;        Go back to the version of this time, as in the list
+  --json                  Output results as JSON
+  -h, --help              Show this help
+
+EXAMPLES:
+  # What is there?
+  speedynote history ~/Notes/Physics.snb
+
+  # Page 3 as it was at that time. The rest stays.
+  speedynote history ~/Notes/Physics.snb --page 3 --restore 2026-12-24T18:30:05
+
+NOTE: Close SpeedyNote before you restore something. What the notebook has now
+      stays in the history.
+</source>
+        <translation type="unfinished">Uso: speedynote history [OPTIONS] &lt;notebook&gt;
+
+Listar las versiones anteriores de un cuaderno que tiene este dispositivo, o volver a una de ellas.
+
+ARGUMENTOS:
+  &lt;notebook&gt;              El cuaderno (carpeta .snb), o su nombre en la carpeta de notas
+
+OPCIONES:
+  --page &lt;page&gt;           Solo esta página: su número, o su id si se ha borrado
+  --restore &lt;time&gt;        Volver a la versión de este momento, como en la lista
+  --json                  Mostrar los resultados en JSON
+  -h, --help              Mostrar esta ayuda
+
+EJEMPLOS:
+  # ¿Qué hay?
+  speedynote history ~/Notes/Physics.snb
+
+  # La página 3 tal como estaba en ese momento. El resto no cambia.
+  speedynote history ~/Notes/Physics.snb --page 3 --restore 2026-12-24T18:30:05
+
+NOTA: cierre SpeedyNote antes de restaurar algo. Lo que el cuaderno tiene ahora
+      se queda en el historial.
+</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliParser.cpp" line="590"/>
+        <source>Usage: speedynote sync [OPTIONS] [folder...]
+
+Bring together notebooks that were changed on several devices.
+
+Without a server, this merges the conflict files that Syncthing, Nextcloud, Dropbox,
+OneDrive and others leave in notebooks, and removes them. With one, it also keeps the
+folder and a folder on the server the same.
+
+ARGUMENTS:
+  [folder...]             Folders with notebooks, or single notebooks. Without any:
+                          the notes folder
+
+OPTIONS:
+  --server &lt;url&gt;          A folder on a WebDAV server
+  --user &lt;name&gt;           Your name on the server
+  --password-file &lt;file&gt;  A file with the password, that only you can read
+  --bring-back            Get back notebooks that were deleted on one side
+  --join                  Bring together a notebook that is there more than once,
+                          for example because both devices moved it
+  --add-to-library        Show notebooks that are new on this device in the launcher
+  --allow-http            Also send the password without encryption
+  --dry-run               Only say what would be done
+  --verbose               Name all notebooks, also those without changes
+  --json                  Output results as JSON
+  -h, --help              Show this help
+
+PASSWORD:
+  From --password-file, or else from the variable SPEEDYNOTE_SYNC_PASSWORD. Many
+  servers let you make an app password just for this: use one if you can.
+
+EXAMPLES:
+  # Merge what Syncthing left in the notes folder
+  speedynote sync
+
+  # In another one
+  speedynote sync ~/Notes
+
+  # Sync with a Nextcloud
+  speedynote sync ~/Notes --server https://cloud.example.org/remote.php/dav/files/ann/Notes/ \
+      --user ann --password-file ~/.config/speedynote-password
+
+NOTE: A notebook that is open in SpeedyNote is left for the next time. Both versions of
+      whatever is merged go into the history of the notebook. Notebooks that were deleted
+      on one side are never deleted on the other.
+</source>
+        <translation type="unfinished">Uso: speedynote sync [OPTIONS] [folder...]
+
+Unir cuadernos que se han modificado en varios dispositivos.
+
+Sin servidor, esto combina los archivos de conflicto que Syncthing, Nextcloud, Dropbox,
+OneDrive y otros dejan en los cuadernos, y los elimina. Con un servidor, además mantiene
+la carpeta y una carpeta del servidor iguales.
+
+ARGUMENTOS:
+  [folder...]             Carpetas con cuadernos, o cuadernos sueltos. Sin indicar nada:
+                          la carpeta de notas
+
+OPCIONES:
+  --server &lt;url&gt;          Una carpeta en un servidor WebDAV
+  --user &lt;name&gt;           Su nombre en el servidor
+  --password-file &lt;file&gt;  Un archivo con la contraseña, que solo usted puede leer
+  --bring-back            Recuperar cuadernos borrados en un lado
+  --join                  Unir un cuaderno que está presente más de una vez,
+                          por ejemplo porque los dos dispositivos lo movieron
+  --add-to-library        Mostrar en el lanzador los cuadernos nuevos en este dispositivo
+  --allow-http            Enviar también la contraseña sin cifrar
+  --dry-run               Indicar solo lo que se haría
+  --verbose               Nombrar todos los cuadernos, también los que no tienen cambios
+  --json                  Mostrar los resultados en JSON
+  -h, --help              Mostrar esta ayuda
+
+CONTRASEÑA:
+  Desde --password-file, o si no desde la variable SPEEDYNOTE_SYNC_PASSWORD. Muchos
+  servidores permiten crear una contraseña de aplicación solo para esto: use una si puede.
+
+EJEMPLOS:
+  # Combinar lo que Syncthing dejó en la carpeta de notas
+  speedynote sync
+
+  # En otra
+  speedynote sync ~/Notes
+
+  # Sincronizar con un Nextcloud
+  speedynote sync ~/Notes --server https://cloud.example.org/remote.php/dav/files/ann/Notes/ \
+      --user ann --password-file ~/.config/speedynote-password
+
+NOTA: un cuaderno abierto en SpeedyNote se deja para la próxima vez. Ambas versiones de
+      lo que se combine van al historial del cuaderno. Los cuadernos borrados en un lado
+      nunca se borran en el otro.
+</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHistory.cpp" line="60"/>
+        <location filename="../../source/cli/CliParser.cpp" line="686"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="270"/>
         <source>Error: </source>
         <translation>Error:</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHistory.cpp" line="64"/>
+        <source>One notebook is needed. Use &apos;speedynote history --help&apos; for usage.</source>
+        <translation type="unfinished">Hace falta un cuaderno. Use &apos;speedynote history --help&apos; para ver el uso.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHistory.cpp" line="83"/>
+        <source>There is no such page.</source>
+        <translation type="unfinished">No existe esa página.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHistory.cpp" line="95"/>
+        <source>There is no version of that time.</source>
+        <translation type="unfinished">No hay ninguna versión de esa fecha.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHistory.cpp" line="98"/>
+        <source>A newer SpeedyNote is needed to change this notebook.</source>
+        <translation type="unfinished">Hace falta una versión más reciente de SpeedyNote para modificar este cuaderno.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHistory.cpp" line="103"/>
+        <source>SpeedyNote is running. Close it first.</source>
+        <translation type="unfinished">SpeedyNote se está ejecutando. Ciérrelo primero.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHistory.cpp" line="106"/>
+        <source>This version could not be restored.</source>
+        <translation type="unfinished">No se pudo restaurar esta versión.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHistory.cpp" line="109"/>
+        <source>Restored.</source>
+        <translation type="unfinished">Restaurado.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliHistory.cpp" line="125"/>
+        <source>There are no earlier versions.</source>
+        <translation type="unfinished">No hay versiones anteriores.</translation>
     </message>
     <message>
         <location filename="../../source/cli/CliProgress.cpp" line="89"/>
@@ -945,906 +1531,447 @@ NOTA: En Android, los cuadernos importados se añaden automáticamente a la bibl
         <translation type="unfinished">DE ACUERDO</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="95"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="98"/>
         <source>SKIPPED</source>
         <translation>OMITIDO</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="101"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="104"/>
         <source>ERROR</source>
         <translation>ERROR</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="123"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="126"/>
         <source>  Input:  </source>
         <translation>Entrada:</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="126"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="129"/>
         <source>  Output: </source>
         <translation>Salida:</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="129"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="132"/>
         <source>  Status: </source>
         <translation>Estado:</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="132"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="135"/>
         <source>Success</source>
         <translation>Éxito</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="144"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="150"/>
         <source>Skipped</source>
         <translation>Omitido</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="150"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="156"/>
         <source>Error</source>
         <translation>Error</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="210"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="216"/>
         <source>=== Dry Run Summary ===
 </source>
         <translation>=== Resumen de simulación ===</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="212"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="218"/>
         <source>=== Summary ===
 </source>
         <translation>=== Resumen ===</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="215"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="221"/>
         <source>Total:    </source>
         <translation>Total:</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="216"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="222"/>
         <source> files
 </source>
         <translation>archivos</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="217"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="223"/>
         <source>Success:  </source>
         <translation>Éxito:</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="220"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="226"/>
         <source>Skipped:  </source>
         <translation>Omitido:</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="224"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="230"/>
         <source>Errors:   </source>
         <translation>Errores:</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="228"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="234"/>
         <source>Size:     </source>
         <translation>Tamaño:</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="232"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="238"/>
         <source>Time:     </source>
         <translation>Tiempo:</translation>
     </message>
     <message>
-        <location filename="../../source/cli/CliProgress.cpp" line="274"/>
+        <location filename="../../source/cli/CliProgress.cpp" line="280"/>
         <source>Warning: </source>
         <translation>Advertencia:</translation>
     </message>
 </context>
 <context>
-    <name>ColorPresetButton</name>
+    <name>CanvasItem</name>
     <message>
-        <location filename="../../source/ui/widgets/ColorPresetButton.cpp" line="20"/>
-        <source>Click to select, click again to edit</source>
-        <translation>Haga clic para seleccionar, haga clic de nuevo para editar</translation>
-    </message>
-</context>
-<context>
-    <name>ControlPanelDialog</name>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="184"/>
-        <source>Apply</source>
-        <translation type="unfinished">Aplicar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="185"/>
-        <source>OK</source>
-        <translation type="unfinished">DE ACUERDO</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="186"/>
-        <source>Cancel</source>
-        <translation type="unfinished">Cancelar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1033"/>
-        <source>Background Style:</source>
-        <translation type="unfinished">Estilo de fondo:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1039"/>
-        <source>None</source>
-        <translation type="unfinished">Ninguno</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1040"/>
-        <source>Grid</source>
-        <translation type="unfinished">Red</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1041"/>
-        <source>Lines</source>
-        <translation type="unfinished">Pauta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1049"/>
-        <source>Background Color:</source>
-        <translation type="unfinished">Color de fondo:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1267"/>
-        <source>When &quot;Snap OCR to Grid/Lines&quot; is enabled and the background is a grid, this option makes each grid cell detect one CJK character. Adjacent characters are merged into sentences. Leave unchecked for line-based detection (suitable for most languages). This is the default for documents that have not overridden it in Current Document Settings &gt; OCR.</source>
-        <translation>Cuando &quot;Ajustar OCR a la cuadrícula/líneas&quot; está activado y el fondo es una cuadrícula, esta opción hace que cada celda de la cuadrícula detecte un carácter CJK. Los caracteres adyacentes se combinan en oraciones. Déjalo desmarcado para la detección basada en líneas (adecuada para la mayoría de los idiomas). Esta es la opción predeterminada para los documentos que no la han modificado en Configuración del documento actual &gt; OCR.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1588"/>
-        <source>Select Background Color</source>
-        <translation type="unfinished">Seleccionar color de fondo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1608"/>
-        <source>Use Custom Accent Color</source>
-        <translation>Usar color de acento personalizado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1611"/>
-        <source>Accent Color:</source>
-        <translation>Color de acento:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1622"/>
-        <source>When enabled, use a custom accent color instead of the system accent color for the toolbar, dial, and tab selection.</source>
-        <translation>Cuando está activado, utiliza un color de acento personalizado en lugar del color de acento del sistema para la barra de herramientas, el dial y la selección de pestañas.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1725"/>
-        <source>Theme</source>
-        <translation>Tema</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1729"/>
-        <source>Select Accent Color</source>
-        <translation>Seleccionar color de acento</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="165"/>
-        <source>Settings</source>
-        <translation>Configuración</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="214"/>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1363"/>
-        <source>Shortcuts</source>
-        <translation>Atajos</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1063"/>
-        <source>Grid/Line Color:</source>
-        <translation>Color de cuadrícula/línea:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1079"/>
-        <source>Grid Spacing:</source>
-        <translation>Espaciado de cuadrícula:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1094"/>
-        <source>Line Spacing:</source>
-        <translation>Espaciado de línea:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1108"/>
-        <source>Note: 32px spacing is recommended as it divides evenly into the 1024px tile size used by the edgeless canvas.</source>
-        <translation>Nota: se recomienda un espaciado de 32px, ya que divide uniformemente el tamaño de mosaico de 1024px utilizado por el lienzo sin bordes.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1123"/>
+        <location filename="../../source/quick/CanvasItem.cpp" line="273"/>
         <source>Page</source>
-        <translation>Página</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1148"/>
-        <source> px</source>
-        <translation>px</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1141"/>
-        <source>Panning</source>
-        <translation>Desplazamiento</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1151"/>
-        <source>Mouse wheel scroll speed:</source>
-        <translation>Velocidad de desplazamiento de la rueda del ratón:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1154"/>
-        <source>Distance the viewport moves per mouse wheel click, in document units. Applies to vertical panning (wheel / `+wheel) and horizontal panning (Shift+wheel). Does not affect touchpad scrolling.</source>
-        <translation>Distancia que se mueve la vista por cada clic de la rueda del ratón, en unidades de documento. Se aplica al desplazamiento vertical (rueda / `+rueda) y al desplazamiento horizontal (Shift+rueda). No afecta al desplazamiento mediante panel táctil.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1163"/>
-        <source>Pan the view by dragging the empty space around pages</source>
-        <translation>Desplazar la vista arrastrando el espacio vacío alrededor de las páginas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1169"/>
-        <source>Lets you move the view with a stylus alone, without holding a key or switching to the hand tool. Drawing tools are unaffected because they only work on the pages themselves. A tap in the empty space still clears the current selection, and a drag that starts on a page always continues as drawing. Does not apply to the edgeless canvas.</source>
-        <translation>Permite mover la vista solo con el lápiz, sin mantener pulsada una tecla ni cambiar a la herramienta mano. Las herramientas de dibujo no se ven afectadas, ya que solo funcionan sobre las páginas. Un toque en el espacio vacío sigue borrando la selección actual, y un arrastre que empieza en una página siempre continúa como dibujo. No se aplica al lienzo sin bordes.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1182"/>
-        <source>Eraser</source>
-        <translation type="unfinished">Borrador</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1187"/>
-        <source>One step per erase pass</source>
-        <translation type="unfinished">Un paso por pasada de borrado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1189"/>
-        <source>One step per stroke</source>
-        <translation type="unfinished">Un paso por trazo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1192"/>
-        <source>Undo for the stroke eraser:</source>
-        <translation type="unfinished">Deshacer del borrador de trazos:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1195"/>
-        <source>Applies to the whole-stroke eraser. &quot;One step per erase pass&quot; makes a single press-drag-release undo as a unit, however many strokes it removed; &quot;One step per stroke&quot; brings strokes back one at a time. The partial eraser always undoes a whole pass, because its fragments only make sense together with the stroke they were cut from.</source>
-        <translation type="unfinished">Se aplica al borrador de trazos completos. &quot;Un paso por pasada de borrado&quot; agrupa un pulsar-arrastrar-soltar como una sola unidad, sin importar cuántos trazos eliminó; &quot;Un paso por trazo&quot; recupera los trazos de uno en uno. El borrador parcial siempre deshace una pasada completa, porque sus fragmentos solo tienen sentido junto con el trazo del que se cortaron.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1209"/>
-        <source>Canvas</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1214"/>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1223"/>
-        <source>Automatic</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1215"/>
-        <source>Graphics processor (GPU)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1216"/>
-        <source>Main processor (CPU)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1219"/>
-        <source>Draw pages with:</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1224"/>
-        <source>Once per screen refresh</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1225"/>
-        <source>Twice per screen refresh</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1229"/>
-        <source>GPU drawing rate:</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1234"/>
-        <source>In use now: %1.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1237"/>
-        <source>The GPU is usually smoother; choose the CPU if pages look wrong. Drawing twice per refresh follows the pen more closely on a fast enough GPU, but can use more battery. A change takes effect after restarting SpeedyNote.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1247"/>
-        <source>Try the GPU again</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1251"/>
-        <source>It will be tried at the next start</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1259"/>
-        <source>OCR (Handwriting Recognition)</source>
-        <translation>OCR (Reconocimiento de escritura)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1262"/>
-        <source>CJK grid-cell mode (box-by-box character detection)</source>
-        <translation>Modo de celda de cuadrícula CJK (detección de caracteres caja por caja)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1280"/>
-        <source>Tools</source>
-        <translation>Herramientas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1296"/>
-        <source>Keyboard Shortcuts</source>
-        <translation>Atajos de teclado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1300"/>
-        <source>Double-click a shortcut to edit. Changes are saved automatically.</source>
-        <translation>Haga doble clic en un atajo para editarlo. Los cambios se guardan automáticamente.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1307"/>
-        <source>Action</source>
-        <translation>Acción</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1307"/>
-        <source>Shortcut</source>
-        <translation>Atajo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1307"/>
-        <source>Default</source>
-        <translation>Predeterminado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1328"/>
-        <source>Edit</source>
-        <translation>Editar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1329"/>
-        <source>Edit the selected shortcut</source>
-        <translation>Editar el atajo seleccionado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1333"/>
-        <source>Reset</source>
-        <translation>Restablecer</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1334"/>
-        <source>Reset the selected shortcut to default</source>
-        <translation>Restablecer el atajo seleccionado al valor predeterminado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1340"/>
-        <source>Reset All to Defaults</source>
-        <translation>Restablecer todo a los valores predeterminados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1341"/>
-        <source>Reset all shortcuts to their default values</source>
-        <translation>Restablecer todos los atajos a sus valores predeterminados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1352"/>
-        <source>Open Config Folder</source>
-        <translation>Abrir carpeta de configuración</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1353"/>
-        <source>Open the folder containing shortcuts.json</source>
-        <translation>Abrir la carpeta que contiene shortcuts.json</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1439"/>
-        <source>Conflict with: %1</source>
-        <translation>Conflicto con: %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1456"/>
-        <source>Capture Shortcut for: %1</source>
-        <translation>Capturar atajo para: %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1474"/>
-        <source>Shortcut Conflict</source>
-        <translation>Conflicto de atajo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1475"/>
-        <source>The shortcut &apos;%1&apos; is already used by:
-%2
-
-Do you want to use it anyway?</source>
-        <translation>El atajo &apos;%1&apos; ya está siendo utilizado por:
-%2
-
-¿Desea utilizarlo de todos modos?</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1503"/>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1512"/>
-        <source>No Selection</source>
-        <translation>Sin selección</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1504"/>
-        <source>Please select a shortcut to edit.</source>
-        <translation>Por favor, seleccione un atajo para editar.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1513"/>
-        <source>Please select a shortcut to reset.</source>
-        <translation>Por favor, seleccione un atajo para restablecer.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1523"/>
-        <source>Already Default</source>
-        <translation>Ya es el valor predeterminado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1524"/>
-        <source>This shortcut is already using the default value.</source>
-        <translation>Este atajo ya utiliza el valor predeterminado.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1539"/>
-        <source>Reset All Shortcuts</source>
-        <translation>Restablecer todos los atajos</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1540"/>
-        <source>Are you sure you want to reset all shortcuts to their default values?
-
-This cannot be undone.</source>
-        <translation>¿Está seguro de que desea restablecer todos los atajos a sus valores predeterminados?
-
-Esta acción no se puede deshacer.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1554"/>
-        <source>Shortcuts Reset</source>
-        <translation>Atajos restablecidos</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1555"/>
-        <source>All shortcuts have been reset to their default values.</source>
-        <translation>Todos los atajos se han restablecido a sus valores predeterminados.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1582"/>
-        <source>%1 × %2 px (at 96 DPI)</source>
-        <translation>%1 × %2 px (a 96 DPI)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1596"/>
-        <source>Select Grid/Line Color</source>
-        <translation>Seleccionar color de cuadrícula/línea</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1635"/>
-        <source>Invert PDF Lightness in Dark Mode</source>
-        <translation>Invertir luminosidad del PDF en modo oscuro</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1638"/>
-        <source>When enabled and dark mode is active, PDF page backgrounds are darkened by inverting lightness (HSL). White pages become dark and dark text becomes light, while colours keep their hue. Disable this if you prefer the original PDF colours.</source>
-        <translation>Cuando está activado y el modo oscuro está activo, los fondos de las páginas PDF se oscurecen invirtiendo la luminosidad (HSL). Las páginas blancas se vuelven oscuras y el texto oscuro se vuelve claro, mientras que los colores mantienen su tono. Desactive esto si prefiere los colores originales del PDF.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1649"/>
-        <source>Invert entire page including images</source>
-        <translation>Invertir toda la página, incluidas las imágenes</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1652"/>
-        <source>By default, embedded photos and figures are detected and excluded from inversion. Enable this to invert every pixel on the page. Useful for PDFs that consist mainly of black-and-white diagrams or graphs.</source>
-        <translation>De forma predeterminada, las fotos y figuras incrustadas se detectan y se excluyen de la inversión. Active esto para invertir cada píxel de la página. Útil para archivos PDF que consisten principalmente en diagramas o gráficos en blanco y negro.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1670"/>
-        <source>Scroll Bar</source>
-        <translation>Barra de desplazamiento</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1676"/>
-        <source>Page scroll bar side:</source>
-        <translation>Lado de la barra de desplazamiento de página:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1678"/>
-        <source>Left</source>
-        <translation>Izquierda</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1679"/>
-        <source>Right</source>
-        <translation>Derecha</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1687"/>
-        <source>Horizontal scroll bar side:</source>
-        <translation>Lado de la barra de desplazamiento horizontal:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1689"/>
-        <source>Top</source>
-        <translation>Superior</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1690"/>
-        <source>Bottom</source>
-        <translation>Inferior</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1696"/>
-        <source>Keep scroll bars always visible</source>
-        <translation>Mantener las barras de desplazamiento siempre visibles</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1699"/>
-        <source>Choose which edge each scroll bar docks against (right-side placement can help avoid accidental palm input for pen users). When not pinned, bars float in on pen or cursor proximity and fade out after a moment.</source>
-        <translation>Elija contra qué borde se acopla cada barra de desplazamiento (la colocación en el lado derecho puede ayudar a evitar entradas accidentales con la palma de la mano para usuarios de lápiz). Cuando no están fijadas, las barras flotan al acercar el lápiz o el cursor y se desvanecen después de un momento.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1844"/>
-        <source>SpeedyNote</source>
-        <translation>SpeedyNote</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1852"/>
-        <source>Version %1</source>
-        <translation>Versión %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1877"/>
-        <source>© 2026 SpeedyNote. All rights reserved.</source>
-        <translation>© 2026 SpeedyNote. Todos los derechos reservados.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1900"/>
-        <source>Notebooks are saved in your Documents folder:</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1901"/>
-        <source>Notebooks are saved in private app storage:</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1940"/>
-        <source>Cache Management</source>
-        <translation>Gestión de caché</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1949"/>
-        <source>SpeedyNote uses temporary folders to work with notebook files.
-These folders are normally cleaned up when you close a notebook,
-but crashes or force-close can leave orphaned files behind.</source>
-        <translation>SpeedyNote utiliza carpetas temporales para trabajar con los archivos de bloc de notas.
-Normalmente, estas carpetas se limpian al cerrar un bloc de notas,
-pero los bloqueos o cierres forzados pueden dejar archivos huérfanos.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1965"/>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2021"/>
-        <source>Current cache size: %1</source>
-        <translation>Tamaño actual de la caché: %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1974"/>
-        <source>Location: %1</source>
-        <translation>Ubicación: %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1986"/>
-        <source>Rendered PDF pages in memory: %1 MB of %2 MB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1998"/>
-        <source>Clear Cache Now</source>
-        <translation>Limpiar caché ahora</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2006"/>
-        <source>Clear Cache?</source>
-        <translation>¿Limpiar caché?</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2007"/>
-        <source>This will delete all temporary cache files.
-
-⚠️ WARNING: Make sure all notebooks are closed before clearing cache, otherwise you may lose unsaved changes!
-
-Continue?</source>
-        <translation>Esto eliminará todos los archivos de caché temporales.
-
-⚠️ ADVERTENCIA: Asegúrese de que todos los blocs de notas estén cerrados antes de limpiar la caché, de lo contrario, ¡podría perder cambios no guardados!
-
-¿Continuar?</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2024"/>
-        <source>Cache Cleared</source>
-        <translation>Caché limpiada</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2025"/>
-        <source>Cache cleanup is temporarily disabled during architecture migration.</source>
-        <translation>La limpieza de caché está temporalmente deshabilitada durante la migración de arquitectura.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2039"/>
-        <source>⚠️ Only clear cache when all notebooks are closed</source>
-        <translation>⚠️ Limpie la caché solo cuando todos los blocs de notas estén cerrados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2049"/>
-        <source>Cache</source>
-        <translation>Caché</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2061"/>
-        <source>Language Settings</source>
-        <translation>Configuración de idioma</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2068"/>
-        <source>Use System Language (Auto-detect)</source>
-        <translation>Usar idioma del sistema (autodetectar)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2071"/>
-        <source>When enabled, SpeedyNote will automatically detect and use your system&apos;s language setting.</source>
-        <translation>Cuando está habilitado, SpeedyNote detectará y usará automáticamente la configuración de idioma de su sistema.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2077"/>
-        <source>Manual Language Override:</source>
-        <translation>Anulación manual de idioma:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2119"/>
-        <source>Unknown</source>
-        <translation type="unfinished">Desconocido</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2104"/>
-        <source>Select a specific language to override the system setting. Changes take effect after restarting the application.</source>
-        <translation>Seleccione un idioma específico para anular la configuración del sistema. Los cambios surtirán efecto tras reiniciar la aplicación.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2110"/>
-        <source>Current Language Status:</source>
-        <translation>Estado del idioma actual:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2122"/>
-        <source>System Language: %1 (%2)</source>
-        <translation>Idioma del sistema: %1 (%2)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2134"/>
-        <source>Handwriting Recognition Language</source>
-        <translation>Idioma de reconocimiento de escritura</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2141"/>
-        <source>Default language for OCR handwriting recognition. Individual documents can override this in the overflow menu.</source>
-        <translation>Idioma predeterminado para el reconocimiento de escritura OCR. Los documentos individuales pueden anular esta configuración en el menú de opciones.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2163"/>
-        <source>%1 (%2)</source>
-        <translation>%1 (%2)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2168"/>
-        <source> - needs download</source>
-        <translation>- requiere descarga</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2185"/>
-        <source>Language</source>
-        <translation>Idioma</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2197"/>
-        <source>Palm Rejection</source>
-        <translation>Rechazo de palma</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2201"/>
-        <source>Disable touch gestures when stylus is active</source>
-        <translation>Desactivar gestos táctiles cuando el lápiz esté activo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2207"/>
-        <source>Restore delay:</source>
-        <translation>Retraso de restauración:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2220"/>
-        <source>When enabled, touch gestures are temporarily disabled while the stylus is hovering or touching the screen. After the stylus leaves, touch gestures are restored after the specified delay.
-
-This helps prevent accidental palm touches while writing. Only affects Y-Axis Only and Full touch gesture modes.</source>
-        <translation>Cuando está activado, los gestos táctiles se desactivan temporalmente mientras el lápiz está sobre la pantalla o tocándola. Después de que el lápiz se retira, los gestos táctiles se restauran tras el retraso especificado.
-
-Esto ayuda a prevenir toques accidentales con la palma mientras escribe. Solo afecta a los modos de gestos táctiles &quot;Solo eje Y&quot; y &quot;Completo&quot;.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="2242"/>
-        <source>Stylus</source>
-        <translation>Lápiz</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1860"/>
-        <source>A fast and intuitive note-taking application with PDF annotation support</source>
-        <translation>Una aplicación de toma de notas rápida e intuitiva con soporte para anotación de PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1869"/>
-        <source>Developed by GitHub @alpha-liu-01 and various contributors</source>
-        <translation>Desarrollado por @alpha-liu-01 en GitHub y varios colaboradores</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1922"/>
-        <source>Built with Qt %1</source>
-        <translation>Creado con Qt %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1929"/>
-        <source>About</source>
-        <translation>Acerca de</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="972"/>
-        <source>Default Page &amp; Background Settings</source>
-        <translation>Configuración predeterminada de página y &amp;fondo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="976"/>
-        <source>These settings apply to newly created documents only. Background changes will also be applied to the current document.</source>
-        <translation>Esta configuración se aplica solo a los documentos recién creados. Los cambios de fondo también se aplicarán al documento actual.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="983"/>
-        <source>Default Page Size</source>
-        <translation>Tamaño de página predeterminado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="989"/>
-        <source>Paper Size:</source>
-        <translation>Tamaño de papel:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="997"/>
-        <source>A3 (297 × 420 mm)</source>
-        <translation>A3 (297 × 420 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="998"/>
-        <source>B4 (250 × 353 mm)</source>
-        <translation>B4 (250 × 353 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="999"/>
-        <source>A4 (210 × 297 mm)</source>
-        <translation>A4 (210 × 297 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1000"/>
-        <source>B5 (176 × 250 mm)</source>
-        <translation>B5 (176 × 250 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1001"/>
-        <source>A5 (148 × 210 mm)</source>
-        <translation>A5 (148 × 210 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1003"/>
-        <source>US Letter (8.5 × 11 in)</source>
-        <translation>US Letter (8.5 × 11 in)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1004"/>
-        <source>US Legal (8.5 × 14 in)</source>
-        <translation>US Legal (8.5 × 14 in)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1005"/>
-        <source>US Tabloid (11 × 17 in)</source>
-        <translation>US Tabloid (11 × 17 in)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1014"/>
-        <source>Dimensions:</source>
-        <translation>Dimensiones:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ControlPanelDialog.cpp" line="1027"/>
-        <source>Default Background</source>
-        <translation>Fondo predeterminado</translation>
+        <translation type="unfinished">Página</translation>
     </message>
 </context>
 <context>
-    <name>CopyPagesToDocDialog</name>
+    <name>CardThings</name>
     <message>
-        <location filename="../../source/ui/dialogs/CopyPagesToDocDialog.cpp" line="16"/>
-        <source>Copy Pages to Document</source>
-        <translation>Copiar páginas al documento</translation>
+        <location filename="../../source/quick/ui/CardThings.qml" line="51"/>
+        <source>Nothing is in it yet</source>
+        <translation type="unfinished">Todavía no hay nada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/CardThings.qml" line="58"/>
+        <source>The file of this note is missing</source>
+        <translation type="unfinished">Falta el archivo de esta nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/CardThings.qml" line="61"/>
+        <source>Note: %1</source>
+        <translation type="unfinished">Nota: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/CardThings.qml" line="64"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
+    </message>
+</context>
+<context>
+    <name>Cli</name>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="94"/>
+        <source>Objects that were changed on both sides, and are there twice now: %1</source>
+        <translation type="unfinished">Objetos modificados en ambos lados que ahora están duplicados: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="97"/>
+        <source>Text notes that were changed on both sides, and have both texts now: %1</source>
+        <translation type="unfinished">Notas de texto modificadas en ambos lados que ahora tienen los dos textos: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="100"/>
+        <source>Pages that were deleted on one side and changed on the other, and stay: %1</source>
+        <translation type="unfinished">Páginas borradas en un lado y modificadas en el otro, que se conservan: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="103"/>
+        <source>Pages were moved on both sides: one order was taken</source>
+        <translation type="unfinished">Las páginas se movieron en ambos lados: se adoptó un orden</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="106"/>
+        <source>After a long time without sync, things may be back that had been deleted: %1</source>
+        <translation type="unfinished">Tras mucho tiempo sin sincronizar, podrían volver cosas que se habían borrado: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="111"/>
+        <source>Damaged, so the other version was taken: %1</source>
+        <translation type="unfinished">Estaba dañado, así que se tomó la otra versión: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="114"/>
+        <source>Conflict files that can&apos;t be used stay where they are: %1</source>
+        <translation type="unfinished">Los archivos de conflicto que no se pueden usar siguen donde están: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="128"/>
+        <source>nothing to do</source>
+        <translation type="unfinished">nada que hacer</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="129"/>
+        <source>open in SpeedyNote, next time</source>
+        <translation type="unfinished">abierto en SpeedyNote, la próxima vez</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="130"/>
+        <source>skipped: %1</source>
+        <translation type="unfinished">omitido: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="131"/>
+        <source>failed: %1</source>
+        <translation type="unfinished">error: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="133"/>
+        <source>deleted here, still on the server. Delete it there as well, or use --bring-back</source>
+        <translation type="unfinished">borrado aquí, pero sigue en el servidor. Bórrelo también allí, o use --bring-back</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="135"/>
+        <source>deleted on the server, still here. Delete it here as well, or use --bring-back</source>
+        <translation type="unfinished">borrado en el servidor, pero sigue aquí. Bórrelo también aquí, o use --bring-back</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="139"/>
+        <source>was %1</source>
+        <translation type="unfinished">estaba en %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="141"/>
+        <source>conflict files merged: %1</source>
+        <translation type="unfinished">archivos de conflicto combinados: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="142"/>
+        <source>versions from the history merged: %1</source>
+        <translation type="unfinished">versiones del historial combinadas: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="143"/>
+        <source>files fetched: %1</source>
+        <translation type="unfinished">archivos descargados: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="144"/>
+        <source>files to send: %1</source>
+        <translation type="unfinished">archivos que enviar: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="144"/>
+        <source>files sent: %1</source>
+        <translation type="unfinished">archivos enviados: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="145"/>
+        <source>files to delete on the server: %1</source>
+        <translation type="unfinished">archivos que borrar en el servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="145"/>
+        <source>files deleted on the server: %1</source>
+        <translation type="unfinished">archivos borrados en el servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="149"/>
+        <source>done</source>
+        <translation type="unfinished">hecho</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="161"/>
+        <source>Can&apos;t read the password from %1</source>
+        <translation type="unfinished">No se puede leer la contraseña de %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="165"/>
+        <source>Others can read the password in %1. Change that with: chmod 600</source>
+        <translation type="unfinished">Otros pueden leer la contraseña en %1. Cámbielo con: chmod 600</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="172"/>
+        <source>There is no password in %1</source>
+        <translation type="unfinished">No hay contraseña en %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="185"/>
+        <location filename="../../source/cli/CliSync.cpp" line="275"/>
+        <source>Error: </source>
+        <translation type="unfinished">Error:</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="194"/>
+        <location filename="../../source/cli/CliSync.cpp" line="203"/>
+        <location filename="../../source/cli/CliSync.cpp" line="207"/>
+        <source>There is no folder %1</source>
+        <translation type="unfinished">No existe la carpeta %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="210"/>
+        <source>Folder: %1</source>
+        <translation type="unfinished">Carpeta: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="277"/>
+        <source>Nothing to do.</source>
+        <translation type="unfinished">Nada que hacer.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="279"/>
+        <source>Nothing was changed, as you asked.</source>
+        <translation type="unfinished">No se ha cambiado nada, como pidió.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="291"/>
+        <source>--%1 only makes sense with --server.</source>
+        <translation type="unfinished">--%1 solo tiene sentido con --server.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="302"/>
+        <source>Cancelled.</source>
+        <translation type="unfinished">Cancelado.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="310"/>
+        <source>The same notebook is there more than once: %1. Bring them together with --join, or leave it if it is a copy you made.</source>
+        <translation type="unfinished">El mismo cuaderno está presente más de una vez: %1. Únalos con --join, o déjelo así si es una copia que usted hizo.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="317"/>
+        <source>--join only works without --server.</source>
+        <translation type="unfinished">--join solo funciona sin --server.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="320"/>
+        <source>With a server, there can only be one folder.</source>
+        <translation type="unfinished">Con un servidor, solo puede haber una carpeta.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="342"/>
+        <source>There is no password. Put it into the variable %1, or into a file that only you can read, and name that with --password-file.</source>
+        <translation type="unfinished">No hay contraseña. Póngala en la variable %1, o en un archivo que solo usted pueda leer, y señálelo con --password-file.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="353"/>
+        <source>SpeedyNote is running, so new notebooks aren&apos;t in its list. Open them there once.</source>
+        <translation type="unfinished">SpeedyNote se está ejecutando, así que los cuadernos nuevos no están en su lista. Ábralos allí una vez.</translation>
+    </message>
+    <message>
+        <location filename="../../source/cli/CliSync.cpp" line="357"/>
+        <source>Requests: %1, fetched: %2 KB, sent: %3 KB</source>
+        <translation type="unfinished">Solicitudes: %1, descargado: %2 KB, enviado: %3 KB</translation>
+    </message>
+</context>
+<context>
+    <name>Contents</name>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="16"/>
+        <source>Handwriting, notes and PDF</source>
+        <translation type="unfinished">Escritura a mano, notas y PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="22"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="31"/>
+        <source>Contents</source>
+        <translation type="unfinished">Contenido</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="32"/>
+        <source>Pages</source>
+        <translation type="unfinished">Páginas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="32"/>
+        <source>Headings</source>
+        <translation type="unfinished">Títulos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="36"/>
+        <source>Choose pages</source>
+        <translation type="unfinished">Elegir páginas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="43"/>
+        <source>Choose none</source>
+        <translation type="unfinished">Ninguna</translation>
     </message>
     <message numerus="yes">
-        <location filename="../../source/ui/dialogs/CopyPagesToDocDialog.cpp" line="22"/>
-        <source>Copy %n page(s) to:</source>
-        <translation>
-            <numerusform>Copiar %n página a:</numerusform>
-            <numerusform>Copiar %n páginas a:</numerusform>
+        <location filename="../../source/quick/ui/Contents.qml" line="44"/>
+        <source>%n page(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n página</numerusform>
+            <numerusform>%n páginas</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/CopyPagesToDocDialog.cpp" line="31"/>
-        <source>Position:</source>
-        <translation>Posición:</translation>
+        <location filename="../../source/quick/ui/Contents.qml" line="48"/>
+        <source>All</source>
+        <translation type="unfinished">Todo</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/CopyPagesToDocDialog.cpp" line="34"/>
-        <source>Append to end</source>
-        <translation>Añadir al final</translation>
+        <location filename="../../source/quick/ui/Contents.qml" line="49"/>
+        <source>Type which pages</source>
+        <translation type="unfinished">Escribir qué páginas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/CopyPagesToDocDialog.cpp" line="35"/>
-        <source>Before page</source>
-        <translation>Antes de la página</translation>
+        <location filename="../../source/quick/ui/Contents.qml" line="101"/>
+        <source>Page</source>
+        <translation type="unfinished">Página</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/CopyPagesToDocDialog.cpp" line="36"/>
-        <source>After page</source>
-        <translation>Después de la página</translation>
+        <location filename="../../source/quick/ui/Contents.qml" line="101"/>
+        <source>Add a page at the end</source>
+        <translation type="unfinished">Añadir una página al final</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/CopyPagesToDocDialog.cpp" line="58"/>
-        <source>Cancel</source>
-        <translation type="unfinished">Cancelar</translation>
+        <location filename="../../source/quick/ui/Contents.qml" line="102"/>
+        <source>From a PDF</source>
+        <translation type="unfinished">Desde un PDF</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/CopyPagesToDocDialog.cpp" line="59"/>
-        <source>Copy</source>
-        <translation type="unfinished">Copiar</translation>
+        <location filename="../../source/quick/ui/Contents.qml" line="168"/>
+        <source>Move</source>
+        <translation type="unfinished">Mover</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="169"/>
+        <source>Duplicate</source>
+        <translation type="unfinished">Duplicar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="170"/>
+        <source>Copy to another notebook</source>
+        <translation type="unfinished">Copiar a otro cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="171"/>
+        <source>Bookmark</source>
+        <translation type="unfinished">Marcador</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="172"/>
+        <source>Export</source>
+        <translation type="unfinished">Exportar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="173"/>
+        <source>Delete</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="200"/>
+        <source>Empty page</source>
+        <translation type="unfinished">Página vacía</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Contents.qml" line="200"/>
+        <source>Pages from a PDF</source>
+        <translation type="unfinished">Páginas de un PDF</translation>
     </message>
 </context>
 <context>
     <name>Document</name>
     <message>
-        <location filename="../../source/core/Document.h" line="324"/>
+        <location filename="../../source/core/Document.h" line="401"/>
         <source>Untitled</source>
         <translation>Sin título</translation>
     </message>
     <message>
-        <location filename="../../source/core/Document.cpp" line="565"/>
-        <location filename="../../source/core/Document.cpp" line="1407"/>
+        <location filename="../../source/core/Document.cpp" line="601"/>
+        <location filename="../../source/core/Document.cpp" line="1545"/>
         <source>Source %1</source>
         <translation>Origen %1</translation>
     </message>
@@ -1852,4304 +1979,6952 @@ Esto ayuda a prevenir toques accidentales con la palma mientras escribe. Solo af
 <context>
     <name>DocumentManager</name>
     <message>
-        <location filename="../../source/core/DocumentManager.cpp" line="68"/>
-        <location filename="../../source/core/DocumentManager.cpp" line="608"/>
-        <location filename="../../source/core/DocumentManager.cpp" line="616"/>
+        <location filename="../../source/core/DocumentManager.cpp" line="106"/>
+        <location filename="../../source/core/DocumentManager.cpp" line="686"/>
+        <location filename="../../source/core/DocumentManager.cpp" line="700"/>
+        <location filename="../../source/library/NotesFolderTests.h" line="478"/>
+        <location filename="../../source/quick/ui/LauncherTests.h" line="630"/>
         <source>Untitled</source>
         <translation>Sin título</translation>
     </message>
     <message>
-        <location filename="../../source/core/DocumentManager.cpp" line="89"/>
-        <location filename="../../source/core/DocumentManager.cpp" line="608"/>
-        <location filename="../../source/core/DocumentManager.cpp" line="616"/>
+        <location filename="../../source/core/DocumentManager.cpp" line="124"/>
+        <location filename="../../source/core/DocumentManager.cpp" line="686"/>
+        <location filename="../../source/core/DocumentManager.cpp" line="700"/>
         <source>Untitled Canvas</source>
         <translation>Lienzo sin título</translation>
-    </message>
-</context>
-<context>
-    <name>DocumentSettingsDialog</name>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="29"/>
-        <source>Current Document Settings</source>
-        <translation>Configuración del documento actual</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="36"/>
-        <source>Document: %1</source>
-        <translation type="unfinished">Documento: %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="51"/>
-        <source>Apply</source>
-        <translation type="unfinished">Aplicar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="52"/>
-        <source>OK</source>
-        <translation type="unfinished">DE ACUERDO</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="53"/>
-        <source>Cancel</source>
-        <translation type="unfinished">Cancelar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="116"/>
-        <source>These settings override the defaults for THIS document only. Page size applies to newly added pages (existing pages are not resized), while background changes apply to the whole document.</source>
-        <translation>Esta configuración sobrescribe los valores predeterminados solo para ESTE documento. El tamaño de página se aplica a las páginas nuevas (las páginas existentes no cambian de tamaño), mientras que los cambios de fondo se aplican a todo el documento.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="125"/>
-        <source>Page Size (new pages only)</source>
-        <translation>Tamaño de página (solo páginas nuevas)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="131"/>
-        <source>Paper Size:</source>
-        <translation type="unfinished">Tamaño de papel:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="137"/>
-        <source>A3 (297 × 420 mm)</source>
-        <translation type="unfinished">A3 (297 × 420 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="138"/>
-        <source>B4 (250 × 353 mm)</source>
-        <translation type="unfinished">B4 (250 × 353 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="139"/>
-        <source>A4 (210 × 297 mm)</source>
-        <translation type="unfinished">A4 (210 × 297 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="140"/>
-        <source>B5 (176 × 250 mm)</source>
-        <translation type="unfinished">B5 (176 × 250 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="141"/>
-        <source>A5 (148 × 210 mm)</source>
-        <translation type="unfinished">A5 (148 × 210 mm)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="142"/>
-        <source>US Letter (8.5 × 11 in)</source>
-        <translation type="unfinished">US Letter (8.5 × 11 in)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="143"/>
-        <source>US Legal (8.5 × 14 in)</source>
-        <translation type="unfinished">US Legal (8.5 × 14 in)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="144"/>
-        <source>US Tabloid (11 × 17 in)</source>
-        <translation type="unfinished">US Tabloid (11 × 17 in)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="153"/>
-        <source>Dimensions:</source>
-        <translation type="unfinished">Dimensiones:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="166"/>
-        <source>Background (entire document)</source>
-        <translation>Fondo (todo el documento)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="172"/>
-        <source>Background Style:</source>
-        <translation type="unfinished">Estilo de fondo:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="178"/>
-        <source>None</source>
-        <translation type="unfinished">Ninguno</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="179"/>
-        <source>Grid</source>
-        <translation type="unfinished">Red</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="180"/>
-        <source>Lines</source>
-        <translation type="unfinished">Pauta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="188"/>
-        <source>Background Color:</source>
-        <translation type="unfinished">Color de fondo:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="202"/>
-        <source>Grid/Line Color:</source>
-        <translation type="unfinished">Color de cuadrícula/línea:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="218"/>
-        <source>Grid Spacing:</source>
-        <translation type="unfinished">Espaciado de cuadrícula:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="233"/>
-        <source>Line Spacing:</source>
-        <translation type="unfinished">Espaciado de línea:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="261"/>
-        <source>Page</source>
-        <translation type="unfinished">Página</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="266"/>
-        <source>Select Background Color</source>
-        <translation type="unfinished">Seleccionar color de fondo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="275"/>
-        <source>Select Grid/Line Color</source>
-        <translation type="unfinished">Seleccionar color de cuadrícula/línea</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="287"/>
-        <source>%1 × %2 px (at 96 DPI)</source>
-        <translation type="unfinished">%1 × %2 px (a 96 DPI)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="304"/>
-        <source>Handwriting recognition language for this document:</source>
-        <translation type="unfinished">Idioma de reconocimiento de escritura para este documento:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="309"/>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="404"/>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="460"/>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="480"/>
-        <source>Use global setting</source>
-        <translation type="unfinished">Usar configuración global</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="371"/>
-        <source>&quot;Use global setting&quot; inherits from Settings &gt; Language &gt; Handwriting Recognition Language.</source>
-        <translation type="unfinished">«Usar configuración global» hereda de Ajustes &gt; Idioma &gt; Idioma de reconocimiento de escritura.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="448"/>
-        <source>These PDF display settings override the global defaults for THIS document only. They apply only to documents with a PDF loaded.</source>
-        <translation>Esta configuración de visualización de PDF sobrescribe los valores predeterminados globales solo para ESTE documento. Solo se aplica a documentos con un PDF cargado.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="456"/>
-        <source>Invert PDF Lightness in Dark Mode:</source>
-        <translation>Invertir luminosidad del PDF en modo oscuro:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="405"/>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="461"/>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="481"/>
-        <source>On</source>
-        <translation>Activado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="381"/>
-        <source>Recognition (this document)</source>
-        <translation>Reconocimiento (este documento)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="385"/>
-        <source>Recognize handwriting automatically</source>
-        <translation>Reconocer escritura a mano automáticamente</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="386"/>
-        <source>Re-run recognition shortly after you stop writing.</source>
-        <translation>Volver a ejecutar el reconocimiento poco después de dejar de escribir.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="389"/>
-        <source>Show recognized text</source>
-        <translation>Mostrar texto reconocido</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="392"/>
-        <source>Snap OCR to grid/lines</source>
-        <translation>Ajustar OCR a la cuadrícula/líneas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="394"/>
-        <source>Align recognized text to the page&apos;s grid or line spacing. Requires a grid or lined background.</source>
-        <translation>Alinear el texto reconocido con la cuadrícula o el interlineado de la página. Requiere un fondo de cuadrícula o líneas.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="400"/>
-        <source>CJK grid-cell mode:</source>
-        <translation>Modo de celda de cuadrícula CJK:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="406"/>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="462"/>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="482"/>
-        <source>Off</source>
-        <translation>Desactivado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="410"/>
-        <source>With snapping on and a grid background, each grid cell detects one CJK character. Only applies when the recognition language is Chinese, Japanese or Korean. Inherits from Settings &gt; Tools &gt; OCR.</source>
-        <translation>Con el ajuste activado y un fondo de cuadrícula, cada celda detecta un carácter CJK. Solo se aplica cuando el idioma de reconocimiento es chino, japonés o coreano. Hereda de Configuración &gt; Herramientas &gt; OCR.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="428"/>
-        <source>OCR</source>
-        <translation type="unfinished">OCR</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="466"/>
-        <source>When enabled and dark mode is active, PDF page backgrounds are darkened and their content lightened for comfortable night reading.</source>
-        <translation>Cuando está habilitado y el modo oscuro está activo, los fondos de las páginas PDF se oscurecen y su contenido se aclara para una lectura nocturna cómoda.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="476"/>
-        <source>Invert Entire Page Including Images:</source>
-        <translation>Invertir toda la página, incluidas las imágenes:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="486"/>
-        <source>By default, embedded photos and figures are detected and excluded from inversion. Enable this to invert the whole page, including images.</source>
-        <translation>De forma predeterminada, las fotos e ilustraciones incrustadas se detectan y se excluyen de la inversión. Habilite esto para invertir toda la página, incluidas las imágenes.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="497"/>
-        <source>This document has no PDF loaded, so these settings have no effect.</source>
-        <translation>Este documento no tiene ningún PDF cargado, por lo que esta configuración no tiene efecto.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="521"/>
-        <source>Theme</source>
-        <translation type="unfinished">Tema</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/DocumentSettingsDialog.cpp" line="552"/>
-        <source>Custom (%1 × %2 px)</source>
-        <translation>Personalizado (%1 × %2 px)</translation>
     </message>
 </context>
 <context>
     <name>DocumentViewport</name>
     <message>
-        <location filename="../../source/core/DocumentViewport.cpp" line="1071"/>
+        <location filename="../../source/core/DocumentViewport.cpp" line="1197"/>
         <source>Target page not found.</source>
         <translation>Página de destino no encontrada.</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/ObjectSelectController.cpp" line="1450"/>
-        <location filename="../../source/viewport/tools/TextBoxController.cpp" line="352"/>
-        <location filename="../../source/viewport/tools/TextBoxController.cpp" line="797"/>
+        <location filename="../../source/viewport/tools/ObjectSelectController.cpp" line="1596"/>
+        <location filename="../../source/viewport/tools/TextBoxController.cpp" line="459"/>
+        <location filename="../../source/viewport/tools/TextBoxController.cpp" line="629"/>
         <source>Text box cannot grow beyond the page</source>
         <translation>El cuadro de texto no puede crecer más allá de la página</translation>
     </message>
     <message>
-        <location filename="../../source/core/DocumentViewportScene.cpp" line="95"/>
+        <location filename="../../source/viewport/tools/ObjectSelectController.cpp" line="2238"/>
+        <source>Only the first %1 pictures were added.</source>
+        <translation type="unfinished">Solo se han añadido las primeras %1 imágenes.</translation>
+    </message>
+    <message>
+        <location filename="../../source/viewport/tools/ObjectSelectController.cpp" line="2279"/>
+        <source>This picture can&apos;t be read: %1</source>
+        <translation type="unfinished">No se puede leer esta imagen: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/viewport/tools/ObjectSelectController.cpp" line="2837"/>
+        <source>Can&apos;t paste: its files are missing.</source>
+        <translation type="unfinished">No se puede pegar: faltan sus archivos.</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/DocumentViewportScene.cpp" line="105"/>
         <source>No document loaded</source>
         <translation>No hay ningún documento cargado</translation>
     </message>
     <message>
-        <location filename="../../source/core/DocumentViewport.cpp" line="2333"/>
+        <location filename="../../source/core/DocumentViewportScene.cpp" line="456"/>
+        <source>This part of the canvas can&apos;t be read right now.</source>
+        <translation type="unfinished">Esta parte del lienzo no se puede leer ahora.</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/DocumentViewportScene.cpp" line="458"/>
+        <source>The file of this page is missing.</source>
+        <translation type="unfinished">Falta el archivo de esta página.</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/DocumentViewportScene.cpp" line="459"/>
+        <source>This page can&apos;t be read right now.</source>
+        <translation type="unfinished">Esta página no se puede leer ahora.</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/DocumentViewport.cpp" line="2760"/>
         <source>Cut</source>
         <translation type="unfinished">Cortar</translation>
     </message>
     <message>
-        <location filename="../../source/core/DocumentViewport.cpp" line="2340"/>
-        <location filename="../../source/core/DocumentViewport.cpp" line="2379"/>
+        <location filename="../../source/core/DocumentViewport.cpp" line="2761"/>
+        <location filename="../../source/core/DocumentViewport.cpp" line="2784"/>
         <source>Copy</source>
         <translation type="unfinished">Copiar</translation>
     </message>
     <message>
-        <location filename="../../source/core/DocumentViewport.cpp" line="2345"/>
+        <location filename="../../source/core/DocumentViewport.cpp" line="2762"/>
         <source>Paste</source>
         <translation type="unfinished">Pegar</translation>
     </message>
     <message>
-        <location filename="../../source/core/DocumentViewport.cpp" line="2354"/>
+        <location filename="../../source/core/DocumentViewport.cpp" line="2765"/>
         <source>Edit Text</source>
         <translation>Editar texto</translation>
     </message>
     <message>
-        <location filename="../../source/core/DocumentViewport.cpp" line="2322"/>
-        <location filename="../../source/core/DocumentViewport.cpp" line="2363"/>
+        <location filename="../../source/core/DocumentViewport.cpp" line="2755"/>
+        <location filename="../../source/core/DocumentViewport.cpp" line="2772"/>
         <source>Delete</source>
         <translation type="unfinished">Eliminar</translation>
     </message>
     <message>
-        <location filename="../../source/core/DocumentViewport.cpp" line="1666"/>
-        <source>Add Page at End</source>
-        <translation type="unfinished">Añadir página al final</translation>
-    </message>
-    <message>
-        <location filename="../../source/core/DocumentViewport.cpp" line="2313"/>
+        <location filename="../../source/core/DocumentViewport.cpp" line="2753"/>
         <source>Copy Text</source>
         <translation>Copiar texto</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/ObjectSelectController.cpp" line="2186"/>
+        <location filename="../../source/quick/CanvasItem.cpp" line="242"/>
         <source>Insert Image</source>
         <translation>Insertar imagen</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/ObjectSelectController.cpp" line="2188"/>
+        <location filename="../../source/quick/CanvasItem.cpp" line="243"/>
         <source>Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;All Files (*)</source>
         <translation>Imágenes (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;Todos los archivos (*)</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/ObjectSelectController.cpp" line="2760"/>
+        <location filename="../../source/viewport/tools/ObjectSelectController.cpp" line="3067"/>
         <source>Not enough room on this page to convert this text</source>
         <translation>No hay suficiente espacio en esta página para convertir este texto</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="564"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="443"/>
         <source>Start position link</source>
         <translation>Iniciar enlace de posición</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="570"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="453"/>
         <source>Finish position link here</source>
         <translation>Terminar enlace de posición aquí</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="571"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="454"/>
         <source>Finish position link from &quot;%1&quot;</source>
         <translation>Terminar enlace de posición desde &quot;%1&quot;</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="574"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="462"/>
         <source>Cancel position link</source>
         <translation>Cancelar enlace de posición</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="577"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="466"/>
         <source>Add URL Link</source>
         <translation>Añadir enlace URL</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="578"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="484"/>
         <source>Add Markdown Note</source>
         <translation>Añadir nota Markdown</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="589"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="469"/>
         <source>Add URL</source>
         <translation>Añadir URL</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="589"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="385"/>
+        <source>The file of this note is missing. If the notebook is synchronized, it may not have arrived yet.</source>
+        <translation type="unfinished">Falta el archivo de esta nota. Si el cuaderno se sincroniza, puede que aún no haya llegado.</translation>
+    </message>
+    <message>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="470"/>
         <source>Enter URL:</source>
         <translation>Introducir URL:</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="894"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="765"/>
         <source>Cannot start a position link from this annotation.</source>
         <translation>No se puede iniciar un enlace de posición desde esta anotación.</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="1044"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="910"/>
         <source>The other end of this link no longer exists.</source>
         <translation>El otro extremo de este enlace ya no existe.</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="1053"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="919"/>
         <source>That link slot is no longer free.</source>
         <translation>Ese espacio de enlace ya no está libre.</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="1063"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="929"/>
         <source>Cannot finish the position link here.</source>
         <translation>No se puede terminar el enlace de posición aquí.</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="743"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="620"/>
         <source>Cannot create note: please save the document first.</source>
         <translation>No se puede crear la nota: por favor, guarde el documento primero.</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="754"/>
+        <location filename="../../source/core/Annotations.cpp" line="111"/>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="481"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="631"/>
         <source>Untitled Note</source>
         <translation>Nota sin título</translation>
     </message>
     <message>
-        <location filename="../../source/viewport/tools/LinkController.cpp" line="762"/>
+        <location filename="../../source/viewport/tools/LinkController.cpp" line="638"/>
         <source>Failed to create note file. Check disk space and permissions.</source>
         <translation>Error al crear el archivo de nota. Compruebe el espacio en disco y los permisos.</translation>
     </message>
-</context>
-<context>
-    <name>EraserSubToolbar</name>
     <message>
-        <location filename="../../source/ui/subtoolbars/EraserSubToolbar.cpp" line="39"/>
-        <source>Whole-stroke eraser - touching a stroke removes all of it</source>
-        <translation type="unfinished">Borrador de trazo completo: tocar un trazo lo elimina entero</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/EraserSubToolbar.cpp" line="40"/>
-        <source>Partial eraser - removes only the part you touch</source>
-        <translation type="unfinished">Borrador parcial: elimina solo la parte que tocas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/EraserSubToolbar.cpp" line="41"/>
-        <source>Lasso eraser - draw a region to remove every stroke inside it</source>
-        <translation type="unfinished">Borrador de lazo: dibuja una región para eliminar todos los trazos que contenga</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/EraserSubToolbar.cpp" line="42"/>
-        <source>Partial lasso eraser - draw a region to cut strokes at its edge</source>
-        <translation type="unfinished">Borrador de lazo parcial: dibuja una región para cortar los trazos en su borde</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/EraserSubToolbar.cpp" line="60"/>
-        <source>Eraser size preset %1 (click to select, click again to edit)</source>
-        <translation>Preajuste de tamaño de borrador %1 (haga clic para seleccionar, haga clic de nuevo para editar)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/EraserSubToolbar.cpp" line="391"/>
-        <source>Edit Eraser Size</source>
-        <translation>Editar tamaño del borrador</translation>
+        <location filename="../../source/viewport/tools/TextBoxController.cpp" line="576"/>
+        <source>This link isn&apos;t opened, as it leads neither to the web nor to a place in the notebook: %1</source>
+        <translation type="unfinished">Este enlace no se abre, porque no lleva ni a la web ni a un lugar del cuaderno: %1</translation>
     </message>
 </context>
 <context>
-    <name>ExportProgressWidget</name>
+    <name>FindBar</name>
     <message>
-        <location filename="../../source/ui/widgets/ExportProgressWidget.cpp" line="133"/>
-        <source>Details</source>
-        <translation>Detalles</translation>
+        <location filename="../../source/quick/ui/FindBar.qml" line="15"/>
+        <source>Handwriting, notes and PDF</source>
+        <translation type="unfinished">Escritura a mano, notas y PDF</translation>
     </message>
     <message>
-        <location filename="../../source/ui/widgets/ExportProgressWidget.cpp" line="170"/>
-        <source>Exporting %1...</source>
-        <translation>Exportando %1...</translation>
+        <location filename="../../source/quick/ui/FindBar.qml" line="15"/>
+        <source>Handwriting and notes</source>
+        <translation type="unfinished">Escritura a mano y notas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/widgets/ExportProgressWidget.cpp" line="178"/>
+        <location filename="../../source/quick/ui/FindBar.qml" line="23"/>
+        <source>All pages with it</source>
+        <translation type="unfinished">Todas las páginas con él</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/FindBar.qml" line="24"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
+    </message>
+</context>
+<context>
+    <name>FindLine</name>
+    <message>
+        <location filename="../../source/quick/ui/FindLine.qml" line="9"/>
+        <source>Searching…</source>
+        <translation type="unfinished">Buscando…</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/FindLine.qml" line="9"/>
+        <source>Nothing found</source>
+        <translation type="unfinished">No se encontró nada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/FindLine.qml" line="10"/>
         <source>%1 of %2</source>
-        <translation>%1 de %2</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/ExportProgressWidget.cpp" line="180"/>
-        <source> (%1 more queued)</source>
-        <translation>(%1 más en cola)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/ExportProgressWidget.cpp" line="214"/>
-        <source>Export complete</source>
-        <translation>Exportación completada</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/ExportProgressWidget.cpp" line="222"/>
-        <source>%1 exported</source>
-        <translation>%1 exportado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/ExportProgressWidget.cpp" line="225"/>
-        <source>%1 skipped</source>
-        <translation>%1 omitido</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/ExportProgressWidget.cpp" line="228"/>
-        <source>%1 failed</source>
-        <translation>%1 fallido</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/ExportProgressWidget.cpp" line="276"/>
-        <source>Export failed</source>
-        <translation>Error al exportar</translation>
-    </message>
-</context>
-<context>
-    <name>ExportResultsDialog</name>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="31"/>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="69"/>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="353"/>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="354"/>
-        <source>Export Results</source>
-        <translation>Resultados de la exportación</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="152"/>
-        <source>Retry Failed</source>
-        <translation>Reintentar fallidos</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="162"/>
-        <source>Show in Folder</source>
-        <translation>Mostrar en carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="173"/>
-        <source>OK</source>
-        <translation type="unfinished">DE ACUERDO</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="241"/>
-        <source>Exported (%1)</source>
-        <translation>Exportado (%1)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="243"/>
-        <source>Exported</source>
-        <translation>Exportado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="250"/>
-        <source>Skipped</source>
-        <translation>Omitido</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="257"/>
-        <source>Failed</source>
-        <translation>Fallido</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="401"/>
-        <source>%1 B</source>
-        <translation>%1 B</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="403"/>
-        <source>%1 KB</source>
-        <translation>%1 KB</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="406"/>
-        <source>%1 MB</source>
-        <translation>%1 MB</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/ExportResultsDialog.cpp" line="409"/>
-        <source>%1 GB</source>
-        <translation>%1 GB</translation>
-    </message>
-</context>
-<context>
-    <name>FloatingActionButton</name>
-    <message>
-        <location filename="../../source/ui/launcher/FloatingActionButton.cpp" line="44"/>
-        <source>Create new notebook</source>
-        <translation>Crear nuevo cuaderno</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FloatingActionButton.cpp" line="65"/>
-        <source>New Edgeless Canvas</source>
-        <translation>Nuevo lienzo infinito</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FloatingActionButton.cpp" line="66"/>
-        <source>New Paged Notebook</source>
-        <translation>Nuevo cuaderno paginado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FloatingActionButton.cpp" line="67"/>
-        <source>Open PDF for Annotation</source>
-        <translation>Abrir PDF para anotar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FloatingActionButton.cpp" line="68"/>
-        <source>Open Notebook (.snb)</source>
-        <translation>Abrir cuaderno (.snb)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FloatingActionButton.cpp" line="69"/>
-        <source>Import Package (.snbx)</source>
-        <translation>Importar paquete (.snbx)</translation>
-    </message>
-</context>
-<context>
-    <name>FolderPickerDialog</name>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="18"/>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="52"/>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="229"/>
-        <source>Select Folder</source>
-        <translation>Seleccionar carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="70"/>
-        <source>Search folders...</source>
-        <translation>Buscar carpetas...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="104"/>
-        <source>+ New Folder</source>
-        <translation>+ Nueva carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="110"/>
-        <source>Cancel</source>
-        <translation type="unfinished">Cancelar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="293"/>
-        <source>RECENT</source>
-        <translation>RECIENTE</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="304"/>
-        <source>ALL FOLDERS</source>
-        <translation>TODAS LAS CARPETAS</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="374"/>
-        <source>New Folder</source>
-        <translation>Nueva carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="375"/>
-        <source>Folder name:</source>
-        <translation>Nombre de la carpeta:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="392"/>
-        <source>Folder Exists</source>
-        <translation>La carpeta ya existe</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="393"/>
-        <source>A folder named &quot;%1&quot; already exists.</source>
-        <translation>Ya existe una carpeta llamada &quot;%1&quot;.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="425"/>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="469"/>
-        <source>Delete Folder</source>
-        <translation>Eliminar carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="430"/>
-        <source>Folder contains notebooks</source>
-        <translation>La carpeta contiene cuadernos</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="460"/>
-        <source>Cannot Delete</source>
-        <translation>No se puede eliminar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="461"/>
-        <source>Folder &quot;%1&quot; contains notebooks. Remove notebooks from the folder first.</source>
-        <translation>La carpeta &quot;%1&quot; contiene cuadernos. Primero elimine los cuadernos de la carpeta.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/FolderPickerDialog.cpp" line="470"/>
-        <source>Delete folder &quot;%1&quot;?</source>
-        <translation>¿Eliminar la carpeta &quot;%1&quot;?</translation>
-    </message>
-</context>
-<context>
-    <name>HighlighterSubToolbar</name>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="43"/>
-        <source>Color preset %1 (click to select, click again to edit)</source>
-        <translation>Preajuste de color %1 (clic para seleccionar, clic de nuevo para editar)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="57"/>
-        <source>Select text only (click to highlight on release)</source>
-        <translation>Seleccionar texto únicamente (clic para resaltar al soltar)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="58"/>
-        <source>Highlight on release (click to select text only)</source>
-        <translation>Resaltar al soltar (clic para seleccionar texto únicamente)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="66"/>
-        <source>Auto-highlight style</source>
-        <translation>Estilo de resaltado automático</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="71"/>
-        <source>Cover text</source>
-        <translation>Cubrir texto</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="72"/>
-        <source>Underline</source>
-        <translation>Subrayado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="73"/>
-        <source>Dotted underline</source>
-        <translation>Subrayado punteado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="92"/>
-        <source>PDF text selection (click to switch to OCR text)</source>
-        <translation>Selección de texto PDF (clic para cambiar a texto OCR)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="93"/>
-        <source>OCR text selection (click to switch to PDF text)</source>
-        <translation>Selección de texto OCR (clic para cambiar a texto PDF)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/HighlighterSubToolbar.cpp" line="340"/>
-        <source>Select Highlighter Color</source>
-        <translation>Seleccionar color del resaltador</translation>
-    </message>
-</context>
-<context>
-    <name>KeyCaptureDialog</name>
-    <message>
-        <location filename="../../source/ui/dialogs/KeyCaptureDialog.cpp" line="6"/>
-        <source>Capture Key Sequence</source>
-        <translation>Capturar secuencia de teclas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/KeyCaptureDialog.cpp" line="14"/>
-        <source>Press the key combination you want to use:</source>
-        <translation>Presione la combinación de teclas que desea usar:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/KeyCaptureDialog.cpp" line="17"/>
-        <location filename="../../source/ui/dialogs/KeyCaptureDialog.cpp" line="133"/>
-        <source>(No key captured yet)</source>
-        <translation>(Aún no se ha capturado ninguna tecla)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/KeyCaptureDialog.cpp" line="22"/>
-        <source>Clear</source>
-        <translation>Limpiar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/KeyCaptureDialog.cpp" line="23"/>
-        <source>OK</source>
-        <translation type="unfinished">DE ACUERDO</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/KeyCaptureDialog.cpp" line="24"/>
-        <source>Cancel</source>
-        <translation type="unfinished">Cancelar</translation>
-    </message>
-</context>
-<context>
-    <name>LassoActionBar</name>
-    <message>
-        <location filename="../../source/ui/actionbars/LassoActionBar.cpp" line="19"/>
-        <source>Recolor selection (click again to pick color)</source>
-        <translation>Cambiar color de la selección (clic de nuevo para elegir color)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/LassoActionBar.cpp" line="33"/>
-        <source>Cut (Ctrl+X)</source>
-        <translation>Cortar (Ctrl+X)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/LassoActionBar.cpp" line="40"/>
-        <source>Copy (Ctrl+C)</source>
-        <translation>Copiar (Ctrl+C)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/LassoActionBar.cpp" line="47"/>
-        <source>Paste (Ctrl+V)</source>
-        <translation>Pegar (Ctrl+V)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/LassoActionBar.cpp" line="55"/>
-        <source>Delete</source>
-        <translation>Eliminar</translation>
-    </message>
-</context>
-<context>
-    <name>Launcher</name>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="207"/>
-        <source>SpeedyNote</source>
-        <translation>SpeedyNote</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="297"/>
-        <source>Return</source>
-        <translation>Volver</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="315"/>
-        <source>Timeline</source>
-        <translation>Línea de tiempo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="322"/>
-        <source>Starred</source>
-        <translation>Destacados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="329"/>
-        <source>Search</source>
-        <translation>Buscar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="983"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1010"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1619"/>
-        <source>Move to Folder</source>
-        <translation>Mover a carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="987"/>
-        <source>Unfiled</source>
-        <translation>Sin clasificar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1008"/>
-        <source>More Folders...</source>
-        <translation>Más carpetas...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1017"/>
-        <source>+ New Folder...</source>
-        <translation>+ Nueva carpeta...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1020"/>
-        <source>New Folder</source>
-        <translation>Nueva carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1021"/>
-        <source>Folder name:</source>
-        <translation>Nombre de la carpeta:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1049"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1585"/>
-        <source>Export</source>
-        <translation>Exportar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1052"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1589"/>
-        <source>To PDF...</source>
-        <translation>A PDF...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1057"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1598"/>
-        <source>To SNBX...</source>
-        <translation>A SNBX...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1094"/>
-        <source>Rename Folder</source>
-        <translation>Cambiar nombre de la carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1095"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1283"/>
-        <source>New name:</source>
-        <translation>Nuevo nombre:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1114"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1118"/>
-        <source>Delete Folder</source>
-        <translation>Eliminar carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1119"/>
-        <source>Delete folder &quot;%1&quot;?
-
-Notebooks in this folder will become unfiled.</source>
-        <translation>¿Eliminar la carpeta &quot;%1&quot;?
-
-Los cuadernos en esta carpeta quedarán sin clasificar.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1157"/>
-        <source>Delete Notebook</source>
-        <translation>Eliminar cuaderno</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1158"/>
-        <source>Permanently delete &quot;%1&quot;?
-
-This action cannot be undone.</source>
-        <translation>¿Eliminar permanentemente &quot;%1&quot;?
-
-Esta acción no se puede deshacer.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1170"/>
-        <source>  ... and %1 more
-</source>
-        <translation>... y %1 más</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1175"/>
-        <source>Delete Notebooks</source>
-        <translation>Eliminar cuadernos</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1176"/>
-        <source>Permanently delete %1 notebooks?
-
-%2
-This action cannot be undone.</source>
-        <translation>¿Eliminar permanentemente %1 cuadernos?
-
-%2
-Esta acción no se puede deshacer.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1282"/>
-        <source>Rename Notebook</source>
-        <translation>Cambiar nombre del cuaderno</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1301"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1352"/>
-        <source>Rename Failed</source>
-        <translation>Error al cambiar el nombre</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1302"/>
-        <source>A notebook named &quot;%1&quot; already exists.</source>
-        <translation>Ya existe un cuaderno llamado &quot;%1&quot;.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1353"/>
-        <source>Could not rename the notebook.</source>
-        <translation>No se pudo cambiar el nombre del cuaderno.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1385"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1393"/>
-        <source>Duplicate Failed</source>
-        <translation>Error al duplicar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1386"/>
-        <source>Source notebook not found.</source>
-        <translation>No se encontró el cuaderno de origen.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1394"/>
-        <source>Could not create destination directory.</source>
-        <translation>No se pudo crear el directorio de destino.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1512"/>
-        <source>1 selected</source>
-        <translation>1 seleccionado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1514"/>
-        <source>%1 selected</source>
-        <translation>%1 seleccionados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1571"/>
-        <source>Select All</source>
-        <translation>Seleccionar todo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1576"/>
-        <source>Deselect All</source>
-        <translation>Deseleccionar todo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1612"/>
-        <source>Move to Folder...</source>
-        <translation>Mover a carpeta...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1620"/>
-        <source>Move %1 notebooks to...</source>
-        <translation>Mover %1 cuadernos a...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1630"/>
-        <source>Star Selected</source>
-        <translation>Destacar seleccionados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1643"/>
-        <source>Delete Selected</source>
-        <translation>Eliminar seleccionados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1810"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1819"/>
-        <source>Export Complete</source>
-        <translation>Exportación completada</translation>
+        <translation type="unfinished">%1 de %2</translation>
     </message>
     <message numerus="yes">
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1811"/>
-        <source>%n notebook(s) exported successfully</source>
-        <translation>
-            <numerusform>%n cuaderno exportado correctamente</numerusform>
-            <numerusform>%n cuadernos exportados correctamente</numerusform>
+        <location filename="../../source/quick/ui/FindLine.qml" line="10"/>
+        <source>%n found</source>
+        <translation type="unfinished">
+            <numerusform>%n encontrado</numerusform>
+            <numerusform>%n encontrados</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1813"/>
-        <source>Export Completed with Errors</source>
-        <translation>Exportación completada con errores</translation>
+        <location filename="../../source/quick/ui/FindLine.qml" line="17"/>
+        <source>Large and small letters matter</source>
+        <translation type="unfinished">Distinguir mayúsculas y minúsculas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1814"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1994"/>
-        <source>%1 succeeded, %2 failed</source>
-        <translation>%1 completado, %2 fallido</translation>
+        <location filename="../../source/quick/ui/FindLine.qml" line="18"/>
+        <source>Whole words only</source>
+        <translation type="unfinished">Solo palabras completas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1816"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1996"/>
-        <source>, %1 skipped</source>
-        <translation>, %1 omitido</translation>
+        <location filename="../../source/quick/ui/FindLine.qml" line="19"/>
+        <source>The one before</source>
+        <translation type="unfinished">La anterior</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1820"/>
-        <source>%1 exported, %2 skipped</source>
-        <translation>%1 exportado, %2 omitido</translation>
+        <location filename="../../source/quick/ui/FindLine.qml" line="20"/>
+        <source>The next one</source>
+        <translation type="unfinished">La siguiente</translation>
+    </message>
+</context>
+<context>
+    <name>FolderMerge</name>
+    <message>
+        <location filename="../../source/sync/FolderMerge.cpp" line="243"/>
+        <source>only a part of a notebook is there</source>
+        <translation type="unfinished">solo hay una parte de un cuaderno</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1832"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1852"/>
-        <source>Share Files</source>
-        <translation>Compartir archivos</translation>
+        <location filename="../../source/sync/FolderMerge.cpp" line="243"/>
+        <source>two notebooks are mixed in it</source>
+        <translation type="unfinished">hay dos cuadernos mezclados</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1837"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1857"/>
-        <source>Share PDF</source>
-        <translation>Compartir PDF</translation>
+        <location filename="../../source/sync/FolderMerge.cpp" line="357"/>
+        <location filename="../../source/sync/FolderMerge.cpp" line="387"/>
+        <source>Two notebooks are mixed in one folder and can&apos;t be separated.</source>
+        <translation type="unfinished">Dos cuadernos están mezclados en una misma carpeta y no se pueden separar.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1838"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1858"/>
-        <source>Share %1 PDFs</source>
-        <translation>Compartir %1 PDF</translation>
+        <location filename="../../source/sync/FolderMerge.cpp" line="367"/>
+        <location filename="../../source/sync/FolderMerge.cpp" line="437"/>
+        <location filename="../../source/sync/FolderMerge.cpp" line="498"/>
+        <source>a part of it was left in %1</source>
+        <translation type="unfinished">una parte quedó en %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1842"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1862"/>
-        <source>Share Notebook</source>
-        <translation>Compartir cuaderno</translation>
+        <location filename="../../source/sync/FolderMerge.cpp" line="367"/>
+        <source>was mixed with %1</source>
+        <translation type="unfinished">se mezcló con %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1843"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1863"/>
-        <source>Share %1 Notebooks</source>
-        <translation>Compartir %1 cuadernos</translation>
+        <location filename="../../source/sync/FolderMerge.cpp" line="437"/>
+        <source>was also in %1</source>
+        <translation type="unfinished">también estaba en %1</translation>
     </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1955"/>
-        <source>Importing...</source>
-        <translation>Importando...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1990"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1999"/>
-        <source>Import Complete</source>
-        <translation>Importación completada</translation>
-    </message>
+</context>
+<context>
+    <name>FolderTile</name>
     <message numerus="yes">
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1991"/>
-        <source>%n notebook(s) imported successfully</source>
-        <translation>
-            <numerusform>%n cuaderno importado correctamente</numerusform>
-            <numerusform>%n cuadernos importados correctamente</numerusform>
+        <location filename="../../source/quick/ui/FolderTile.qml" line="21"/>
+        <source>%n notebook(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno</numerusform>
+            <numerusform>%n cuadernos</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1993"/>
-        <source>Import Completed with Errors</source>
-        <translation>Importación completada con errores</translation>
+        <location filename="../../source/quick/ui/FolderTile.qml" line="21"/>
+        <source>Not there right now</source>
+        <translation type="unfinished">No está ahora</translation>
+    </message>
+</context>
+<context>
+    <name>FoundList</name>
+    <message>
+        <location filename="../../source/quick/ui/FoundList.qml" line="22"/>
+        <location filename="../../source/quick/ui/FoundList.qml" line="26"/>
+        <source>Page %1</source>
+        <translation type="unfinished">Página %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="2000"/>
-        <source>%1 imported, %2 skipped</source>
-        <translation>%1 importado, %2 omitido</translation>
+        <location filename="../../source/quick/ui/FoundList.qml" line="22"/>
+        <source>On the canvas</source>
+        <translation type="unfinished">En el lienzo</translation>
+    </message>
+</context>
+<context>
+    <name>HeadingList</name>
+    <message>
+        <location filename="../../source/quick/ui/HeadingList.qml" line="17"/>
+        <source>There are no headings and no bookmarks. Choose a page and tap the ribbon to make a bookmark.</source>
+        <translation type="unfinished">No hay títulos ni marcadores. Elija una página y toque la cinta para crear un marcador.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1041"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1424"/>
-        <source>Duplicate</source>
-        <translation>Duplicar</translation>
+        <location filename="../../source/quick/ui/HeadingList.qml" line="43"/>
+        <source>Page %1</source>
+        <translation type="unfinished">Página %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="882"/>
-        <source>Import %1 notebooks?</source>
-        <translation>¿Importar %1 cuadernos?</translation>
+        <location filename="../../source/quick/ui/HeadingList.qml" line="45"/>
+        <source>Fold</source>
+        <translation type="unfinished">Plegar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="885"/>
-        <source>Import Notebooks</source>
-        <translation>Importar cuadernos</translation>
+        <location filename="../../source/quick/ui/HeadingList.qml" line="45"/>
+        <source>Unfold</source>
+        <translation type="unfinished">Desplegar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="974"/>
-        <source>Unstar</source>
-        <translation>Quitar de destacados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="974"/>
-        <source>Star</source>
-        <translation>Destacar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1035"/>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1091"/>
+        <location filename="../../source/quick/ui/HeadingList.qml" line="46"/>
         <source>Rename</source>
-        <translation>Cambiar nombre</translation>
+        <translation type="unfinished">Cambiar nombre</translation>
+    </message>
+</context>
+<context>
+    <name>HistoryModel</name>
+    <message>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="69"/>
+        <source>Today, %1</source>
+        <translation type="unfinished">Hoy, %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1068"/>
-        <source>Show in File Manager</source>
-        <translation>Mostrar en el gestor de archivos</translation>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="72"/>
+        <source>Yesterday, %1</source>
+        <translation type="unfinished">Ayer, %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1077"/>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="80"/>
+        <source>When you opened it</source>
+        <translation type="unfinished">Cuando lo abrió</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="81"/>
+        <source>Before you went back to an earlier one</source>
+        <translation type="unfinished">Antes de volver a una versión anterior</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="82"/>
+        <source>Changed by another device or program</source>
+        <translation type="unfinished">Modificado por otro dispositivo o programa</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="83"/>
+        <source>Before it was merged with another copy</source>
+        <translation type="unfinished">Antes de fusionarse con otra copia</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="84"/>
+        <source>The other copy, before it was merged</source>
+        <translation type="unfinished">La otra copia, antes de fusionarse</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="229"/>
+        <source>Go back to the version of %1?</source>
+        <translation type="unfinished">¿Volver a la versión de %1?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="230"/>
+        <source>The whole notebook gets what it had then. What you have now stays in the history.</source>
+        <translation type="unfinished">El cuaderno entero recupera lo que tenía entonces. Lo que tiene ahora se queda en el historial.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/HistoryModel.cpp" line="231"/>
+        <source>Restore</source>
+        <translation type="unfinished">Restaurar</translation>
+    </message>
+</context>
+<context>
+    <name>LauncherPage</name>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="56"/>
+        <source>The folder &quot;%1&quot; is not there right now. Its drive may not be connected.</source>
+        <translation type="unfinished">La carpeta “%1” no está ahora. Puede que su unidad no esté conectada.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="94"/>
+        <source>New</source>
+        <translation type="unfinished">Nuevo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="101"/>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="243"/>
+        <source>Recent</source>
+        <translation type="unfinished">Recientes</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="102"/>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="211"/>
+        <source>All notebooks</source>
+        <translation type="unfinished">Todos los cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="103"/>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="243"/>
+        <source>Folders</source>
+        <translation type="unfinished">Carpetas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="103"/>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="216"/>
+        <source>New folder</source>
+        <translation type="unfinished">Nueva carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="107"/>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="243"/>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="290"/>
+        <source>Marks</source>
+        <translation type="unfinished">Etiquetas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="110"/>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="214"/>
+        <source>Other places</source>
+        <translation type="unfinished">Otros lugares</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="111"/>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="215"/>
+        <source>Deleted</source>
+        <translation type="unfinished">Eliminados</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="114"/>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="243"/>
+        <source>Settings</source>
+        <translation type="unfinished">Ajustes</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="129"/>
+        <source>Back</source>
+        <translation type="unfinished">Atrás</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="136"/>
+        <source>Search notebooks</source>
+        <translation type="unfinished">Buscar cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="140"/>
+        <source>Newest</source>
+        <translation type="unfinished">Más recientes</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="140"/>
+        <source>Name</source>
+        <translation type="unfinished">Nombre</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="140"/>
+        <source>Newest first</source>
+        <translation type="unfinished">Más recientes primero</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="140"/>
+        <source>By name</source>
+        <translation type="unfinished">Por nombre</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="141"/>
+        <source>Show covers</source>
+        <translation type="unfinished">Mostrar portadas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="141"/>
+        <source>Show a list</source>
+        <translation type="unfinished">Mostrar una lista</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="142"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="143"/>
+        <source>Name of this mark</source>
+        <translation type="unfinished">Nombre de esta etiqueta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="171"/>
+        <source>Kept here for 30 days, then they go for good.</source>
+        <translation type="unfinished">Se guardan aquí 30 días y luego se borran para siempre.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="172"/>
+        <source>Empty</source>
+        <translation type="unfinished">Vacía</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="176"/>
+        <source>These are not in your notes folder. They work as always.</source>
+        <translation type="unfinished">Estos no están en su carpeta de notas. Funcionan como siempre.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="177"/>
+        <source>Move them</source>
+        <translation type="unfinished">Moverlos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="229"/>
+        <source>Hold a mark to give it a name.</source>
+        <translation type="unfinished">Mantenga pulsada una etiqueta para ponerle nombre.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="229"/>
+        <source>Notebooks can have coloured marks. They are in the menu of each notebook.</source>
+        <translation type="unfinished">Los cuadernos pueden tener etiquetas de colores. Están en el menú de cada cuaderno.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="232"/>
+        <source>Nothing was deleted</source>
+        <translation type="unfinished">No se ha borrado nada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="232"/>
+        <source>Nothing found</source>
+        <translation type="unfinished">No se encontró nada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="232"/>
+        <source>Nothing here yet</source>
+        <translation type="unfinished">Todavía no hay nada aquí</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="263"/>
+        <source>New canvas</source>
+        <translation type="unfinished">Nuevo lienzo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="268"/>
+        <source>Something else that is new</source>
+        <translation type="unfinished">Otra cosa nueva</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="286"/>
+        <source>Stop choosing</source>
+        <translation type="unfinished">Dejar de elegir</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="287"/>
+        <source>%n chosen</source>
+        <translation type="unfinished">
+            <numerusform>%n elegido</numerusform>
+            <numerusform>%n elegidos</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="288"/>
+        <source>Choose all</source>
+        <translation type="unfinished">Elegir todos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="291"/>
+        <source>Move to folder</source>
+        <translation type="unfinished">Mover a carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="292"/>
+        <source>Export</source>
+        <translation type="unfinished">Exportar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="293"/>
+        <source>Put back</source>
+        <translation type="unfinished">Devolver</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="294"/>
         <source>Delete</source>
-        <translation>Eliminar</translation>
+        <translation type="unfinished">Eliminar</translation>
     </message>
-    <message>
-        <location filename="../../source/ui/launcher/Launcher.cpp" line="1425"/>
-        <source>Some files could not be copied.</source>
-        <translation>No se pudieron copiar algunos archivos.</translation>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/LauncherPage.qml" line="307"/>
+        <source>%n notebook(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno</numerusform>
+            <numerusform>%n cuadernos</numerusform>
+        </translation>
     </message>
 </context>
 <context>
-    <name>LayerPanel</name>
+    <name>LayerList</name>
     <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="53"/>
+        <location filename="../../source/quick/ui/LayerList.qml" line="12"/>
         <source>Layers</source>
-        <translation>Capas</translation>
+        <translation type="unfinished">Capas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="84"/>
-        <source>All/None</source>
-        <translation>Todas/Ninguna</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="15"/>
+        <source>Choose none</source>
+        <translation type="unfinished">Ninguna</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/LayerList.qml" line="16"/>
+        <source>%n chosen</source>
+        <translation type="unfinished">
+            <numerusform>%n elegido</numerusform>
+            <numerusform>%n elegidos</numerusform>
+        </translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="85"/>
-        <source>Toggle select all/none</source>
-        <translation>Alternar seleccionar todas/ninguna</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="89"/>
+        <location filename="../../source/quick/ui/LayerList.qml" line="20"/>
         <source>Merge</source>
-        <translation>Combinar</translation>
+        <translation type="unfinished">Combinar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="90"/>
-        <source>Merge selected layers (2+ required)</source>
-        <translation>Combinar capas seleccionadas (se requieren 2+)</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="21"/>
+        <source>New layer</source>
+        <translation type="unfinished">Nueva capa</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="98"/>
-        <source>Add new layer</source>
-        <translation>Añadir nueva capa</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="22"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="104"/>
-        <source>Remove selected layer</source>
-        <translation>Eliminar capa seleccionada</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="25"/>
+        <source>Shown or hidden on all pages of this side</source>
+        <translation type="unfinished">Visible u oculto en todas las páginas de este lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="110"/>
-        <source>Move layer up</source>
-        <translation>Mover capa hacia arriba</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="25"/>
+        <source>Shown or hidden on this side only</source>
+        <translation type="unfinished">Visible u oculto solo en este lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="116"/>
-        <source>Move layer down</source>
-        <translation>Mover capa hacia abajo</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="44"/>
+        <source>Hide %1</source>
+        <translation type="unfinished">Ocultar %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LayerPanel.cpp" line="122"/>
-        <source>Duplicate selected layer</source>
-        <translation>Duplicar capa seleccionada</translation>
-    </message>
-</context>
-<context>
-    <name>LeftSidebarContainer</name>
-    <message>
-        <location filename="../../source/ui/sidebars/LeftSidebarContainer.cpp" line="29"/>
-        <source>Layers</source>
-        <translation>Capas</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="44"/>
+        <source>Show %1</source>
+        <translation type="unfinished">Mostrar %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LeftSidebarContainer.cpp" line="37"/>
-        <source>Outline</source>
-        <translation>Esquema</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="56"/>
+        <source>Up</source>
+        <translation type="unfinished">Subir</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/LeftSidebarContainer.cpp" line="55"/>
-        <source>Pages</source>
-        <translation>Páginas</translation>
-    </message>
-</context>
-<context>
-    <name>LinkObjectBar</name>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="128"/>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="297"/>
-        <source>LinkObject color (click to edit)</source>
-        <translation type="unfinished">Color de LinkObject (clic para editar)</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="57"/>
+        <source>Down</source>
+        <translation type="unfinished">Bajar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="137"/>
-        <source>Highlight style</source>
-        <translation>Estilo de resaltado</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="58"/>
+        <source>Rename</source>
+        <translation type="unfinished">Cambiar nombre</translation>
     </message>
     <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="144"/>
-        <source>Cover text</source>
-        <translation type="unfinished">Cubrir texto</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="59"/>
+        <source>Duplicate</source>
+        <translation type="unfinished">Duplicar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="145"/>
-        <source>Underline</source>
-        <translation type="unfinished">Subrayado</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="60"/>
+        <source>Choose several</source>
+        <translation type="unfinished">Elegir varios</translation>
     </message>
     <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="146"/>
-        <source>Dotted underline</source>
-        <translation type="unfinished">Subrayado punteado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="165"/>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="316"/>
-        <source>Adjust highlight range</source>
-        <translation>Ajustar rango de resaltado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="174"/>
-        <source>Edit LinkObject description</source>
-        <translation type="unfinished">Editar descripción de LinkObject</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="186"/>
-        <source>Slot %1</source>
-        <translation type="unfinished">Ranura %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="199"/>
-        <source>Enter description...</source>
-        <translation type="unfinished">Introducir descripción...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="215"/>
-        <source>Confirm</source>
-        <translation type="unfinished">Confirmar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="227"/>
-        <source>Cancel</source>
-        <translation type="unfinished">Cancelar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="294"/>
-        <source>Highlight color (click to edit)</source>
-        <translation>Color de resaltado (clic para editar)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="315"/>
-        <source>Done adjusting</source>
-        <translation>Ajuste finalizado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="368"/>
-        <source>Position link</source>
-        <translation type="unfinished">Posicionar enlace</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="371"/>
-        <source>URL link</source>
-        <translation type="unfinished">Enlace URL</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="374"/>
-        <source>Markdown link</source>
-        <translation type="unfinished">Enlace Markdown</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="380"/>
-        <source>Clear the %1 from slot %2?</source>
-        <translation type="unfinished">¿Limpiar %1 de la ranura %2?</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="387"/>
-        <source>This also clears the matching slot on the linked annotation, freeing it at both ends.</source>
-        <translation>Esto también borra el espacio correspondiente en la anotación vinculada, liberándola en ambos extremos.</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="393"/>
-        <source>Clear Slot</source>
-        <translation type="unfinished">Limpiar ranura</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="490"/>
-        <source>Select Highlight Color</source>
-        <translation>Seleccionar color de resaltado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/LinkObjectBar.cpp" line="490"/>
-        <source>Select LinkObject Color</source>
-        <translation type="unfinished">Seleccionar color del objeto de enlace</translation>
+        <location filename="../../source/quick/ui/LayerList.qml" line="61"/>
+        <source>Delete</source>
+        <translation type="unfinished">Eliminar</translation>
     </message>
 </context>
 <context>
-    <name>LinkSlotButton</name>
+    <name>LayersModel</name>
     <message>
-        <location filename="../../source/ui/widgets/LinkSlotButton.cpp" line="304"/>
-        <source>Empty slot (click to add link)</source>
-        <translation>Ranura vacía (clic para añadir enlace)</translation>
+        <location filename="../../source/quick/ui/LayersModel.cpp" line="200"/>
+        <source>Layer %1</source>
+        <translation type="unfinished">Capa %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/widgets/LinkSlotButton.cpp" line="307"/>
-        <source>Position link (click to navigate, long-press to delete)</source>
-        <translation>Enlace de posición (clic para navegar, mantener pulsado para eliminar)</translation>
+        <location filename="../../source/quick/ui/LayersModel.cpp" line="244"/>
+        <source>Delete &quot;%1&quot;?</source>
+        <translation type="unfinished">¿Borrar “%1”?</translation>
     </message>
     <message>
-        <location filename="../../source/ui/widgets/LinkSlotButton.cpp" line="310"/>
-        <source>URL link (click to open, long-press to delete)</source>
-        <translation>Enlace URL (clic para abrir, mantener pulsado para eliminar)</translation>
+        <location filename="../../source/quick/ui/LayersModel.cpp" line="245"/>
+        <source>Everything written on it is deleted, too. Pictures, texts and links on it go to the layer below. This can&apos;t be undone.</source>
+        <translation type="unfinished">También se borra todo lo escrito en ella. Las imágenes, los textos y los enlaces que contiene pasan a la capa de abajo. No se puede deshacer.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/widgets/LinkSlotButton.cpp" line="313"/>
-        <source>Markdown link (click to view, long-press to delete)</source>
-        <translation>Enlace Markdown (clic para ver, mantener pulsado para eliminar)</translation>
+        <location filename="../../source/quick/ui/LayersModel.cpp" line="246"/>
+        <source>Delete</source>
+        <translation type="unfinished">Eliminar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/widgets/LinkSlotButton.cpp" line="316"/>
-        <source>Position link started (open a slot on another annotation to finish, long-press to cancel)</source>
-        <translation>Enlace de posición iniciado (abra un espacio en otra anotación para terminar, mantenga presionado para cancelar)</translation>
+        <location filename="../../source/quick/ui/LayersModel.cpp" line="273"/>
+        <source>Name of the layer</source>
+        <translation type="unfinished">Nombre de la capa</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/LayersModel.cpp" line="376"/>
+        <source>%n layer(s) merged into &quot;%1&quot;</source>
+        <translation type="unfinished">
+            <numerusform>%n capa combinada en “%1”</numerusform>
+            <numerusform>%n capas combinadas en “%1”</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LayersModel.cpp" line="386"/>
+        <source>Now on &quot;%1&quot;</source>
+        <translation type="unfinished">Ahora en “%1”</translation>
+    </message>
+</context>
+<context>
+    <name>LayoutTiles</name>
+    <message>
+        <location filename="../../source/quick/ui/LayoutTiles.qml" line="11"/>
+        <source>Tabs and tray</source>
+        <translation type="unfinished">Pestañas y barra de herramientas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LayoutTiles.qml" line="11"/>
+        <source>Pens at the edge</source>
+        <translation type="unfinished">Bolígrafos en el borde</translation>
+    </message>
+</context>
+<context>
+    <name>LetterColors</name>
+    <message>
+        <location filename="../../source/quick/ui/LetterColors.qml" line="35"/>
+        <source>Colour %1</source>
+        <translation type="unfinished">Color %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LetterColors.qml" line="43"/>
+        <source>Another colour</source>
+        <translation type="unfinished">Otro color</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LetterColors.qml" line="46"/>
+        <source>Text</source>
+        <translation type="unfinished">Texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LetterColors.qml" line="47"/>
+        <source>Automatic</source>
+        <translation type="unfinished">Automático</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LetterColors.qml" line="48"/>
+        <source>Behind it</source>
+        <translation type="unfinished">Detrás</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LetterColors.qml" line="49"/>
+        <source>None</source>
+        <translation type="unfinished">Ninguno</translation>
+    </message>
+</context>
+<context>
+    <name>Letters</name>
+    <message>
+        <location filename="../../source/quick/ui/Letters.qml" line="20"/>
+        <source>Font</source>
+        <translation type="unfinished">Tipografía</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Letters.qml" line="21"/>
+        <source>Of the system</source>
+        <translation type="unfinished">Del sistema</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Letters.qml" line="28"/>
+        <source>Size</source>
+        <translation type="unfinished">Tamaño</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Letters.qml" line="40"/>
+        <source>On the lines of the paper</source>
+        <translation type="unfinished">En las líneas del papel</translation>
+    </message>
+</context>
+<context>
+    <name>LibraryModel</name>
+    <message>
+        <location filename="../../source/quick/ui/LauncherTests.h" line="591"/>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="274"/>
+        <source>Starred</source>
+        <translation type="unfinished">Destacados</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="89"/>
+        <source>Yesterday</source>
+        <translation type="unfinished">Ayer</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="93"/>
+        <source>%n page(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n página</numerusform>
+            <numerusform>%n páginas</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="186"/>
+        <source>Found</source>
+        <translation type="unfinished">Encontrado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="198"/>
+        <source>Recent</source>
+        <translation type="unfinished">Recientes</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="199"/>
+        <source>Other places</source>
+        <translation type="unfinished">Otros lugares</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="200"/>
+        <source>Folders</source>
+        <translation type="unfinished">Carpetas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="201"/>
+        <source>Marks</source>
+        <translation type="unfinished">Etiquetas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="202"/>
+        <source>Deleted</source>
+        <translation type="unfinished">Eliminados</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="203"/>
+        <source>All notebooks</source>
+        <translation type="unfinished">Todos los cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="221"/>
+        <source>In no folder</source>
+        <translation type="unfinished">En ninguna carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="274"/>
+        <source>Red</source>
+        <translation type="unfinished">Rojo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="274"/>
+        <source>Orange</source>
+        <translation type="unfinished">Naranja</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="274"/>
+        <source>Green</source>
+        <translation type="unfinished">Verde</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="274"/>
+        <source>Blue</source>
+        <translation type="unfinished">Azul</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="274"/>
+        <source>Purple</source>
+        <translation type="unfinished">Morado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/LibraryModel.cpp" line="274"/>
+        <source>Grey</source>
+        <translation type="unfinished">Gris</translation>
+    </message>
+</context>
+<context>
+    <name>LocalMerge</name>
+    <message>
+        <location filename="../../source/sync/LocalMerge.cpp" line="385"/>
+        <source>The notebook can&apos;t be read.</source>
+        <translation type="unfinished">No se puede leer el cuaderno.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/LocalMerge.cpp" line="386"/>
+        <source>This is another notebook with the same name.</source>
+        <translation type="unfinished">Es otro cuaderno con el mismo nombre.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/LocalMerge.cpp" line="387"/>
+        <source>The notebook is from SpeedyNote 1.x. Open it and change something first.</source>
+        <translation type="unfinished">El cuaderno es de SpeedyNote 1.x. Ábralo y cambie algo primero.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/LocalMerge.cpp" line="388"/>
+        <source>A newer SpeedyNote is needed to change this notebook.</source>
+        <translation type="unfinished">Hace falta una versión más reciente de SpeedyNote para modificar este cuaderno.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/LocalMerge.cpp" line="389"/>
+        <source>There is no space left on the disk.</source>
+        <translation type="unfinished">No queda espacio en el disco.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/LocalMerge.cpp" line="416"/>
+        <source>The notebook is open.</source>
+        <translation type="unfinished">El cuaderno está abierto.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/LocalMerge.cpp" line="420"/>
+        <source>Its last save was interrupted. That is finished first.</source>
+        <translation type="unfinished">Se interrumpió su último guardado. Primero se terminará.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/LocalMerge.cpp" line="423"/>
+        <source>Its last save was interrupted and can&apos;t be finished.</source>
+        <translation type="unfinished">Se interrumpió su último guardado y no se puede terminar.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/LocalMerge.cpp" line="539"/>
+        <source>The merged notebook can&apos;t be saved.</source>
+        <translation type="unfinished">No se puede guardar el cuaderno combinado.</translation>
     </message>
 </context>
 <context>
     <name>MacMenuBar</name>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="61"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="60"/>
         <source>&amp;File</source>
         <translation>&amp;Archivo</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="62"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="66"/>
         <source>&amp;Edit</source>
         <translation>&amp;Editar</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="63"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="71"/>
         <source>&amp;View</source>
         <translation>&amp;Ver</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="64"/>
-        <source>&amp;Document</source>
-        <translation>&amp;Documento</translation>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="74"/>
+        <source>Page Layout</source>
+        <translation type="unfinished">Diseño de página</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="65"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="77"/>
+        <source>Two Sides</source>
+        <translation type="unfinished">Dos paneles</translation>
+    </message>
+    <message>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="85"/>
+        <source>&amp;Go</source>
+        <translation type="unfinished">&amp;Ir</translation>
+    </message>
+    <message>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="89"/>
+        <source>&amp;Insert</source>
+        <translation type="unfinished">&amp;Insertar</translation>
+    </message>
+    <message>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="94"/>
+        <source>F&amp;ormat</source>
+        <translation type="unfinished">F&amp;ormato</translation>
+    </message>
+    <message>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="100"/>
+        <source>&amp;Pages</source>
+        <translation type="unfinished">&amp;Páginas</translation>
+    </message>
+    <message>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="111"/>
+        <source>Annotation</source>
+        <translation type="unfinished">Anotación</translation>
+    </message>
+    <message>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="119"/>
+        <source>Handwriting</source>
+        <translation type="unfinished">Escritura a mano</translation>
+    </message>
+    <message>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="105"/>
         <source>&amp;Tools</source>
         <translation>&amp;Herramientas</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="66"/>
-        <source>&amp;OCR</source>
-        <translation>&amp;OCR</translation>
-    </message>
-    <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="67"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="124"/>
         <source>&amp;Window</source>
         <translation>&amp;Ventana</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="68"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="126"/>
         <source>&amp;Help</source>
         <translation>Ay&amp;uda</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="92"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="54"/>
         <source>About SpeedyNote</source>
         <translation>Acerca de SpeedyNote</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="157"/>
-        <source>PDF Sources...</source>
-        <translation>Orígenes de PDF...</translation>
-    </message>
-    <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="203"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="128"/>
         <source>Visit GitHub</source>
         <translation>Visitar GitHub</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="208"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="129"/>
         <source>Report a Bug...</source>
         <translation>Informar de un error...</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="381"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="108"/>
         <source>Highlighter Style</source>
         <translation>Estilo de resaltador</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="392"/>
-        <source>Object Mode</source>
-        <translation>Modo de objeto</translation>
-    </message>
-    <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="419"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="113"/>
         <source>Object</source>
         <translation>Objeto</translation>
     </message>
     <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="433"/>
+        <location filename="../../source/macos/MacMenuBar.cpp" line="116"/>
         <source>Layers</source>
         <translation type="unfinished">Capas</translation>
-    </message>
-    <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="443"/>
-        <source>Links</source>
-        <translation type="unfinished">Enlaces</translation>
-    </message>
-    <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="482"/>
-        <source>OCR Language...</source>
-        <translation type="unfinished">Idioma de OCR...</translation>
-    </message>
-    <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="490"/>
-        <source>Lock All OCR Text</source>
-        <translation type="unfinished">Bloquear todo el texto OCR</translation>
     </message>
 </context>
 <context>
     <name>MainWindow</name>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="3466"/>
-        <location filename="../../source/MainWindow.cpp" line="3475"/>
-        <location filename="../../source/MainWindow.cpp" line="3584"/>
-        <source>Export Failed</source>
-        <translation>Error al exportar</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3494"/>
-        <location filename="../../source/MainWindow.cpp" line="3576"/>
-        <source>Export Complete</source>
-        <translation>Exportación completada</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4372"/>
-        <location filename="../../source/MainWindow.cpp" line="4408"/>
-        <location filename="../../source/MainWindow.cpp" line="4424"/>
-        <location filename="../../source/MainWindow.cpp" line="4432"/>
-        <source>Page Import (Debug)</source>
-        <translation>Importar páginas (depuración)</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4373"/>
-        <source>No document is open in the active pane.</source>
-        <translation>No hay ningún documento abierto en el panel activo.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4409"/>
-        <source>Open a second document in another tab or split pane to import from.</source>
-        <translation>Abra un segundo documento en otra pestaña o panel dividido para importar desde él.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4425"/>
-        <source>Source document has no pages to import.</source>
-        <translation>El documento de origen no tiene páginas para importar.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4433"/>
-        <source>Import failed.</source>
-        <translation>Error al importar.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4484"/>
-        <location filename="../../source/MainWindow.cpp" line="4516"/>
-        <location filename="../../source/MainWindow.cpp" line="4526"/>
-        <source>Copy Pages</source>
-        <translation>Copiar páginas</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4485"/>
-        <source>Open another document in a tab or split pane to copy pages into it.</source>
-        <translation>Abra otro documento en una pestaña o panel dividido para copiar páginas en él.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4497"/>
-        <source>%1 (%2)</source>
-        <translation type="unfinished">%1 (%2)</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4517"/>
-        <source>Failed to copy the selected pages.</source>
-        <translation>Error al copiar las páginas seleccionadas.</translation>
-    </message>
-    <message numerus="yes">
-        <location filename="../../source/MainWindow.cpp" line="4527"/>
-        <source>Copied %n page(s) to &quot;%1&quot;.</source>
-        <translation>
-            <numerusform>Se ha copiado %n página a &quot;%1&quot;.</numerusform>
-            <numerusform>Se han copiado %n páginas a &quot;%1&quot;.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="7559"/>
-        <source>Untitled</source>
-        <translation>Sin título</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="639"/>
-        <location filename="../../source/MainWindow.cpp" line="9387"/>
-        <source>canvas</source>
-        <translation>lienzo</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="639"/>
-        <location filename="../../source/MainWindow.cpp" line="9387"/>
-        <source>document</source>
-        <translation>documento</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="642"/>
-        <location filename="../../source/MainWindow.cpp" line="9390"/>
-        <source>Save Changes?</source>
-        <translation>¿Guardar cambios?</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="643"/>
-        <source>This %1 has unsaved changes. Do you want to save before closing?</source>
-        <translation>Este %1 tiene cambios sin guardar. ¿Desea guardarlos antes de cerrar?</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="658"/>
-        <location filename="../../source/MainWindow.cpp" line="675"/>
-        <location filename="../../source/MainWindow.cpp" line="699"/>
-        <location filename="../../source/MainWindow.cpp" line="3864"/>
-        <location filename="../../source/MainWindow.cpp" line="3952"/>
-        <location filename="../../source/MainWindow.cpp" line="9408"/>
-        <location filename="../../source/MainWindow.cpp" line="9422"/>
-        <location filename="../../source/MainWindow.cpp" line="9436"/>
-        <location filename="../../source/MainWindow.cpp" line="9755"/>
-        <source>Save Error</source>
-        <translation>Error al guardar</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="659"/>
-        <location filename="../../source/MainWindow.cpp" line="3865"/>
-        <location filename="../../source/MainWindow.cpp" line="3953"/>
-        <source>Failed to save document to:
-%1</source>
-        <translation>No se pudo guardar el documento en:
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="676"/>
-        <location filename="../../source/MainWindow.cpp" line="700"/>
-        <source>PDF sources could not be finalized. Repair the unavailable sources before closing.</source>
-        <translation>No se pudieron finalizar los orígenes de PDF. Repare los orígenes no disponibles antes de cerrar.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="1054"/>
-        <source>Current Document Settings...</source>
-        <translation>Configuración del documento actual...</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3396"/>
-        <source>Share Notebook</source>
-        <translation type="unfinished">Compartir cuaderno</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3398"/>
-        <source>Export Notebook</source>
-        <translation type="unfinished">Exportar cuaderno</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3423"/>
-        <source>The document has unsaved changes.
-Please save the document before exporting.
-
-Would you like to save now?</source>
-        <translation>El documento tiene cambios sin guardar.
-Guarde el documento antes de exportar.
-
-¿Desea guardar ahora?</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3452"/>
-        <location filename="../../source/MainWindow.cpp" line="3533"/>
-        <source>Could not find a unique filename. Please choose a different location.</source>
-        <translation>No se pudo encontrar un nombre de archivo único. Por favor, elija una ubicación diferente.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3803"/>
-        <location filename="../../source/MainWindow.cpp" line="3839"/>
-        <source>Save Canvas</source>
-        <translation>Guardar lienzo</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3803"/>
-        <location filename="../../source/MainWindow.cpp" line="3839"/>
-        <location filename="../../source/MainWindow.cpp" line="3928"/>
-        <location filename="../../source/MainWindow.cpp" line="3935"/>
-        <source>Save Document</source>
-        <translation>Guardar documento</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3841"/>
-        <source>SpeedyNote Bundle (*.snb)</source>
-        <translation>Paquete SpeedyNote (*.snb)</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="1075"/>
-        <source>Settings</source>
-        <translation>Ajustes</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3929"/>
-        <location filename="../../source/MainWindow.cpp" line="3936"/>
-        <source>No document is open.</source>
-        <translation>No hay ningún documento abierto.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4109"/>
-        <source>SpeedyNote Files (*.snb *.pdf);;SpeedyNote Bundle (*.snb);;PDF Documents (*.pdf);;All Files (*)</source>
-        <translation>Archivos de SpeedyNote (*.snb *.pdf);;Paquete SpeedyNote (*.snb);;Documentos PDF (*.pdf);;Todos los archivos (*)</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4088"/>
-        <location filename="../../source/MainWindow.cpp" line="4112"/>
-        <source>Open Document</source>
-        <translation>Abrir documento</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="1064"/>
-        <source>Lock All OCR Text</source>
-        <translation>Bloquear todo el texto OCR</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="1071"/>
-        <source>Import Pages from Other Doc (Debug)...</source>
-        <translation>Importar páginas de otro documento (depuración)...</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3404"/>
-        <location filename="../../source/MainWindow.cpp" line="3411"/>
-        <source>No document is currently open.</source>
-        <translation>Actualmente no hay ningún documento abierto.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3489"/>
-        <source>Share Notebook Package</source>
-        <translation>Compartir paquete de notas</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="2998"/>
-        <source>Warning</source>
-        <translation>Advertencia</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3420"/>
-        <source>This document has not been saved yet.
-It must be saved before it can be exported.
-
-Would you like to save now?</source>
-        <translation>Este documento aún no se ha guardado.
-Debe guardarse antes de poder exportarlo.
-
-¿Desea guardarlo ahora?</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3426"/>
-        <source>Save Document First</source>
-        <translation>Guardar documento primero</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3467"/>
-        <source>PDF sources could not be finalized. Repair the unavailable sources and try again.</source>
-        <translation>No se pudieron finalizar los orígenes de PDF. Repare los orígenes no disponibles e inténtelo de nuevo.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3495"/>
-        <source>Notebook exported successfully.
-
-File: %1
-Size: %2 MB</source>
-        <translation>Cuaderno exportado con éxito.
-
-Archivo: %1
-Tamaño: %2 MB</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3513"/>
-        <source>Edgeless canvases cannot be exported to PDF. Export as a notebook package instead.</source>
-        <translation>Los lienzos sin bordes no se pueden exportar a PDF. Expórtelos como un paquete de bloc de notas en su lugar.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3570"/>
-        <location filename="../../source/MainWindow.cpp" line="3573"/>
-        <source>Share PDF</source>
-        <translation>Compartir PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3577"/>
-        <source>PDF exported successfully!
-
-Pages exported: %1
-File size: %2 KB</source>
-        <translation>¡PDF exportado correctamente!
-
-Páginas exportadas: %1
-Tamaño del archivo: %2 KB</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3585"/>
-        <source>Failed to export PDF:
-%1</source>
-        <translation>Error al exportar PDF:
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3792"/>
-        <source>Untitled Canvas</source>
-        <translation>Lienzo sin título</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3792"/>
-        <source>Untitled Document</source>
-        <translation>Documento sin título</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3814"/>
-        <source>Overwrite?</source>
-        <translation>¿Sobrescribir?</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="3815"/>
-        <source>A document named &apos;%1&apos; already exists.
-Do you want to replace it?</source>
-        <translation>Ya existe un documento llamado &apos;%1&apos;.
-¿Desea reemplazarlo?</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4081"/>
-        <source>No Documents</source>
-        <translation>Sin documentos</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4082"/>
-        <source>No saved documents found.
-
-Documents are saved to:
-%1</source>
-        <translation>No se encontraron documentos guardados.
-
-Los documentos se guardan en:
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4089"/>
-        <source>Select a document:</source>
-        <translation>Seleccione un documento:</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4130"/>
-        <location filename="../../source/MainWindow.cpp" line="5004"/>
-        <source>Load Error</source>
-        <translation>Error de carga</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4131"/>
-        <source>Failed to load document from:
-%1</source>
-        <translation>Error al cargar el documento desde:
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4316"/>
-        <source>Cannot Delete</source>
-        <translation>No se puede eliminar</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4317"/>
-        <source>Cannot delete the last remaining page.</source>
-        <translation>No se puede eliminar la última página restante.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4666"/>
-        <location filename="../../source/MainWindow.cpp" line="4777"/>
+        <location filename="../../source/platform/PlatformServices.cpp" line="153"/>
         <source>PDF Files (*.pdf);;All Files (*)</source>
         <translation>Archivos PDF (*.pdf);;Todos los archivos (*)</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="4780"/>
-        <source>Open PDF</source>
-        <translation>Abrir PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4683"/>
-        <location filename="../../source/MainWindow.cpp" line="4807"/>
-        <source>PDF Error</source>
-        <translation>Error de PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="172"/>
-        <location filename="../../source/MainWindow.cpp" line="1043"/>
-        <location filename="../../source/MainWindow.cpp" line="3318"/>
-        <source>PDF Sources...</source>
-        <translation>Orígenes de PDF...</translation>
-    </message>
-    <message>
-        <location filename="../../source/macos/MacMenuBar.cpp" line="170"/>
-        <location filename="../../source/MainWindow.cpp" line="3317"/>
-        <source>Repair PDF Sources... (%1)</source>
-        <translation>Reparar orígenes de PDF... (%1)</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4665"/>
-        <location filename="../../source/MainWindow.cpp" line="4689"/>
-        <source>Add Pages from PDF</source>
-        <translation>Añadir páginas desde PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4684"/>
-        <source>The selected PDF could not be opened:
-%1</source>
-        <translation>No se pudo abrir el PDF seleccionado:
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4711"/>
-        <source>PDF Import</source>
-        <translation>Importación de PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4712"/>
-        <source>The selected PDF pages could not be added to this document.</source>
-        <translation>Las páginas PDF seleccionadas no se pudieron añadir a este documento.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4808"/>
-        <source>Failed to open PDF file:
-%1</source>
-        <translation>No se pudo abrir el archivo PDF:
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="4988"/>
-        <source>Open SpeedyNote Bundle (.snb folder)</source>
-        <translation>Abrir paquete de SpeedyNote (carpeta .snb)</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="5005"/>
-        <source>Selected folder is not a valid SpeedyNote bundle.
-Missing document.json manifest.
-
-%1</source>
-        <translation>La carpeta seleccionada no es un paquete de SpeedyNote válido.
-Falta el manifiesto document.json.
-
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="5124"/>
-        <source>Jump to Page</source>
-        <translation>Ir a la página</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="5124"/>
-        <source>Enter Page Number:</source>
-        <translation>Introduzca el número de página:</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="6080"/>
-        <source>Pick recolor target</source>
-        <translation>Seleccionar objetivo de recoloreado</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="6739"/>
-        <source>No results found</source>
-        <translation>No se encontraron resultados</translation>
-    </message>
-    <message numerus="yes">
-        <location filename="../../source/MainWindow.cpp" line="6741"/>
-        <source>%n match(es)</source>
-        <translation>
-            <numerusform>%n coincidencia</numerusform>
-            <numerusform>%n coincidencias</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="6817"/>
+        <location filename="../../source/app/Ocr.cpp" line="380"/>
         <source>Scanning...</source>
         <translation>Escaneando...</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="6874"/>
+        <location filename="../../source/app/Ocr.cpp" line="460"/>
         <source>Scanning all pages...</source>
         <translation>Escaneando todas las páginas...</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="6952"/>
-        <location filename="../../source/MainWindow.cpp" line="6984"/>
+        <location filename="../../source/app/Ocr.cpp" line="427"/>
         <source>Auto-scanning...</source>
         <translation>Autoescaneando...</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7130"/>
+        <location filename="../../source/app/Ocr.cpp" line="557"/>
+        <source>%1 pages could not be read: %2</source>
+        <translation type="unfinished">No se pudieron leer %1 páginas: %2</translation>
+    </message>
+    <message>
+        <location filename="../../source/app/Ocr.cpp" line="629"/>
         <source>Done: %1 words</source>
         <translation>Hecho: %1 palabras</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7142"/>
+        <location filename="../../source/app/Ocr.cpp" line="554"/>
         <source>OCR complete: %1 pages scanned, %2 with text</source>
         <translation>OCR completado: %1 páginas escaneadas, %2 con texto</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7179"/>
+        <location filename="../../source/app/Ocr.cpp" line="156"/>
         <source>OCR error: %1</source>
         <translation>Error de OCR: %1</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7366"/>
+        <location filename="../../source/app/Ocr.cpp" line="216"/>
         <source>System default</source>
         <translation>Predeterminado del sistema</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7367"/>
+        <location filename="../../source/app/Ocr.cpp" line="217"/>
         <source>System default (%1)</source>
         <translation>Predeterminado del sistema (%1)</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7375"/>
+        <location filename="../../source/app/Ocr.cpp" line="225"/>
         <source>This engine cannot detect the script it is reading. It uses the handwriting recognizer Windows picked for your language, so choose a language below when writing in another script.</source>
         <translation>Este motor no puede detectar el sistema de escritura que está leyendo. Utiliza el reconocedor de escritura a mano que Windows seleccionó para tu idioma, así que elige un idioma a continuación si escribes en otro sistema.</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7546"/>
-        <source>%1[*]</source>
-        <translation>%1[*]</translation>
+        <location filename="../../source/app/Ocr.cpp" line="630"/>
+        <source>No text was recognized</source>
+        <translation type="unfinished">No se reconoció texto</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7548"/>
-        <source>%1[*] — SpeedyNote</source>
-        <translation>%1[*] — SpeedyNote</translation>
+        <location filename="../../source/app/Ocr.cpp" line="633"/>
+        <source>Search finds them, &quot;Show Recognized Text&quot; shows them.</source>
+        <translation type="unfinished">La búsqueda los encuentra, y “Mostrar texto reconocido” los muestra.</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7611"/>
-        <source>OCR Language</source>
-        <translation>Idioma de OCR</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="7617"/>
-        <source>Document: %1</source>
-        <translation>Documento: %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="7623"/>
-        <source>Handwriting recognition language for this document:</source>
-        <translation>Idioma de reconocimiento de escritura para este documento:</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="7628"/>
-        <source>Use global setting</source>
-        <translation>Usar configuración global</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="7363"/>
+        <location filename="../../source/app/Ocr.cpp" line="213"/>
         <source>Auto-detect (system default)</source>
         <translation>Detección automática (predeterminado del sistema)</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7692"/>
-        <source>&quot;Use global setting&quot; inherits from Settings &gt; Language &gt; Handwriting Recognition Language.</source>
-        <translation>«Usar configuración global» hereda de Ajustes &gt; Idioma &gt; Idioma de reconocimiento de escritura.</translation>
+        <location filename="../../source/app/Notebooks.cpp" line="113"/>
+        <source>Not saved: the disk is full.</source>
+        <translation type="unfinished">No guardado: el disco está lleno.</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7739"/>
-        <location filename="../../source/MainWindow.cpp" line="7754"/>
-        <source>Convert OCR Text</source>
-        <translation>Convertir texto OCR</translation>
+        <location filename="../../source/app/Notebooks.cpp" line="115"/>
+        <source>Not saved: the notebook&apos;s folder isn&apos;t there any more.</source>
+        <translation type="unfinished">No guardado: la carpeta del cuaderno ya no está.</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7740"/>
-        <source>Convert this recognized text into an editable text box?
-
-The recognized block is removed and its ink is excluded from future scans.</source>
-        <translation>¿Desea convertir este texto reconocido en un cuadro de texto editable?
-
-El bloque reconocido se eliminará y su trazo se excluirá de futuros análisis.</translation>
+        <location filename="../../source/app/Notebooks.cpp" line="117"/>
+        <source>Not saved: SpeedyNote may not write to the notebook&apos;s folder.</source>
+        <translation type="unfinished">No guardado: SpeedyNote no puede escribir en la carpeta del cuaderno.</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="7755"/>
-        <source>This recognized text is no longer available. A new scan may have replaced it.</source>
-        <translation>Este texto reconocido ya no está disponible. Es posible que un nuevo análisis lo haya reemplazado.</translation>
+        <location filename="../../source/app/Notebooks.cpp" line="119"/>
+        <source>Not saved: the copy for SpeedyNote 1.x could not be made.</source>
+        <translation type="unfinished">No guardado: no se pudo crear la copia para SpeedyNote 1.x.</translation>
     </message>
     <message>
-        <location filename="../../source/MainWindow.cpp" line="8649"/>
-        <source>New Edgeless Canvas</source>
-        <translation>Nuevo lienzo sin bordes</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="8654"/>
-        <source>New Paged Notebook</source>
-        <translation>Nuevo cuaderno paginado</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="8662"/>
-        <source>Open PDF...</source>
-        <translation>Abrir PDF...</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="8667"/>
-        <source>Open Notebook...</source>
-        <translation>Abrir cuaderno...</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="8700"/>
-        <source>Drawing without the GPU</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="8701"/>
-        <source>SpeedyNote ended unexpectedly last time, just as it began to draw with the graphics processor (GPU). It now uses the main processor (CPU) instead, which works everywhere but can be slower.
-
-You can change this in Settings, under Tools.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="8707"/>
-        <source>Try again at the next start</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="9391"/>
-        <source>The %1 &quot;%2&quot; has unsaved changes. Do you want to save before quitting?</source>
-        <translation>El %1 &quot;%2&quot; tiene cambios sin guardar. ¿Desea guardar antes de salir?</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="9409"/>
-        <source>Failed to save document to:
-%1
-
-Quit anyway?</source>
-        <translation>Error al guardar el documento en:
-%1
-
-¿Salir de todos modos?</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="9423"/>
-        <location filename="../../source/MainWindow.cpp" line="9437"/>
-        <source>PDF sources could not be finalized. Repair the unavailable sources before quitting.</source>
-        <translation>No se pudieron finalizar los orígenes de PDF. Repare los orígenes no disponibles antes de salir.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="9756"/>
-        <source>Failed to save document before closing.</source>
-        <translation>Error al guardar el documento antes de cerrar.</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="9803"/>
-        <source>The file does not exist:
-%1</source>
-        <translation>El archivo no existe:
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="9837"/>
-        <location filename="../../source/MainWindow.cpp" line="9855"/>
-        <source>Open Error</source>
-        <translation>Error de apertura</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="9838"/>
-        <source>Failed to open file:
-%1</source>
-        <translation>Error al abrir el archivo:
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="9856"/>
-        <source>Failed to create tab for:
-%1</source>
-        <translation>Error al crear la pestaña para:
-%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="9802"/>
-        <source>File Not Found</source>
-        <translation>Archivo no encontrado</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="614"/>
-        <source>Notice</source>
-        <translation type="unfinished">Aviso</translation>
-    </message>
-    <message>
-        <location filename="../../source/MainWindow.cpp" line="615"/>
-        <source>At least one tab must remain open.</source>
-        <translation type="unfinished">Al menos una pestaña debe permanecer abierta.</translation>
+        <location filename="../../source/app/Notebooks.cpp" line="123"/>
+        <source>Not saved: the files could not be written.</source>
+        <translation type="unfinished">No guardado: no se pudieron escribir los archivos.</translation>
     </message>
 </context>
 <context>
     <name>MarkdownNote</name>
     <message>
-        <location filename="../../source/core/MarkdownNote.cpp" line="106"/>
-        <location filename="../../source/core/MarkdownNote.cpp" line="111"/>
+        <location filename="../../source/core/MarkdownNote.cpp" line="104"/>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="482"/>
         <source>Untitled</source>
         <translation>Sin título</translation>
     </message>
 </context>
 <context>
-    <name>MarkdownNoteEntry</name>
+    <name>Menu</name>
     <message>
-        <location filename="../../source/text/MarkdownNoteEntry.cpp" line="80"/>
-        <location filename="../../source/text/MarkdownNoteEntry.cpp" line="335"/>
-        <source>Untitled Note</source>
-        <translation>Nota sin título</translation>
-    </message>
-    <message>
-        <location filename="../../source/text/MarkdownNoteEntry.cpp" line="45"/>
-        <location filename="../../source/text/MarkdownNoteEntry.cpp" line="104"/>
-        <source>Jump to linked annotation</source>
-        <translation>Ir a la anotación vinculada</translation>
-    </message>
-    <message>
-        <location filename="../../source/text/MarkdownNoteEntry.cpp" line="92"/>
-        <source>Edit note</source>
-        <translation>Editar nota</translation>
-    </message>
-    <message>
-        <location filename="../../source/text/MarkdownNoteEntry.cpp" line="113"/>
-        <source>Delete note</source>
-        <translation>Eliminar nota</translation>
-    </message>
-    <message>
-        <location filename="../../source/text/MarkdownNoteEntry.cpp" line="267"/>
-        <source>(empty note)</source>
-        <translation>(nota vacía)</translation>
+        <location filename="../../source/quick/ui/Menu.qml" line="79"/>
+        <source>Close %1</source>
+        <translation type="unfinished">Cerrar %1</translation>
     </message>
 </context>
 <context>
-    <name>MarkdownNotesSidebar</name>
+    <name>MoreMenu</name>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="65"/>
-        <source>No notes on this page</source>
-        <translation>No hay notas en esta página</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="20"/>
+        <source>Paste</source>
+        <translation type="unfinished">Pegar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="89"/>
-        <source>Search notes...</source>
-        <translation>Buscar notas...</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="21"/>
+        <source>Go to page</source>
+        <translation type="unfinished">Ir a la página</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="98"/>
-        <source>Search</source>
-        <translation>Buscar</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="22"/>
+        <source>Show everything</source>
+        <translation type="unfinished">Mostrar todo</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="110"/>
-        <source>Exit search mode</source>
-        <translation>Salir del modo de búsqueda</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="23"/>
+        <source>Layers</source>
+        <translation type="unfinished">Capas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="125"/>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="286"/>
-        <source>Pages:</source>
-        <translation>Páginas:</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="24"/>
+        <source>Page layout</source>
+        <translation type="unfinished">Diseño de página</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="135"/>
-        <source>to</source>
-        <translation>a</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="25"/>
+        <source>Handwriting</source>
+        <translation type="unfinished">Escritura a mano</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="145"/>
-        <source>All</source>
-        <translation>Todo</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="27"/>
+        <source>Notebook settings</source>
+        <translation type="unfinished">Ajustes del cuaderno</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="147"/>
-        <source>Search all pages in the notebook</source>
-        <translation>Buscar en todas las páginas del cuaderno</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="28"/>
+        <source>History</source>
+        <translation type="unfinished">Historial</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="237"/>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="238"/>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="339"/>
-        <source>No notes in this document</source>
-        <translation>No hay notas en este documento</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="29"/>
+        <source>Export</source>
+        <translation type="unfinished">Exportar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="286"/>
-        <source>Rows:</source>
-        <translation>Filas:</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="29"/>
+        <source>Share or export</source>
+        <translation type="unfinished">Compartir o exportar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="449"/>
-        <source>No results found for &quot;%1&quot;</source>
-        <translation>No se encontraron resultados para &quot;%1&quot;</translation>
-    </message>
-    <message numerus="yes">
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="450"/>
-        <source>%n result(s) found</source>
-        <translation>
-            <numerusform>Se ha encontrado %n resultado</numerusform>
-            <numerusform>Se han encontrado %n resultados</numerusform>
-        </translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="30"/>
+        <source>Rename</source>
+        <translation type="unfinished">Cambiar nombre</translation>
     </message>
     <message>
-        <location filename="../../source/ui/MarkdownNotesSidebar.cpp" line="471"/>
-        <source>No matching notes found</source>
-        <translation>No se encontraron notas coincidentes</translation>
-    </message>
-</context>
-<context>
-    <name>MarkerSubToolbar</name>
-    <message>
-        <location filename="../../source/ui/subtoolbars/MarkerSubToolbar.cpp" line="39"/>
-        <source>Color preset %1 (click to select, click again to edit)</source>
-        <translation>Preajuste de color %1 (clic para seleccionar, clic de nuevo para editar)</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="31"/>
+        <source>Move to folder</source>
+        <translation type="unfinished">Mover a carpeta</translation>
     </message>
     <message>
-        <location filename="../../source/ui/subtoolbars/MarkerSubToolbar.cpp" line="50"/>
-        <source>Thickness preset %1 (click to select, click again to edit)</source>
-        <translation>Preajuste de grosor %1 (clic para seleccionar, clic de nuevo para editar)</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="32"/>
+        <source>Save a copy</source>
+        <translation type="unfinished">Guardar una copia</translation>
     </message>
     <message>
-        <location filename="../../source/ui/subtoolbars/MarkerSubToolbar.cpp" line="309"/>
-        <source>Select Marker Color</source>
-        <translation>Seleccionar color del marcador</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="35"/>
+        <source>Side by side</source>
+        <translation type="unfinished">Lado a lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/subtoolbars/MarkerSubToolbar.cpp" line="350"/>
-        <source>Edit Marker Thickness</source>
-        <translation>Editar grosor del marcador</translation>
-    </message>
-</context>
-<context>
-    <name>MissingPdfBanner</name>
-    <message>
-        <location filename="../../source/ui/banners/MissingPdfBanner.cpp" line="36"/>
-        <source>PDF file not found</source>
-        <translation>Archivo PDF no encontrado</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="35"/>
+        <source>On top of each other</source>
+        <translation type="unfinished">Uno encima de otro</translation>
     </message>
     <message>
-        <location filename="../../source/ui/banners/MissingPdfBanner.cpp" line="41"/>
-        <source>Review Sources...</source>
-        <translation>Revisar orígenes...</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="36"/>
+        <source>Only one side</source>
+        <translation type="unfinished">Solo un lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/banners/MissingPdfBanner.cpp" line="98"/>
-        <source>PDF source &quot;%1&quot; is unavailable — %2 page background(s) affected.</source>
-        <translation>El origen PDF &quot;%1&quot; no está disponible — %2 fondo(s) de página afectado(s).</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="38"/>
+        <source>Open beside</source>
+        <translation type="unfinished">Abrir al lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/banners/MissingPdfBanner.cpp" line="102"/>
-        <source>%1 PDF source(s) unavailable — %2 page background(s) affected.</source>
-        <translation>%1 origen(es) PDF no disponible(s) — %2 fondo(s) de página afectado(s).</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="40"/>
+        <source>Pens at the edge</source>
+        <translation type="unfinished">Bolígrafos en el borde</translation>
     </message>
     <message>
-        <location filename="../../source/ui/banners/MissingPdfBanner.cpp" line="63"/>
-        <source>Dismiss</source>
-        <translation>Descartar</translation>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="40"/>
+        <source>Tabs and tray</source>
+        <translation type="unfinished">Pestañas y barra de herramientas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="41"/>
+        <source>Write with one finger</source>
+        <translation type="unfinished">Escribir con un dedo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="42"/>
+        <source>Fingers do nothing</source>
+        <translation type="unfinished">Los dedos no hacen nada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="43"/>
+        <source>Whole screen</source>
+        <translation type="unfinished">Pantalla completa</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/MoreMenu.qml" line="45"/>
+        <source>Settings</source>
+        <translation type="unfinished">Ajustes</translation>
     </message>
 </context>
 <context>
     <name>MuPdfExporter</name>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="712"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="721"/>
         <source>No document set for export</source>
         <translation>No se ha establecido ningún documento para exportar</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="718"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="724"/>
         <source>No output path specified</source>
         <translation>No se ha especificado la ruta de salida</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="726"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="730"/>
         <source>Invalid page range</source>
         <translation>Rango de páginas no válido</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="744"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="733"/>
         <source>Failed to initialize PDF engine</source>
         <translation>Error al inicializar el motor PDF</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="755"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="757"/>
         <source>Failed to open source PDF</source>
         <translation>Error al abrir el PDF de origen</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="767"/>
+        <location filename="../../source/pdf/MuPdfCanvasExport.cpp" line="133"/>
+        <location filename="../../source/pdf/MuPdfCanvasExport.cpp" line="170"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="763"/>
         <source>Export cancelled</source>
         <translation>Exportación cancelada</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="817"/>
+        <location filename="../../source/pdf/MuPdfCanvasExport.cpp" line="144"/>
+        <location filename="../../source/pdf/MuPdfCanvasExport.cpp" line="161"/>
+        <location filename="../../source/pdf/MuPdfCanvasExport.cpp" line="170"/>
+        <source>Failed to add the canvas to the PDF</source>
+        <translation type="unfinished">No se pudo añadir el lienzo al PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/pdf/MuPdfCanvasExport.cpp" line="147"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="806"/>
+        <source>Failed to add text boxes and other objects to the PDF</source>
+        <translation type="unfinished">No se pudieron añadir cuadros de texto ni otros objetos al PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/pdf/MuPdfCanvasExport.cpp" line="167"/>
+        <source>The canvas is too large for sheets of this size. Choose a larger one, or one page.</source>
+        <translation type="unfinished">El lienzo es demasiado grande para hojas de este tamaño. Elija uno más grande, o una sola página.</translation>
+    </message>
+    <message>
+        <location filename="../../source/pdf/MuPdfCanvasExport.cpp" line="713"/>
+        <location filename="../../source/pdf/MuPdfCanvasExport.cpp" line="739"/>
+        <source>Overview</source>
+        <translation type="unfinished">Vista general</translation>
+    </message>
+    <message>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="794"/>
         <source>Failed to export page %1</source>
         <translation>Error al exportar la página %1</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="843"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="748"/>
         <source>Failed to save PDF file</source>
         <translation>Error al guardar el archivo PDF</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="1077"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="1034"/>
         <source>Source PDF file not found: %1</source>
         <translation>Archivo PDF de origen no encontrado: %1</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="1092"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="1049"/>
         <source>Cannot export password-protected PDF.
 Please remove the password and try again.</source>
         <translation>No se puede exportar un PDF protegido con contraseña.
 Elimine la contraseña e inténtelo de nuevo.</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="1102"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="1059"/>
         <source>Source file is not a valid PDF document.</source>
         <translation>El archivo de origen no es un documento PDF válido.</translation>
     </message>
     <message>
-        <location filename="../../source/pdf/MuPdfExporter.cpp" line="1114"/>
+        <location filename="../../source/pdf/MuPdfExporter.cpp" line="1071"/>
         <source>Failed to open source PDF: %1</source>
         <translation>Error al abrir el PDF de origen: %1</translation>
     </message>
-</context>
-<context>
-    <name>NavigationBar</name>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="29"/>
-        <source>Back to Launcher</source>
-        <translation>Volver al lanzador</translation>
+    <message numerus="yes">
+        <location filename="../../source/pdf/MuPdfExporter.h" line="78"/>
+        <source>%n object(s) left out, which need a newer SpeedyNote</source>
+        <translation type="unfinished">
+            <numerusform>%n objeto omitido, que necesita una versión más reciente de SpeedyNote</numerusform>
+            <numerusform>%n objetos omitidos, que necesitan una versión más reciente de SpeedyNote</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/pdf/MuPdfExporter.h" line="82"/>
+        <source>%n part(s) of the canvas left out, which can&apos;t be read</source>
+        <translation type="unfinished">
+            <numerusform>%n parte del lienzo omitida, que no se puede leer</numerusform>
+            <numerusform>%n partes del lienzo omitidas, que no se pueden leer</numerusform>
+        </translation>
     </message>
     <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="34"/>
-        <source>Toggle Left Sidebar</source>
-        <translation>Alternar barra lateral izquierda</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="39"/>
-        <source>Save (Ctrl+S)</source>
-        <translation>Guardar (Ctrl+S)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="44"/>
-        <source>New Document</source>
-        <translation>Nuevo documento</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="51"/>
-        <source>Untitled</source>
-        <translation>Sin título</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="54"/>
-        <location filename="../../source/ui/NavigationBar.cpp" line="123"/>
-        <location filename="../../source/ui/NavigationBar.cpp" line="125"/>
-        <source>Click to toggle tab bar</source>
-        <translation>Haga clic para alternar la barra de pestañas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="63"/>
-        <source>Toggle Fullscreen</source>
-        <translation type="unfinished">Cambiar a pantalla completa</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="69"/>
-        <source>Share Notebook</source>
-        <translation>Compartir cuaderno</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="71"/>
-        <source>Export Notebook</source>
-        <translation>Exportar cuaderno</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="77"/>
-        <source>Toggle Markdown Notes</source>
-        <translation>Alternar notas Markdown</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/NavigationBar.cpp" line="82"/>
-        <source>Menu</source>
-        <translation>Menú</translation>
+        <location filename="../../source/pdf/MuPdfExporter.h" line="86"/>
+        <source>Made smaller (%1 %) to fit on one page of 200 x 200 inches</source>
+        <translation type="unfinished">Reducido (%1 %) para caber en una página de 200 x 200 pulgadas</translation>
     </message>
 </context>
 <context>
-    <name>NotebookCardDelegate</name>
+    <name>NameSign</name>
     <message>
-        <location filename="../../source/ui/launcher/NotebookCardDelegate.cpp" line="260"/>
-        <source>PDF</source>
-        <translation>PDF</translation>
+        <location filename="../../source/quick/ui/NameSign.qml" line="15"/>
+        <source>Notebooks</source>
+        <translation type="unfinished">Cuadernos</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/NotebookCardDelegate.cpp" line="262"/>
-        <source>Edgeless</source>
-        <translation>Sin bordes</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/NotebookCardDelegate.cpp" line="264"/>
-        <source>Paged</source>
-        <translation>Paginado</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/NotebookCardDelegate.cpp" line="301"/>
-        <source>Today %1</source>
-        <translation>Hoy %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/NotebookCardDelegate.cpp" line="303"/>
-        <source>Yesterday %1</source>
-        <translation>Ayer %1</translation>
+        <location filename="../../source/quick/ui/NameSign.qml" line="26"/>
+        <source>%1, open notebooks</source>
+        <translation type="unfinished">%1, cuadernos abiertos</translation>
     </message>
 </context>
 <context>
-    <name>NotesTreePanel</name>
+    <name>NotebookFile</name>
     <message>
-        <location filename="../../source/ui/sidebars/NotesTreePanel.cpp" line="218"/>
-        <source>Row %1</source>
-        <translation>Fila %1</translation>
+        <location filename="../../source/core/NotebookFile.cpp" line="153"/>
+        <source>This folder is not a SpeedyNote notebook.</source>
+        <translation type="unfinished">Esta carpeta no es un cuaderno de SpeedyNote.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/NotesTreePanel.cpp" line="222"/>
-        <source>Page %1</source>
-        <translation>Página %1</translation>
+        <location filename="../../source/core/NotebookFile.cpp" line="158"/>
+        <source>The file &quot;%1&quot; of the notebook can&apos;t be opened:
+%2</source>
+        <translation type="unfinished">No se puede abrir el archivo “%1” del cuaderno:
+%2</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/NotesTreePanel.cpp" line="240"/>
-        <location filename="../../source/ui/sidebars/NotesTreePanel.cpp" line="589"/>
-        <source>(no description)</source>
-        <translation>(sin descripción)</translation>
+        <location filename="../../source/core/NotebookFile.cpp" line="165"/>
+        <source>The file &quot;%1&quot; of the notebook is damaged:
+%2</source>
+        <translation type="unfinished">El archivo “%1” del cuaderno está dañado:
+%2</translation>
     </message>
     <message>
-        <location filename="../../source/ui/sidebars/NotesTreePanel.cpp" line="284"/>
-        <source>(missing note)</source>
-        <translation>(nota faltante)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/sidebars/NotesTreePanel.cpp" line="292"/>
-        <source>Untitled</source>
-        <translation>Sin título</translation>
+        <location filename="../../source/core/NotebookFile.cpp" line="177"/>
+        <source>This notebook was made with a newer version of SpeedyNote. Please update SpeedyNote to open it.</source>
+        <translation type="unfinished">Este cuaderno se creó con una versión más reciente de SpeedyNote. Actualice SpeedyNote para abrirlo.</translation>
     </message>
 </context>
 <context>
-    <name>ObjectSelectActionBar</name>
+    <name>NotebookMover</name>
     <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="241"/>
-        <source>Add mode (click to switch to Select) (Ctrl+6)</source>
-        <translation>Modo Añadir (clic para cambiar a Seleccionar) (Ctrl+6)</translation>
+        <location filename="../../source/library/NotebookMover.cpp" line="762"/>
+        <source>It isn&apos;t there any more.</source>
+        <translation type="unfinished">Ya no está.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="242"/>
-        <source>Select mode (click to switch to Add) (Ctrl+7)</source>
-        <translation>Modo Seleccionar (clic para cambiar a Añadir) (Ctrl+7)</translation>
+        <location filename="../../source/library/NotebookMover.cpp" line="763"/>
+        <source>There is something with this name already.</source>
+        <translation type="unfinished">Ya existe algo con este nombre.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="31"/>
-        <source>Lock/Unlock Aspect Ratio</source>
-        <translation>Bloquear/desbloquear relación de aspecto</translation>
+        <location filename="../../source/library/NotebookMover.cpp" line="764"/>
+        <source>The path would be too long for Windows. Use a shorter name, or a folder further up.</source>
+        <translation type="unfinished">La ruta sería demasiado larga para Windows. Use un nombre más corto o una carpeta superior.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="42"/>
-        <source>Lock/Unlock OCR Text</source>
-        <translation>Bloquear/desbloquear texto OCR</translation>
+        <location filename="../../source/library/NotebookMover.cpp" line="765"/>
+        <source>It is being synced right now. Try again in a moment.</source>
+        <translation type="unfinished">Se está sincronizando ahora. Inténtelo de nuevo en un momento.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="53"/>
-        <source>Convert to Editable Text Box</source>
-        <translation>Convertir en cuadro de texto editable</translation>
+        <location filename="../../source/library/NotebookMover.cpp" line="766"/>
+        <source>Another program is using its files.</source>
+        <translation type="unfinished">Otro programa está usando sus archivos.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="63"/>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="161"/>
-        <source>Copy (Ctrl+C)</source>
-        <translation>Copiar (Ctrl+C)</translation>
+        <location filename="../../source/library/NotebookMover.cpp" line="767"/>
+        <source>SpeedyNote may not write to this folder.</source>
+        <translation type="unfinished">SpeedyNote no puede escribir en esta carpeta.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="70"/>
-        <source>Paste (Ctrl+V)</source>
-        <translation>Pegar (Ctrl+V)</translation>
+        <location filename="../../source/library/NotebookMover.cpp" line="768"/>
+        <source>There is not enough space there.</source>
+        <translation type="unfinished">No hay suficiente espacio allí.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="77"/>
-        <source>Clear Clipboard (Esc)</source>
-        <translation>Limpiar portapapeles (Esc)</translation>
+        <location filename="../../source/library/NotebookMover.cpp" line="770"/>
+        <source>It was stopped. Nothing has changed.</source>
+        <translation type="unfinished">Se detuvo. No se ha cambiado nada.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="84"/>
-        <source>Delete</source>
-        <translation>Eliminar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="108"/>
-        <source>Bring Forward (Ctrl+])</source>
-        <translation>Traer al frente (Ctrl+])</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="115"/>
-        <source>Send Backward (Ctrl+[)</source>
-        <translation>Enviar al fondo (Ctrl+[)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="122"/>
-        <source>Increase Affinity (Alt+])</source>
-        <translation>Aumentar afinidad (Alt+])</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="129"/>
-        <source>Decrease Affinity (Alt+[)</source>
-        <translation>Disminuir afinidad (Alt+[)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/ObjectSelectActionBar.cpp" line="160"/>
-        <source>Copy Text (Ctrl+C)</source>
-        <translation>Copiar texto (Ctrl+C)</translation>
+        <location filename="../../source/library/NotebookMover.cpp" line="773"/>
+        <source>It could not be written there. Nothing has changed.</source>
+        <translation type="unfinished">No se pudo escribir allí. No se ha cambiado nada.</translation>
     </message>
 </context>
 <context>
-    <name>OcrSubToolbar</name>
+    <name>NotebookOptions</name>
     <message>
-        <location filename="../../source/ui/subtoolbars/OcrSubToolbar.cpp" line="31"/>
-        <source>Scan Page</source>
-        <translation>Escanear página</translation>
+        <location filename="../../source/quick/ui/NotebookOptions.cpp" line="210"/>
+        <source>%1 × %2 mm</source>
+        <translation type="unfinished">%1 × %2 mm</translation>
     </message>
     <message>
-        <location filename="../../source/ui/subtoolbars/OcrSubToolbar.cpp" line="35"/>
-        <source>Scan All Pages</source>
-        <translation>Escanear todas las páginas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/OcrSubToolbar.cpp" line="42"/>
-        <source>Auto OCR</source>
-        <translation>OCR automático</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/OcrSubToolbar.cpp" line="47"/>
-        <source>Show Recognized Text</source>
-        <translation>Mostrar texto reconocido</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/OcrSubToolbar.cpp" line="52"/>
-        <source>Mark Low-Confidence Text</source>
-        <translation>Marcar texto de baja confianza</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/OcrSubToolbar.cpp" line="60"/>
-        <source>Snap OCR to Grid/Lines</source>
-        <translation>Ajustar OCR a cuadrícula/líneas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/subtoolbars/OcrSubToolbar.cpp" line="203"/>
-        <source>Cached text only</source>
-        <translation>Solo texto en caché</translation>
+        <location filename="../../source/quick/ui/NotebookOptions.cpp" line="239"/>
+        <source>As in the app</source>
+        <translation type="unfinished">Como en la aplicación</translation>
     </message>
 </context>
 <context>
-    <name>PagePanel</name>
+    <name>NotebookPage</name>
     <message>
-        <location filename="../../source/ui/sidebars/PagePanel.cpp" line="61"/>
-        <source>0 selected</source>
-        <translation>0 seleccionadas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/sidebars/PagePanel.cpp" line="62"/>
-        <source>Range...</source>
-        <translation>Rango...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/sidebars/PagePanel.cpp" line="63"/>
-        <source>Clear</source>
-        <translation type="unfinished">Limpiar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/sidebars/PagePanel.cpp" line="64"/>
-        <source>Copy to...</source>
-        <translation>Copiar a...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/sidebars/PagePanel.cpp" line="65"/>
-        <source>Delete</source>
-        <translation type="unfinished">Eliminar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/sidebars/PagePanel.cpp" line="464"/>
-        <source>%1 selected</source>
-        <translation type="unfinished">%1 seleccionados</translation>
-    </message>
-</context>
-<context>
-    <name>PagePanelActionBar</name>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="19"/>
-        <source>Lock/Unlock Page Panel Action Bar</source>
-        <translation>Bloquear/desbloquear barra de acciones del panel de página</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="28"/>
-        <source>Find in Document (Ctrl+F)</source>
-        <translation>Buscar en el documento (Ctrl+F)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="34"/>
-        <source>Previous Page (Page Up)</source>
-        <translation>Página anterior (Re Pág)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="40"/>
-        <source>Scroll or drag to change pages
-Double-click or double-tap to jump to a page</source>
-        <translation>Desplace o arrastre para cambiar de página
-Haga doble clic o doble toque para saltar a una página</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="46"/>
-        <source>Next Page (Page Down)</source>
-        <translation>Página siguiente (Av Pág)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="52"/>
-        <source>Toggle Column Layout (Ctrl+2)
-1 = Single Column
-A = Auto 1/2 Columns</source>
-        <translation>Alternar diseño de columna (Ctrl+2)
-1 = Una columna
-A = Automático 1/2 columnas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="63"/>
-        <source>Select Multiple Pages</source>
-        <translation>Seleccionar varias páginas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="70"/>
-        <source>Add Page at End</source>
-        <translation>Añadir página al final</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="76"/>
-        <source>Insert Page After Current</source>
-        <translation>Insertar página después de la actual</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="81"/>
-        <source>Add Pages from PDF...</source>
-        <translation>Añadir páginas desde PDF...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/actionbars/PagePanelActionBar.cpp" line="86"/>
-        <source>Delete Current Page</source>
-        <translation type="unfinished">Eliminar página actual</translation>
-    </message>
-</context>
-<context>
-    <name>PageRangeSelectDialog</name>
-    <message>
-        <location filename="../../source/ui/dialogs/PageRangeSelectDialog.cpp" line="20"/>
-        <source>Select Pages by Range</source>
-        <translation>Seleccionar páginas por rango</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PageRangeSelectDialog.cpp" line="27"/>
-        <source>Enter page numbers and/or ranges:</source>
-        <translation>Introduzca los números de página o rangos:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PageRangeSelectDialog.cpp" line="28"/>
-        <source>Choose pages from %1:</source>
-        <translation>Elegir páginas de %1:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PageRangeSelectDialog.cpp" line="33"/>
-        <source>e.g. 3-7, 12</source>
-        <translation>p. ej. 3-7, 12</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PageRangeSelectDialog.cpp" line="38"/>
-        <source>Valid pages: 1 to %1</source>
-        <translation>Páginas válidas: 1 a %1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PageRangeSelectDialog.cpp" line="51"/>
+        <location filename="../../source/quick/ui/NotebookPage.qml" line="130"/>
         <source>Cancel</source>
         <translation type="unfinished">Cancelar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PageRangeSelectDialog.cpp" line="52"/>
-        <source>OK</source>
-        <translation type="unfinished">DE ACUERDO</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PageRangeSelectDialog.cpp" line="67"/>
-        <source>No valid pages in that range.</source>
-        <translation>No hay páginas válidas en ese rango.</translation>
+        <location filename="../../source/quick/ui/NotebookPage.qml" line="150"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
     </message>
 </context>
 <context>
-    <name>PageThumbnailDelegate</name>
+    <name>OldPlaces</name>
     <message>
-        <location filename="../../source/ui/PageThumbnailDelegate.cpp" line="128"/>
+        <location filename="../../source/quick/ui/OldPlaces.qml" line="39"/>
+        <source>Move the notebooks from %1</source>
+        <translation type="unfinished">Mover los cuadernos de %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OldPlaces.qml" line="51"/>
+        <source>Leave them there and use this folder as well</source>
+        <translation type="unfinished">Dejarlos allí y usar también esta carpeta</translation>
+    </message>
+</context>
+<context>
+    <name>OpenCard</name>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="84"/>
+        <source>Annotation</source>
+        <translation type="unfinished">Anotación</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="104"/>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="163"/>
+        <source>Note</source>
+        <translation type="unfinished">Nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="107"/>
+        <source>Take it off the side of the page</source>
+        <translation type="unfinished">Sacarla del borde de la página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="107"/>
+        <source>Keep it beside the page</source>
+        <translation type="unfinished">Mantenerla junto a la página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="108"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="109"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="147"/>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="149"/>
+        <source>Attach</source>
+        <translation type="unfinished">Adjuntar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="163"/>
+        <source>Link</source>
+        <translation type="unfinished">Enlace</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="163"/>
+        <source>Place in this notebook</source>
+        <translation type="unfinished">Colocar en este cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="166"/>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="174"/>
+        <source>Title of the note</source>
+        <translation type="unfinished">Título de la nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="167"/>
+        <source>Change the address</source>
+        <translation type="unfinished">Cambiar la dirección</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="168"/>
+        <source>Delete this note</source>
+        <translation type="unfinished">Borrar esta nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="168"/>
+        <source>Remove</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="172"/>
+        <source>Colour, style and size</source>
+        <translation type="unfinished">Color, estilo y tamaño</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="172"/>
+        <source>Colour, move</source>
+        <translation type="unfinished">Color, mover</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="173"/>
+        <source>Change the heading</source>
+        <translation type="unfinished">Cambiar el título</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="173"/>
+        <source>Heading</source>
+        <translation type="unfinished">Título</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="176"/>
+        <source>Copy the marked words</source>
+        <translation type="unfinished">Copiar las palabras marcadas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="176"/>
+        <source>Copy the heading</source>
+        <translation type="unfinished">Copiar el título</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="179"/>
+        <source>Delete only the note</source>
+        <translation type="unfinished">Borrar solo la nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OpenCard.qml" line="180"/>
+        <source>Delete</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+</context>
+<context>
+    <name>OptionRow</name>
+    <message>
+        <location filename="../../source/quick/ui/OptionRow.qml" line="92"/>
+        <source>while held</source>
+        <translation type="unfinished">mientras se mantiene</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OptionRow.qml" line="92"/>
+        <source>on and off</source>
+        <translation type="unfinished">cada vez que se pulsa</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OptionRow.qml" line="123"/>
+        <source>Light or dark like the app</source>
+        <translation type="unfinished">Claro u oscuro, como la aplicación</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OptionRow.qml" line="123"/>
+        <source>Colour %1</source>
+        <translation type="unfinished">Color %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OptionRow.qml" line="131"/>
+        <source>Another colour</source>
+        <translation type="unfinished">Otro color</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OptionRow.qml" line="141"/>
+        <source>In a window as small as this one the pens are always at the edge.</source>
+        <translation type="unfinished">En una ventana tan pequeña como esta, los bolígrafos siempre están en el borde.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/OptionRow.qml" line="152"/>
+        <source>By alpha-liu-01 and contributors</source>
+        <translation type="unfinished">Por alpha-liu-01 y colaboradores</translation>
+    </message>
+</context>
+<context>
+    <name>PageAfter</name>
+    <message>
+        <location filename="../../source/quick/ui/PageAfter.qml" line="11"/>
+        <source>After page</source>
+        <translation type="unfinished">Después de la página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PageAfter.qml" line="29"/>
+        <source>of %1</source>
+        <translation type="unfinished">de %1</translation>
+    </message>
+</context>
+<context>
+    <name>PageSign</name>
+    <message>
+        <location filename="../../source/quick/ui/PageSign.qml" line="17"/>
+        <source>%1 %</source>
+        <translation type="unfinished">%1 %</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PageSign.qml" line="18"/>
+        <source>Show everything</source>
+        <translation type="unfinished">Mostrar todo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PageSign.qml" line="18"/>
+        <source>Page %1 of %2</source>
+        <translation type="unfinished">Página %1 de %2</translation>
+    </message>
+</context>
+<context>
+    <name>PageTile</name>
+    <message>
+        <location filename="../../source/quick/ui/PageTile.qml" line="53"/>
+        <source>Add a page here</source>
+        <translation type="unfinished">Añadir una página aquí</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PageTile.qml" line="100"/>
         <source>Page %1</source>
-        <translation>Página %1</translation>
+        <translation type="unfinished">Página %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PageTile.qml" line="100"/>
+        <source>with notes</source>
+        <translation type="unfinished">con notas</translation>
     </message>
 </context>
 <context>
-    <name>PageWheelPicker</name>
+    <name>PagesModel</name>
     <message>
-        <location filename="../../source/ui/widgets/PageWheelPicker.cpp" line="37"/>
-        <source>Scroll or drag to change pages
-Double-click or double-tap to jump to a page</source>
-        <translation>Desplace o arrastre para cambiar de página
-Haga doble clic o doble toque para saltar a una página</translation>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="350"/>
+        <source>Choose pages</source>
+        <translation type="unfinished">Elegir páginas</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="350"/>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="581"/>
+        <source>For example 3-7, 12. There are %n page(s).</source>
+        <translation type="unfinished">
+            <numerusform>Por ejemplo 3-7, 12. Hay %n página.</numerusform>
+            <numerusform>Por ejemplo 3-7, 12. Hay %n páginas.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="367"/>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="588"/>
+        <source>There are no such pages.</source>
+        <translation type="unfinished">No hay páginas así.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="388"/>
+        <source>Page %1</source>
+        <translation type="unfinished">Página %1</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="388"/>
+        <source>%n page(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n página</numerusform>
+            <numerusform>%n páginas</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="426"/>
+        <source>One page has to stay.</source>
+        <translation type="unfinished">Tiene que quedar una página.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="440"/>
+        <source>Page deleted</source>
+        <translation type="unfinished">Página borrada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="440"/>
+        <source>%1 deleted</source>
+        <translation type="unfinished">%1 borrado</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="453"/>
+        <source>%n page(s) duplicated</source>
+        <translation type="unfinished">
+            <numerusform>%n página duplicada</numerusform>
+            <numerusform>%n páginas duplicadas</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="462"/>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="476"/>
+        <source>%n page(s) moved</source>
+        <translation type="unfinished">
+            <numerusform>%n página movida</numerusform>
+            <numerusform>%n páginas movidas</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="509"/>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="510"/>
+        <source>Bookmark</source>
+        <translation type="unfinished">Marcador</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="527"/>
+        <source>Name of the bookmark</source>
+        <translation type="unfinished">Nombre del marcador</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="550"/>
+        <source>Add pages of a PDF</source>
+        <translation type="unfinished">Añadir páginas de un PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="561"/>
+        <source>The PDF can&apos;t be opened</source>
+        <translation type="unfinished">No se puede abrir el PDF</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="574"/>
+        <source>%n page(s) added</source>
+        <translation type="unfinished">
+            <numerusform>%n página añadida</numerusform>
+            <numerusform>%n páginas añadidas</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="580"/>
+        <source>Which pages of &quot;%1&quot;?</source>
+        <translation type="unfinished">¿Qué páginas de “%1”?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="599"/>
+        <source>The pages could not be added.</source>
+        <translation type="unfinished">No se pudieron añadir las páginas.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="646"/>
+        <source>The pages could not be copied.</source>
+        <translation type="unfinished">No se pudieron copiar las páginas.</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="650"/>
+        <source>%n page(s) copied to &quot;%1&quot;</source>
+        <translation type="unfinished">
+            <numerusform>%n página copiada a “%1”</numerusform>
+            <numerusform>%n páginas copiadas a “%1”</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PagesModel.cpp" line="650"/>
+        <source>Open</source>
+        <translation type="unfinished">Abrir</translation>
     </message>
 </context>
 <context>
-    <name>PdfSearchBar</name>
+    <name>PaneBorder</name>
     <message>
-        <location filename="../../source/ui/widgets/PdfSearchBar.cpp" line="146"/>
-        <source>Close (Escape)</source>
-        <translation>Cerrar (Escape)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/PdfSearchBar.cpp" line="180"/>
-        <source>Find Next (F3)</source>
-        <translation>Buscar siguiente (F3)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/PdfSearchBar.cpp" line="172"/>
-        <source>Find Previous (Shift+F3)</source>
-        <translation>Buscar anterior (Shift+F3)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/PdfSearchBar.cpp" line="152"/>
-        <source>Find</source>
-        <translation>Buscar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/PdfSearchBar.cpp" line="189"/>
-        <source>Search Options</source>
-        <translation>Opciones de búsqueda</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/PdfSearchBar.cpp" line="195"/>
-        <source>Case Sensitive</source>
-        <translation>Coincidir mayúsculas y minúsculas</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/PdfSearchBar.cpp" line="203"/>
-        <source>Whole Word</source>
-        <translation>Palabra completa</translation>
+        <location filename="../../source/quick/ui/PaneBorder.qml" line="32"/>
+        <source>Border between the two sides</source>
+        <translation type="unfinished">Borde entre los dos lados</translation>
     </message>
 </context>
 <context>
-    <name>PdfSourcesDialog</name>
+    <name>PaneSign</name>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="38"/>
-        <source>Available</source>
-        <translation>Disponible</translation>
+        <location filename="../../source/quick/ui/PaneSign.qml" line="19"/>
+        <source>%1, open notebooks</source>
+        <translation type="unfinished">%1, cuadernos abiertos</translation>
+    </message>
+</context>
+<context>
+    <name>PaneView</name>
+    <message>
+        <location filename="../../source/quick/ui/PaneView.qml" line="37"/>
+        <location filename="../../source/quick/ui/PaneView.qml" line="38"/>
+        <source>To the notes</source>
+        <translation type="unfinished">A las notas</translation>
+    </message>
+</context>
+<context>
+    <name>PaperPicture</name>
+    <message>
+        <location filename="../../source/quick/ui/PaperPicture.qml" line="25"/>
+        <source>%1 × %2 mm</source>
+        <translation type="unfinished">%1 × %2 mm</translation>
+    </message>
+</context>
+<context>
+    <name>PdfsModel</name>
+    <message>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="35"/>
+        <source>There</source>
+        <translation type="unfinished">Presente</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="40"/>
-        <source>Available (relative copy)</source>
-        <translation>Disponible (copia relativa)</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="36"/>
+        <source>There, next to the notebook</source>
+        <translation type="unfinished">Presente, junto al cuaderno</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="42"/>
-        <source>Available (embedded copy)</source>
-        <translation>Disponible (copia incrustada)</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="37"/>
+        <source>A copy is in the notebook</source>
+        <translation type="unfinished">Hay una copia en el cuaderno</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="44"/>
-        <source>Available (file has changed)</source>
-        <translation type="unfinished"></translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="38"/>
+        <source>There, but the file has changed</source>
+        <translation type="unfinished">Presente, pero el archivo ha cambiado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="46"/>
-        <source>Embedded copy is incomplete</source>
-        <translation>La copia incrustada está incompleta</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="39"/>
+        <source>The copy in the notebook isn&apos;t complete</source>
+        <translation type="unfinished">La copia en el cuaderno no está completa</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="48"/>
-        <source>Different file found</source>
-        <translation>Se encontró un archivo diferente</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="40"/>
+        <source>Another file is in its place</source>
+        <translation type="unfinished">Otro archivo ocupa su lugar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="50"/>
-        <source>Unreadable or damaged</source>
-        <translation>Ilegible o dañado</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="41"/>
+        <source>It can&apos;t be read</source>
+        <translation type="unfinished">No se puede leer</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="53"/>
-        <source>Missing</source>
-        <translation>Faltante</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="44"/>
+        <source>Not found</source>
+        <translation type="unfinished">No encontrado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="63"/>
-        <source>PDF Sources</source>
-        <translation>Orígenes de PDF</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="72"/>
+        <source>%1 of %2 pages can&apos;t be shown</source>
+        <translation type="unfinished">No se pueden mostrar %1 de %2 páginas</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="73"/>
+        <source>%n page(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n página</numerusform>
+            <numerusform>%n páginas</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="79"/>
+        <source>The PDF &quot;%1&quot; isn&apos;t found. %n page(s) are shown without it.</source>
+        <translation type="unfinished">
+            <numerusform>No se encuentra el PDF “%1”. Se muestra %n página sin él.</numerusform>
+            <numerusform>No se encuentra el PDF “%1”. Se muestran %n páginas sin él.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="80"/>
+        <source>%1 PDFs aren&apos;t found. %n page(s) are shown without them.</source>
+        <translation type="unfinished">
+            <numerusform>No se encuentran %1 PDF. Se muestra %n página sin ellos.</numerusform>
+            <numerusform>No se encuentran %1 PDF. Se muestran %n páginas sin ellos.</numerusform>
+        </translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="69"/>
-        <source>PDF-backed pages keep a reference to the file they came from. Locate unavailable sources to restore their page backgrounds.</source>
-        <translation>Las páginas basadas en PDF mantienen una referencia al archivo del que provienen. Localice los orígenes no disponibles para restaurar los fondos de sus páginas.</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="106"/>
+        <source>Where is the PDF?</source>
+        <translation type="unfinished">¿Dónde está el PDF?</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="78"/>
-        <source>Source</source>
-        <translation>Origen</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="123"/>
+        <source>The PDF can&apos;t be opened</source>
+        <translation type="unfinished">No se puede abrir el PDF</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="78"/>
-        <source>Status</source>
-        <translation>Estado</translation>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="134"/>
+        <source>Pages: %1 before, %2 in this file</source>
+        <translation type="unfinished">Páginas: %1 antes, %2 en este archivo</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="78"/>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="137"/>
+        <source>Size: %1 before, %2 now</source>
+        <translation type="unfinished">Tamaño: %1 antes, %2 ahora</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="139"/>
+        <source>This isn&apos;t the same file</source>
+        <translation type="unfinished">No es el mismo archivo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="140"/>
+        <source>It can be used if another program has only saved it again. With other pages in it, your writing would be on the wrong ones.</source>
+        <translation type="unfinished">Puede usarse si otro programa solo lo ha guardado de nuevo. Si tiene otras páginas, lo que escribió acabaría en las páginas equivocadas.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="142"/>
+        <source>Use it anyway</source>
+        <translation type="unfinished">Usar igualmente</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="155"/>
+        <source>The PDF can&apos;t be used</source>
+        <translation type="unfinished">No se puede usar el PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="166"/>
+        <source>It still isn&apos;t found.</source>
+        <translation type="unfinished">Sigue sin encontrarse.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="197"/>
+        <source>Where are the PDFs?</source>
+        <translation type="unfinished">¿Dónde están los PDF?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="198"/>
+        <source>Looking for the PDFs</source>
+        <translation type="unfinished">Buscando los PDF</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="214"/>
+        <source>%n PDF(s) found.</source>
+        <translation type="unfinished">
+            <numerusform>%n PDF encontrado.</numerusform>
+            <numerusform>%n PDF encontrados.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PdfsModel.cpp" line="214"/>
+        <source>None of them is in this folder.</source>
+        <translation type="unfinished">Ninguno está en esta carpeta.</translation>
+    </message>
+</context>
+<context>
+    <name>PenBox</name>
+    <message>
+        <location filename="../../source/quick/ui/PenBox.qml" line="37"/>
+        <source>Marker %1</source>
+        <translation type="unfinished">Marcador %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PenBox.qml" line="37"/>
+        <source>Pen %1</source>
+        <translation type="unfinished">Bolígrafo %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PenBox.qml" line="45"/>
+        <source>Eraser</source>
+        <translation type="unfinished">Borrador</translation>
+    </message>
+</context>
+<context>
+    <name>PensLayout</name>
+    <message>
+        <location filename="../../source/quick/ui/PensLayout.qml" line="45"/>
+        <source>Text</source>
+        <translation type="unfinished">Texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PensLayout.qml" line="46"/>
+        <source>Lasso</source>
+        <translation type="unfinished">Lazo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PensLayout.qml" line="49"/>
+        <source>More tools</source>
+        <translation type="unfinished">Más herramientas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PensLayout.qml" line="51"/>
+        <location filename="../../source/quick/ui/PensLayout.qml" line="87"/>
+        <source>Undo</source>
+        <translation type="unfinished">Deshacer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PensLayout.qml" line="52"/>
+        <location filename="../../source/quick/ui/PensLayout.qml" line="88"/>
+        <source>Redo</source>
+        <translation type="unfinished">Rehacer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PensLayout.qml" line="90"/>
         <source>Pages</source>
         <translation type="unfinished">Páginas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="78"/>
-        <source>Location</source>
-        <translation>Ubicación</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="89"/>
-        <source>Locate...</source>
-        <translation>Ubicar...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="90"/>
-        <source>Retry</source>
-        <translation>Reintentar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="91"/>
-        <source>Show in Folder</source>
-        <translation type="unfinished">Mostrar en carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="92"/>
-        <source>Locate Folder...</source>
-        <translation>Ubicar carpeta...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="151"/>
-        <source>%1 of %2 unavailable</source>
-        <translation>%1 de %2 no disponibles</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="152"/>
-        <source>%1</source>
-        <translation>%1</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="195"/>
-        <source>Locate PDF Source</source>
-        <translation>Ubicar origen de PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="196"/>
-        <source>PDF Files (*.pdf);;All Files (*)</source>
-        <translation type="unfinished">Archivos PDF (*.pdf);;Todos los archivos (*)</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="235"/>
-        <source>PDF Could Not Be Opened</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="236"/>
-        <source>The selected file could not be read as a PDF. No document links were changed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="251"/>
-        <source>Selected file: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="254"/>
-        <source>Pages: %1 originally, %2 in this file</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="257"/>
-        <source>Pages in this file: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="261"/>
-        <source>Size: %1 originally, %2 in this file</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="268"/>
-        <source>PDF Source Not Matched</source>
-        <translation>El origen de PDF no coincide</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="269"/>
-        <source>This PDF is not the exact file that was originally linked.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="271"/>
-        <source>Linking it anyway is safe if the document was only re-saved or its metadata changed. Page backgrounds are matched by page number, so a file with different pages will show the wrong background behind your annotations.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="276"/>
-        <source>Link Anyway</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="287"/>
-        <source>PDF Source Not Linked</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="288"/>
-        <source>The selected PDF could not be linked. No document links were changed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="321"/>
-        <source>Locate PDF Sources</source>
-        <translation>Ubicar orígenes de PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="356"/>
-        <source>PDF Source Search</source>
-        <translation>Búsqueda de orígenes de PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/PdfSourcesDialog.cpp" line="357"/>
-        <source>Repaired %1 PDF source(s).</source>
-        <translation>Se han reparado %1 origen(es) de PDF.</translation>
+        <location filename="../../source/quick/ui/PensLayout.qml" line="91"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
     </message>
 </context>
 <context>
-    <name>PenSubToolbar</name>
+    <name>PhoneLayout</name>
     <message>
-        <location filename="../../source/ui/subtoolbars/PenSubToolbar.cpp" line="44"/>
-        <source>Color preset %1 (click to select, click again to edit)</source>
-        <translation>Preajuste de color %1 (clic para seleccionar, clic de nuevo para editar)</translation>
+        <location filename="../../source/quick/ui/PhoneLayout.qml" line="22"/>
+        <source>Pages</source>
+        <translation type="unfinished">Páginas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/subtoolbars/PenSubToolbar.cpp" line="55"/>
-        <source>Thickness preset %1 (click to select, click again to edit)</source>
-        <translation>Preajuste de grosor %1 (clic para seleccionar, clic de nuevo para editar)</translation>
+        <location filename="../../source/quick/ui/PhoneLayout.qml" line="23"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
     </message>
     <message>
-        <location filename="../../source/ui/subtoolbars/PenSubToolbar.cpp" line="323"/>
-        <source>Select Pen Color</source>
-        <translation>Seleccionar color del lápiz</translation>
+        <location filename="../../source/quick/ui/PhoneLayout.qml" line="33"/>
+        <source>Undo</source>
+        <translation type="unfinished">Deshacer</translation>
     </message>
     <message>
-        <location filename="../../source/ui/subtoolbars/PenSubToolbar.cpp" line="365"/>
-        <source>Edit Pen Thickness</source>
-        <translation>Editar grosor del lápiz</translation>
+        <location filename="../../source/quick/ui/PhoneLayout.qml" line="34"/>
+        <source>Redo</source>
+        <translation type="unfinished">Rehacer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PhoneLayout.qml" line="52"/>
+        <source>Text</source>
+        <translation type="unfinished">Texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PhoneLayout.qml" line="53"/>
+        <source>Lasso</source>
+        <translation type="unfinished">Lazo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PhoneLayout.qml" line="56"/>
+        <source>More tools</source>
+        <translation type="unfinished">Más herramientas</translation>
+    </message>
+</context>
+<context>
+    <name>PinnedCard</name>
+    <message>
+        <location filename="../../source/quick/ui/PinnedCard.qml" line="31"/>
+        <source>Pinned: %1</source>
+        <translation type="unfinished">Fijado: %1</translation>
+    </message>
+</context>
+<context>
+    <name>PlaceLine</name>
+    <message>
+        <location filename="../../source/quick/ui/PlaceLine.qml" line="37"/>
+        <source>%1, not there right now</source>
+        <translation type="unfinished">%1, no está ahora</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PlaceLine.qml" line="43"/>
+        <source>Close %1</source>
+        <translation type="unfinished">Cerrar %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/PlaceLine.qml" line="43"/>
+        <source>Open %1</source>
+        <translation type="unfinished">Abrir %1</translation>
+    </message>
+</context>
+<context>
+    <name>QCoreApplication</name>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="566"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="679"/>
+        <source>Delete</source>
+        <translation type="unfinished">Eliminar</translation>
     </message>
 </context>
 <context>
     <name>QObject</name>
     <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="28"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="42"/>
         <source>No document to export</source>
         <translation>No hay documento para exportar</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="33"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="47"/>
         <source>No destination path specified</source>
         <translation>Ruta de destino no especificada</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="39"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="53"/>
         <source>Document must be saved before exporting</source>
         <translation>El documento debe guardarse antes de exportar</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="45"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="59"/>
         <source>Document bundle not found: %1</source>
         <translation>No se encontró el paquete del documento: %1</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="130"/>
-        <location filename="../../source/batch/BatchOperations.cpp" line="313"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="75"/>
+        <source>The last save of this notebook could not be completed. Another program may be using its files.</source>
+        <translation type="unfinished">No se pudo terminar el último guardado de este cuaderno. Puede que otro programa esté usando sus archivos.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="178"/>
+        <source>The notebook&apos;s main file cannot be read: %1</source>
+        <translation type="unfinished">No se puede leer el archivo principal del cuaderno: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="191"/>
+        <source>Failed to add the notebook&apos;s main file to the archive</source>
+        <translation type="unfinished">No se pudo añadir el archivo principal del cuaderno al archivo comprimido</translation>
+    </message>
+    <message>
+        <location filename="../../source/batch/BatchOperations.cpp" line="134"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="331"/>
         <source>No output path specified</source>
         <translation>Ruta de salida no especificada</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="155"/>
-        <location filename="../../source/batch/BatchOperations.cpp" line="338"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="159"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="356"/>
         <source>Failed to create output directory: %1</source>
         <translation>Error al crear el directorio de salida: %1</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="185"/>
-        <location filename="../../source/batch/BatchOperations.cpp" line="368"/>
-        <location filename="../../source/batch/BatchOperations.cpp" line="608"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="190"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="277"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="387"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="486"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="637"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="153"/>
         <source>Cancelled</source>
         <translation>Cancelado</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="193"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="198"/>
         <source>Exporting...</source>
         <translation>Exportando...</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="210"/>
-        <location filename="../../source/batch/BatchOperations.cpp" line="421"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="216"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="433"/>
         <source>Would export to: %1</source>
         <translation>Se exportaría a: %1</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="219"/>
-        <location filename="../../source/batch/BatchOperations.cpp" line="393"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="225"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="413"/>
         <source>Not a valid SpeedyNote bundle</source>
         <translation>No es un paquete de SpeedyNote válido</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="229"/>
-        <location filename="../../source/batch/BatchOperations.cpp" line="403"/>
-        <source>Failed to load document</source>
-        <translation>Error al cargar el documento</translation>
-    </message>
-    <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="240"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="248"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="92"/>
         <source>PDF sources could not be finalized</source>
         <translation>No se pudieron finalizar los orígenes de PDF</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="376"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="395"/>
         <source>Exporting to PDF...</source>
         <translation>Exportando a PDF...</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="412"/>
-        <source>Edgeless notebooks cannot be exported to PDF</source>
-        <translation>Los cuadernos sin bordes no se pueden exportar a PDF</translation>
-    </message>
-    <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="579"/>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="63"/>
-        <location filename="../../source/sharing/NotebookImporter.cpp" line="43"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="608"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="102"/>
+        <location filename="../../source/sharing/NotebookImporter.cpp" line="60"/>
         <source>Failed to create destination directory: %1</source>
         <translation>Error al crear el directorio de destino: %1</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="616"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="645"/>
         <source>Importing...</source>
         <translation>Importando...</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="622"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="651"/>
         <source>File not found</source>
         <translation>Archivo no encontrado</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="641"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="670"/>
         <source>Would import to: %1</source>
         <translation>Se importará a: %1</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="670"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="700"/>
         <source>Failed to remove existing notebook for overwrite</source>
         <translation>Error al eliminar el cuaderno existente para sobrescribir</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="725"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="755"/>
         <source>Imported but could not add .snb extension</source>
         <translation>Importado, pero no se pudo añadir la extensión .snb</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="71"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="110"/>
         <source>Failed to remove existing file: %1</source>
         <translation>Error al eliminar el archivo existente: %1</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="83"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="122"/>
         <source>Failed to create ZIP file: %1</source>
         <translation>Error al crear el archivo ZIP: %1</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="114"/>
-        <source>Failed to read document.json</source>
-        <translation>Error al leer document.json</translation>
-    </message>
-    <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="123"/>
-        <source>Invalid document.json format</source>
-        <translation>Formato de document.json no válido</translation>
-    </message>
-    <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="146"/>
-        <source>Failed to add document.json to archive</source>
-        <translation>Error al añadir document.json al archivo</translation>
-    </message>
-    <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="213"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="254"/>
         <source>Failed to finalize ZIP archive</source>
         <translation>Error al finalizar el archivo ZIP</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookExporter.cpp" line="223"/>
+        <location filename="../../source/sharing/NotebookExporter.cpp" line="264"/>
         <source>Export failed - file was not created</source>
         <translation>Error en la exportación: no se creó el archivo</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookImporter.cpp" line="26"/>
+        <location filename="../../source/sharing/NotebookImporter.cpp" line="43"/>
         <source>No package file specified</source>
         <translation>No se especificó ningún archivo de paquete</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookImporter.cpp" line="31"/>
+        <location filename="../../source/sharing/NotebookImporter.cpp" line="48"/>
         <source>Package file not found: %1</source>
         <translation>Archivo de paquete no encontrado: %1</translation>
     </message>
     <message>
-        <location filename="../../source/batch/BatchOperations.cpp" line="561"/>
-        <location filename="../../source/sharing/NotebookImporter.cpp" line="36"/>
+        <location filename="../../source/batch/BatchOperations.cpp" line="590"/>
+        <location filename="../../source/sharing/NotebookImporter.cpp" line="53"/>
         <source>No destination directory specified</source>
         <translation>No se especificó el directorio de destino</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookImporter.cpp" line="57"/>
+        <location filename="../../source/sharing/NotebookImporter.cpp" line="74"/>
         <source>Failed to open package file: %1</source>
         <translation>Error al abrir el archivo de paquete: %1</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookImporter.cpp" line="88"/>
+        <location filename="../../source/sharing/NotebookImporter.cpp" line="105"/>
         <source>Invalid package: no .snb folder found</source>
         <translation>Paquete no válido: no se encontró la carpeta .snb</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookImporter.cpp" line="110"/>
+        <location filename="../../source/sharing/NotebookImporter.cpp" line="127"/>
         <source>Failed to create notebook folder: %1</source>
         <translation>Error al crear la carpeta del cuaderno: %1</translation>
     </message>
     <message>
-        <location filename="../../source/sharing/NotebookImporter.cpp" line="242"/>
-        <source>Invalid package: document.json not found after extraction</source>
-        <translation>Paquete no válido: no se encontró document.json tras la extracción</translation>
-    </message>
-    <message>
-        <location filename="../../source/Main.cpp" line="1705"/>
-        <location filename="../../source/Main.cpp" line="1723"/>
-        <source>Restore Previous Session</source>
-        <translation>Restaurar sesión anterior</translation>
-    </message>
-    <message>
-        <location filename="../../source/Main.cpp" line="1706"/>
-        <source>You had %1 other tab(s) open last time. Restore them?</source>
-        <translation>La última vez tenía otras %1 pestañas abiertas. ¿Desea restaurarlas?</translation>
-    </message>
-    <message>
-        <location filename="../../source/Main.cpp" line="1724"/>
-        <source>You had %1 tab(s) open last time. Restore them?</source>
-        <translation>La última vez tenías %1 pestaña(s) abierta(s). ¿Quieres restaurarlas?</translation>
-    </message>
-    <message>
-        <location filename="../../source/ocr/engines/PaddleOcrEngine_linux.cpp" line="341"/>
+        <location filename="../../source/ocr/engines/PaddleOcrEngine_linux.cpp" line="361"/>
         <source>Downloading %1 OCR model...</source>
         <translation>Descargando modelo de OCR %1...</translation>
     </message>
     <message>
-        <location filename="../../source/ocr/engines/PaddleOcrEngine_linux.cpp" line="370"/>
+        <location filename="../../source/ocr/engines/PaddleOcrEngine_linux.cpp" line="390"/>
         <source>OCR model download failed</source>
         <translation>Error al descargar el modelo de OCR</translation>
     </message>
+    <message>
+        <location filename="../../source/ocr/engines/PaddleOcrEngine_linux.cpp" line="426"/>
+        <source>The files for text recognition are missing.</source>
+        <translation type="unfinished">Faltan los archivos para el reconocimiento de texto.</translation>
+    </message>
+    <message>
+        <location filename="../../source/ocr/engines/PaddleOcrEngine_linux.cpp" line="427"/>
+        <source>The files for this language could not be downloaded.</source>
+        <translation type="unfinished">No se pudieron descargar los archivos de este idioma.</translation>
+    </message>
+    <message>
+        <location filename="../../source/ocr/engines/PaddleOcrEngine_linux.cpp" line="455"/>
+        <source>%1 can&apos;t be used: it has no list of characters.</source>
+        <translation type="unfinished">%1 no se puede usar: no tiene lista de caracteres.</translation>
+    </message>
+    <message>
+        <location filename="../../source/ocr/engines/PaddleOcrEngine_linux.cpp" line="463"/>
+        <source>%1 can&apos;t be loaded: %2</source>
+        <translation type="unfinished">No se puede cargar %1: %2</translation>
+    </message>
+    <message>
+        <location filename="../../source/ocr/engines/PaddleOcrEngine_linux.cpp" line="532"/>
+        <source>The recognition gave an unexpected answer.</source>
+        <translation type="unfinished">El reconocimiento dio una respuesta inesperada.</translation>
+    </message>
 </context>
 <context>
-    <name>SaveDocumentDialog</name>
+    <name>QPlatformTheme</name>
     <message>
-        <location filename="../../source/ui/dialogs/SaveDocumentDialog.cpp" line="56"/>
-        <source>Enter a name for your document:</source>
-        <translation>Introduce un nombre para tu documento:</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/SaveDocumentDialog.cpp" line="64"/>
-        <source>Document name</source>
-        <translation>Nombre del documento</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/dialogs/SaveDocumentDialog.cpp" line="95"/>
+        <location filename="../../source/quick/CanvasView.qml" line="151"/>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="96"/>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="68"/>
+        <location filename="../../source/quick/ui/Sheet_oldPlaces.qml" line="15"/>
+        <location filename="../../source/quick/ui/Sheet_sure.qml" line="17"/>
+        <location filename="../../source/quick/ui/Sheet_text.qml" line="38"/>
+        <location filename="../../source/quick/ui/Sheet_work.qml" line="10"/>
+        <location filename="../../source/quick/ui/LayersModel.cpp" line="246"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="566"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="679"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="919"/>
         <source>Cancel</source>
         <translation type="unfinished">Cancelar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/dialogs/SaveDocumentDialog.cpp" line="115"/>
-        <source>Save</source>
-        <translation>Guardar</translation>
+        <location filename="../../source/quick/CanvasView.qml" line="152"/>
+        <location filename="../../source/quick/ui/Sheet_oldPlaces.qml" line="16"/>
+        <location filename="../../source/quick/ui/Sheet_roots.qml" line="39"/>
+        <location filename="../../source/quick/ui/Sheet_text.qml" line="39"/>
+        <location filename="../../source/quick/ui/Talk.cpp" line="84"/>
+        <source>OK</source>
+        <translation type="unfinished">DE ACUERDO</translation>
     </message>
 </context>
 <context>
-    <name>SearchModel</name>
+    <name>QuickCards</name>
     <message>
-        <location filename="../../source/ui/launcher/SearchModel.cpp" line="165"/>
-        <source>FOLDERS</source>
-        <translation>CARPETAS</translation>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="329"/>
+        <source>Tap a place on a page.</source>
+        <translation type="unfinished">Toque un lugar de una página.</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/SearchModel.cpp" line="182"/>
-        <source>NOTEBOOKS</source>
-        <translation>CUADERNOS</translation>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="480"/>
+        <source>Untitled Note</source>
+        <translation type="unfinished">Nota sin título</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="496"/>
+        <source>A page that is gone</source>
+        <translation type="unfinished">Una página que ya no existe</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="496"/>
+        <source>Page %1</source>
+        <translation type="unfinished">Página %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="496"/>
+        <source>A place on the canvas</source>
+        <translation type="unfinished">Un lugar del lienzo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="501"/>
+        <source>Something of a newer SpeedyNote</source>
+        <translation type="unfinished">Algo de una versión más reciente de SpeedyNote</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="594"/>
+        <source>Tap where the note belongs</source>
+        <translation type="unfinished">Toque donde debe ir la nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="612"/>
+        <source>Link</source>
+        <translation type="unfinished">Enlace</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="612"/>
+        <source>The address of a web page, or an e-mail address</source>
+        <translation type="unfinished">La dirección de una página web o un correo electrónico</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="657"/>
+        <source>Go to the place it should lead to, and tap it</source>
+        <translation type="unfinished">Vaya al lugar al que debe llevar y tóquelo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="680"/>
+        <source>The link is there.</source>
+        <translation type="unfinished">El enlace está bien.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="698"/>
+        <source>The page it leads to is gone.</source>
+        <translation type="unfinished">La página a la que lleva ya no existe.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="742"/>
+        <source>Title of the note</source>
+        <translation type="unfinished">Título de la nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="762"/>
+        <source>What is it about?</source>
+        <translation type="unfinished">¿De qué trata?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="884"/>
+        <source>Copied</source>
+        <translation type="unfinished">Copiado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="990"/>
+        <source>The note can&apos;t be saved. Is there room on the disk?</source>
+        <translation type="unfinished">No se puede guardar la nota. ¿Hay espacio en el disco?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1060"/>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1113"/>
+        <source>You followed a link.</source>
+        <translation type="unfinished">Ha seguido un enlace.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1060"/>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1113"/>
+        <source>Back</source>
+        <translation type="unfinished">Atrás</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1082"/>
+        <source>page %1</source>
+        <translation type="unfinished">página %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1113"/>
+        <source>You came from %1.</source>
+        <translation type="unfinished">Viene de %1.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1351"/>
+        <source>New Note</source>
+        <translation type="unfinished">Nueva nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1351"/>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1352"/>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1353"/>
+        <source>Annotations</source>
+        <translation type="unfinished">Anotaciones</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1352"/>
+        <source>Highlight the Selected Text</source>
+        <translation type="unfinished">Resaltar el texto seleccionado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1353"/>
+        <source>Open the Selected Annotation</source>
+        <translation type="unfinished">Abrir la anotación seleccionada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1354"/>
+        <source>Back to Where the Link Was</source>
+        <translation type="unfinished">Volver al lugar del enlace</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickCards.cpp" line="1354"/>
+        <source>Navigation</source>
+        <translation type="unfinished">Navegación</translation>
     </message>
 </context>
 <context>
-    <name>SearchView</name>
+    <name>QuickOptions</name>
     <message>
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="234"/>
-        <source>Search notebooks...</source>
-        <translation>Buscar cuadernos...</translation>
+        <location filename="../../source/quick/ui/QuickOptions.cpp" line="177"/>
+        <source>Same as the system</source>
+        <translation type="unfinished">Igual que el sistema</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="247"/>
-        <source>Search</source>
-        <translation>Buscar</translation>
+        <location filename="../../source/quick/ui/QuickOptions.cpp" line="274"/>
+        <source>Middle mouse button</source>
+        <translation type="unfinished">Botón central del ratón</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="257"/>
-        <source>Clear search</source>
-        <translation>Limpiar búsqueda</translation>
+        <location filename="../../source/quick/ui/QuickOptions.cpp" line="275"/>
+        <source>Back mouse button</source>
+        <translation type="unfinished">Botón atrás del ratón</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="310"/>
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="348"/>
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="386"/>
-        <source>Type to search notebooks and folders</source>
-        <translation>Escribe para buscar cuadernos y carpetas</translation>
+        <location filename="../../source/quick/ui/QuickOptions.cpp" line="276"/>
+        <source>Forward mouse button</source>
+        <translation type="unfinished">Botón adelante del ratón</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickOptions.cpp" line="277"/>
+        <source>Mouse button %1</source>
+        <translation type="unfinished">Botón %1 del ratón</translation>
+    </message>
+</context>
+<context>
+    <name>QuickWords</name>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="177"/>
+        <source>Bold</source>
+        <translation type="unfinished">Negrita</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="178"/>
+        <source>Italic</source>
+        <translation type="unfinished">Cursiva</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="179"/>
+        <source>Underlined</source>
+        <translation type="unfinished">Subrayado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="180"/>
+        <source>Struck Through</source>
+        <translation type="unfinished">Tachado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="181"/>
+        <source>Clear Formatting</source>
+        <translation type="unfinished">Quitar formato</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="182"/>
+        <source>Paste Only the Words</source>
+        <translation type="unfinished">Pegar solo las palabras</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="183"/>
+        <source>No Heading</source>
+        <translation type="unfinished">Sin título</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="184"/>
+        <source>Heading 1</source>
+        <translation type="unfinished">Título 1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="185"/>
+        <source>Heading 2</source>
+        <translation type="unfinished">Título 2</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="186"/>
+        <source>Heading 3</source>
+        <translation type="unfinished">Título 3</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="187"/>
+        <source>Numbers</source>
+        <translation type="unfinished">Numeración</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="188"/>
+        <source>Points</source>
+        <translation type="unfinished">Viñetas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="189"/>
+        <source>Boxes to Tick</source>
+        <translation type="unfinished">Casillas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="190"/>
+        <source>Deeper</source>
+        <translation type="unfinished">Aumentar sangría</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="191"/>
+        <source>Less Deep</source>
+        <translation type="unfinished">Reducir sangría</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="192"/>
+        <source>Left</source>
+        <translation type="unfinished">Izquierda</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="193"/>
+        <source>Centred</source>
+        <translation type="unfinished">Centrado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="194"/>
+        <source>Right</source>
+        <translation type="unfinished">Derecha</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="195"/>
+        <source>Larger</source>
+        <translation type="unfinished">Más grande</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="196"/>
+        <source>Smaller</source>
+        <translation type="unfinished">Más pequeño</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="197"/>
+        <source>Formula</source>
+        <translation type="unfinished">Fórmula</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="198"/>
+        <source>Done</source>
+        <translation type="unfinished">Listo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="202"/>
+        <source>Writing Text</source>
+        <translation type="unfinished">Escritura de texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="511"/>
+        <source>Link</source>
+        <translation type="unfinished">Enlace</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="512"/>
+        <source>An address, or the number of a page in this notebook. Empty: no link.</source>
+        <translation type="unfinished">Una dirección, o el número de una página de este cuaderno. Vacío: sin enlace.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="513"/>
+        <source>An address. Empty: no link.</source>
+        <translation type="unfinished">Una dirección. Vacío: sin enlace.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="524"/>
+        <source>There is no page %1.</source>
+        <translation type="unfinished">No existe la página %1.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/QuickWords.cpp" line="543"/>
+        <source>Copied. Paste it into a text, or as its link.</source>
+        <translation type="unfinished">Copiado. Péguelo en un texto, o como su enlace.</translation>
+    </message>
+</context>
+<context>
+    <name>SearchField</name>
+    <message>
+        <location filename="../../source/quick/ui/SearchField.qml" line="36"/>
+        <source>Clear</source>
+        <translation type="unfinished">Limpiar</translation>
+    </message>
+</context>
+<context>
+    <name>SelectionMenu</name>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="19"/>
+        <source>Font and colours</source>
+        <translation type="unfinished">Tipografía y colores</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="20"/>
+        <source>Keep the shape</source>
+        <translation type="unfinished">Mantener la forma</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="22"/>
+        <source>Lock</source>
+        <translation type="unfinished">Bloquear</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="23"/>
+        <source>Make a text box</source>
+        <translation type="unfinished">Crear cuadro de texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="26"/>
+        <source>Larger or smaller</source>
+        <translation type="unfinished">Más grande o más pequeño</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="27"/>
+        <source>As colour</source>
+        <translation type="unfinished">Como color</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="27"/>
+        <source>As a line</source>
+        <translation type="unfinished">Como línea</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="27"/>
+        <source>As dots</source>
+        <translation type="unfinished">En puntos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="32"/>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="39"/>
+        <source>Copy a link to this</source>
+        <translation type="unfinished">Copiar un enlace a esto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="35"/>
+        <source>To the front</source>
+        <translation type="unfinished">Traer al frente</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="36"/>
+        <source>Forward</source>
+        <translation type="unfinished">Traer hacia delante</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="37"/>
+        <source>Backward</source>
+        <translation type="unfinished">Enviar hacia atrás</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="38"/>
+        <source>To the back</source>
+        <translation type="unfinished">Enviar al fondo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="44"/>
+        <source>To &quot;%1&quot;</source>
+        <translation type="unfinished">A “%1”</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="65"/>
+        <source>Edit</source>
+        <translation type="unfinished">Editar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="66"/>
+        <source>Highlight</source>
+        <translation type="unfinished">Resaltar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="67"/>
+        <source>Note</source>
+        <translation type="unfinished">Nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="68"/>
+        <source>Open</source>
+        <translation type="unfinished">Abrir</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="69"/>
+        <source>Copy the words</source>
+        <translation type="unfinished">Copiar las palabras</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="70"/>
+        <source>Copy</source>
+        <translation type="unfinished">Copiar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="71"/>
+        <source>Cut</source>
+        <translation type="unfinished">Cortar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="72"/>
+        <source>Delete</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="81"/>
+        <source>Colour</source>
+        <translation type="unfinished">Color</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="88"/>
+        <source>Width</source>
+        <translation type="unfinished">Grosor</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="91"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="92"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="99"/>
+        <location filename="../../source/quick/ui/SelectionMenu.qml" line="107"/>
+        <source>Back</source>
+        <translation type="unfinished">Atrás</translation>
+    </message>
+</context>
+<context>
+    <name>ServerSync</name>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="339"/>
+        <source>There is no folder %1</source>
+        <translation type="unfinished">No existe la carpeta %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="347"/>
+        <location filename="../../source/sync/ServerSync.cpp" line="939"/>
+        <location filename="../../source/sync/ServerSync.cpp" line="1188"/>
+        <source>Can&apos;t write to %1</source>
+        <translation type="unfinished">No se puede escribir en %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="352"/>
+        <source>This folder is being synced already.</source>
+        <translation type="unfinished">Esta carpeta ya se está sincronizando.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="391"/>
+        <source>The folder isn&apos;t on the server any more: %1</source>
+        <translation type="unfinished">La carpeta ya no está en el servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="412"/>
+        <source>Left out, as this device can&apos;t have a file with this name: %1</source>
+        <translation type="unfinished">Omitido, porque este dispositivo no puede tener un archivo con este nombre: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="454"/>
+        <source>Can&apos;t write to the folder on the server: %1</source>
+        <translation type="unfinished">No se puede escribir en la carpeta del servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="488"/>
+        <source>This server replaces files without checking whether another device has changed them. SpeedyNote looks right before it sends one. Don&apos;t sync two devices in the same second.</source>
+        <translation type="unfinished">Este servidor reemplaza archivos sin comprobar si otro dispositivo los ha cambiado. SpeedyNote comprueba antes de enviar uno. No sincronice dos dispositivos en el mismo segundo.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="654"/>
+        <source>The notebook is open.</source>
+        <translation type="unfinished">El cuaderno está abierto.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="658"/>
+        <source>Can&apos;t rename it to %1</source>
+        <translation type="unfinished">No se puede renombrar a %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="712"/>
+        <source>Other devices keep changing it. Next time.</source>
+        <translation type="unfinished">Otros dispositivos lo siguen cambiando. La próxima vez.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="772"/>
+        <source>On the server, it is from SpeedyNote 1.x.</source>
+        <translation type="unfinished">En el servidor es de SpeedyNote 1.x.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="787"/>
+        <source>Another device is still sending it.</source>
+        <translation type="unfinished">Otro dispositivo sigue enviándolo.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="788"/>
+        <source>Another device is sending a different notebook with the same name.</source>
+        <translation type="unfinished">Otro dispositivo está enviando un cuaderno diferente con el mismo nombre.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="794"/>
+        <source>On the server, there is a folder with this name that isn&apos;t a notebook.</source>
+        <translation type="unfinished">En el servidor hay una carpeta con este nombre que no es un cuaderno.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="858"/>
+        <location filename="../../source/sync/ServerSync.cpp" line="898"/>
+        <source>It has changed on the server: %1</source>
+        <translation type="unfinished">Ha cambiado en el servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="1143"/>
+        <source>Can&apos;t read %1</source>
+        <translation type="unfinished">No se puede leer %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="1444"/>
+        <source>This PDF isn&apos;t the same here and on the server, and stays as it is: %1</source>
+        <translation type="unfinished">Este PDF no es igual aquí y en el servidor, y se queda como está: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="1449"/>
+        <source>PDF to send: %1</source>
+        <translation type="unfinished">PDF que enviar: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="1449"/>
+        <source>PDF to fetch: %1</source>
+        <translation type="unfinished">PDF que descargar: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="1472"/>
+        <source>Can&apos;t fetch %1</source>
+        <translation type="unfinished">No se puede descargar %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="1476"/>
+        <source>Sent the PDF %1</source>
+        <translation type="unfinished">PDF enviado: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/ServerSync.cpp" line="1476"/>
+        <source>Fetched the PDF %1</source>
+        <translation type="unfinished">PDF descargado: %1</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsPage</name>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="29"/>
+        <source>Delete the earlier versions of all notebooks?</source>
+        <translation type="unfinished">¿Borrar las versiones anteriores de todos los cuadernos?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="29"/>
+        <source>The notebooks themselves stay as they are. This can&apos;t be undone.</source>
+        <translation type="unfinished">Los cuadernos en sí no cambian. Esto no se puede deshacer.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="29"/>
+        <source>Delete</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="30"/>
+        <source>Reset all shortcuts?</source>
+        <translation type="unfinished">¿Restablecer todos los atajos?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="30"/>
+        <source>Every shortcut gets the keys it came with.</source>
+        <translation type="unfinished">Cada atajo recupera las teclas que tenía.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="30"/>
+        <source>Reset</source>
+        <translation type="unfinished">Restablecer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="48"/>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="92"/>
+        <source>Back</source>
+        <translation type="unfinished">Atrás</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="49"/>
+        <source>Settings</source>
+        <translation type="unfinished">Ajustes</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="50"/>
+        <source>Search settings</source>
+        <translation type="unfinished">Buscar en los ajustes</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="93"/>
+        <source>Found</source>
+        <translation type="unfinished">Encontrado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPage.qml" line="101"/>
+        <source>Nothing found</source>
+        <translation type="unfinished">No se encontró nada</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsPages</name>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="20"/>
+        <source>Pen and touch</source>
+        <translation type="unfinished">Lápiz y táctil</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="20"/>
+        <source>Hand, eraser, fingers, mouse</source>
+        <translation type="unfinished">Mano, goma, dedos, ratón</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="21"/>
+        <source>Pen</source>
+        <translation type="unfinished">Lápiz</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="22"/>
+        <source>I write with</source>
+        <translation type="unfinished">Escribo con</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="22"/>
+        <source>Pens and pages stand on the other side.</source>
+        <translation type="unfinished">Los bolígrafos y las páginas están al otro lado.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="22"/>
+        <source>Left hand</source>
+        <translation type="unfinished">Mano izquierda</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="22"/>
+        <source>Right hand</source>
+        <translation type="unfinished">Mano derecha</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="23"/>
+        <source>Soft start</source>
+        <translation type="unfinished">Inicio suave</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="23"/>
+        <source>Every line begins thin and gets its width within a few pixels.</source>
+        <translation type="unfinished">Cada trazo empieza fino y adquiere su grosor en pocos píxeles.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="24"/>
+        <source>Hold still to make a shape</source>
+        <translation type="unfinished">Mantener quieto para crear una forma</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="24"/>
+        <source>Draw a line, a circle, a box or an arrow, and keep the pen where it is for a moment.</source>
+        <translation type="unfinished">Dibuje una línea, un círculo, un cuadrado o una flecha, y mantenga el lápiz quieto un momento.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="25"/>
+        <source>Undo after erasing strokes</source>
+        <translation type="unfinished">Deshacer tras borrar trazos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="25"/>
+        <source>All at once</source>
+        <translation type="unfinished">De una vez</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="25"/>
+        <source>One by one</source>
+        <translation type="unfinished">Uno a uno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="26"/>
+        <source>The tray gets small while writing</source>
+        <translation type="unfinished">La barra de herramientas se reduce al escribir</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="27"/>
+        <source>Fingers</source>
+        <translation type="unfinished">Dedos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="28"/>
+        <source>Fingers can</source>
+        <translation type="unfinished">Los dedos pueden</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="28"/>
+        <source>Move, zoom</source>
+        <translation type="unfinished">Mover, ampliar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="28"/>
+        <source>Up, down</source>
+        <translation type="unfinished">Arriba, abajo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="28"/>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="62"/>
+        <source>Nothing</source>
+        <translation type="unfinished">Nada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="29"/>
+        <source>Write with one finger</source>
+        <translation type="unfinished">Escribir con un dedo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="29"/>
+        <source>Two fingers move the page. When a pen comes near, one finger moves it again.</source>
+        <translation type="unfinished">Dos dedos mueven la página. Cuando se acerca un lápiz, un dedo vuelve a moverla.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="30"/>
+        <source>Ignore the palm</source>
+        <translation type="unfinished">Ignorar la palma</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="30"/>
+        <source>Fingers do nothing while the pen is near.</source>
+        <translation type="unfinished">Los dedos no hacen nada mientras el lápiz está cerca.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="31"/>
+        <source>And for this long afterwards</source>
+        <translation type="unfinished">Y durante este tiempo después</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="32"/>
+        <source>Mouse</source>
+        <translation type="unfinished">Ratón</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="33"/>
+        <source>Speed of the wheel</source>
+        <translation type="unfinished">Velocidad de la rueda</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="34"/>
+        <source>Drag next to the page to move it</source>
+        <translation type="unfinished">Arrastre junto a la página para moverla</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="34"/>
+        <source>Works with a pen too.</source>
+        <translation type="unfinished">Funciona también con lápiz.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="35"/>
+        <source>Appearance</source>
+        <translation type="unfinished">Apariencia</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="35"/>
+        <source>Style, dark mode, layout</source>
+        <translation type="unfinished">Estilo, modo oscuro, diseño</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="36"/>
+        <source>Style</source>
+        <translation type="unfinished">Estilo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="38"/>
+        <source>Light or dark</source>
+        <translation type="unfinished">Claro u oscuro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="38"/>
+        <source>System</source>
+        <translation type="unfinished">Sistema</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="38"/>
+        <source>Light</source>
+        <translation type="unfinished">Claro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="38"/>
+        <source>Dark</source>
+        <translation type="unfinished">Oscuro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="39"/>
+        <source>Accent colour</source>
+        <translation type="unfinished">Color de acento</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="39"/>
+        <source>The system&apos;s</source>
+        <translation type="unfinished">El del sistema</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="39"/>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="40"/>
+        <source>My own</source>
+        <translation type="unfinished">Personalizado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="41"/>
+        <source>Size of buttons</source>
+        <translation type="unfinished">Tamaño de los botones</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="41"/>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="84"/>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="85"/>
+        <source>Automatic</source>
+        <translation type="unfinished">Automático</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="41"/>
+        <source>For fingers</source>
+        <translation type="unfinished">Para dedos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="41"/>
+        <source>For a mouse</source>
+        <translation type="unfinished">Para ratón</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="42"/>
+        <source>While writing</source>
+        <translation type="unfinished">Al escribir</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="44"/>
+        <source>Tools in the tray</source>
+        <translation type="unfinished">Herramientas en la barra</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="45"/>
+        <source>Text stands on the lines of the paper</source>
+        <translation type="unfinished">El texto se alinea con las líneas del papel</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="45"/>
+        <source>It also moves from one to the next.</source>
+        <translation type="unfinished">También se mueve de una línea a la siguiente.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="46"/>
+        <source>Scroll bars are always there</source>
+        <translation type="unfinished">Las barras de desplazamiento siempre visibles</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="46"/>
+        <source>Otherwise only while the page moves.</source>
+        <translation type="unfinished">Si no, solo mientras la página se mueve.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="47"/>
+        <source>The screen stays on</source>
+        <translation type="unfinished">La pantalla no se apaga</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="47"/>
+        <source>Until a notebook hasn&apos;t been touched for 5 minutes.</source>
+        <translation type="unfinished">Hasta que un cuaderno lleve 5 minutos sin tocarse.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="48"/>
+        <source>PDFs</source>
+        <translation type="unfinished">PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="49"/>
+        <source>Darken PDF pages in dark mode</source>
+        <translation type="unfinished">Oscurecer las páginas PDF en modo oscuro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="50"/>
+        <source>Pictures in them too</source>
+        <translation type="unfinished">También las imágenes que contienen</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="51"/>
+        <source>Language</source>
+        <translation type="unfinished">Idioma</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="51"/>
+        <source>Of the app, and of the handwriting</source>
+        <translation type="unfinished">De la aplicación y de la escritura a mano</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="53"/>
+        <source>Language of the app</source>
+        <translation type="unfinished">Idioma de la aplicación</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="53"/>
+        <source>After the next start.</source>
+        <translation type="unfinished">Después del próximo inicio.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="54"/>
+        <source>Handwriting</source>
+        <translation type="unfinished">Escritura a mano</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="55"/>
+        <source>Language of the handwriting</source>
+        <translation type="unfinished">Idioma de la escritura a mano</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="55"/>
+        <source>A notebook can have another one.</source>
+        <translation type="unfinished">Un cuaderno puede tener otro.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="56"/>
+        <source>One character in each square</source>
+        <translation type="unfinished">Un carácter en cada cuadrícula</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="56"/>
+        <source>For Chinese, Japanese and Korean on paper with a grid, if the text snaps to it.</source>
+        <translation type="unfinished">Para chino, japonés y coreano en papel cuadriculado, si el texto se ajusta a él.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="57"/>
+        <source>New notebooks</source>
+        <translation type="unfinished">Cuadernos nuevos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="57"/>
+        <source>Page size, lines, colours</source>
+        <translation type="unfinished">Tamaño de página, líneas, colores</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="60"/>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="64"/>
+        <source>Paper</source>
+        <translation type="unfinished">Papel</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="61"/>
+        <source>Page size</source>
+        <translation type="unfinished">Tamaño de página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="62"/>
+        <source>On it</source>
+        <translation type="unfinished">Contenido</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="62"/>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="65"/>
+        <source>Lines</source>
+        <translation type="unfinished">Pauta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="62"/>
+        <source>Grid</source>
+        <translation type="unfinished">Red</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="63"/>
+        <source>Distance between them</source>
+        <translation type="unfinished">Separación entre ellas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="66"/>
+        <source>Notebooks</source>
+        <translation type="unfinished">Cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="66"/>
+        <source>Folders, saving, storage</source>
+        <translation type="unfinished">Carpetas, guardado, almacenamiento</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="67"/>
+        <source>Notes folder</source>
+        <translation type="unfinished">Carpeta de notas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="68"/>
+        <source>Where notebooks are</source>
+        <translation type="unfinished">Dónde están los cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="69"/>
+        <source>Copy PDFs next to the notebook</source>
+        <translation type="unfinished">Copiar los PDF junto al cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="69"/>
+        <source>As soon as you write on one. Those in Downloads are always copied.</source>
+        <translation type="unfinished">En cuanto escriba en uno. Los de Descargas siempre se copian.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="70"/>
+        <source>Notebooks in other places</source>
+        <translation type="unfinished">Cuadernos en otros lugares</translation>
     </message>
     <message numerus="yes">
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="406"/>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="70"/>
         <source>%n notebook(s)</source>
-        <translation>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno</numerusform>
+            <numerusform>%n cuadernos</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="70"/>
+        <source>Move them</source>
+        <translation type="unfinished">Moverlos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="71"/>
+        <source>Saving</source>
+        <translation type="unfinished">Guardado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="72"/>
+        <source>Save automatically</source>
+        <translation type="unfinished">Guardar automáticamente</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="72"/>
+        <source>Otherwise only when you do it, and closing a notebook asks.</source>
+        <translation type="unfinished">Si no, solo cuando lo haga usted, y al cerrar un cuaderno se preguntará.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="73"/>
+        <source>Start</source>
+        <translation type="unfinished">Inicio</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="74"/>
+        <source>SpeedyNote begins with</source>
+        <translation type="unfinished">SpeedyNote empieza con</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="74"/>
+        <source>What was open</source>
+        <translation type="unfinished">Lo que estaba abierto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="74"/>
+        <source>All notebooks</source>
+        <translation type="unfinished">Todos los cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="75"/>
+        <source>Storage</source>
+        <translation type="unfinished">Almacenamiento</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="77"/>
+        <source>Earlier versions</source>
+        <translation type="unfinished">Versiones anteriores</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="77"/>
+        <source>Kept on this device for a month.</source>
+        <translation type="unfinished">Se conservan en este dispositivo un mes.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="77"/>
+        <source>Clear</source>
+        <translation type="unfinished">Limpiar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="78"/>
+        <source>Keyboard</source>
+        <translation type="unfinished">Teclado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="78"/>
+        <source>Shortcuts: press, hold or switch</source>
+        <translation type="unfinished">Atajos: pulsar, mantener o alternar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="80"/>
+        <source>All shortcuts</source>
+        <translation type="unfinished">Todos los atajos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="80"/>
+        <source>Reset</source>
+        <translation type="unfinished">Restablecer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="81"/>
+        <source>About</source>
+        <translation type="unfinished">Acerca de</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="81"/>
+        <source>Version, drawing, help</source>
+        <translation type="unfinished">Versión, dibujo, ayuda</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="83"/>
+        <source>Drawing</source>
+        <translation type="unfinished">Dibujo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="84"/>
+        <source>Draw pages with</source>
+        <translation type="unfinished">Dibujar páginas con</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="84"/>
+        <source>In use now: %1.</source>
+        <translation type="unfinished">En uso ahora: %1.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="84"/>
+        <source>A change works after the next start.</source>
+        <translation type="unfinished">Un cambio surte efecto tras el próximo inicio.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="85"/>
+        <source>Times per screen refresh</source>
+        <translation type="unfinished">Veces por actualización de pantalla</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="85"/>
+        <source>Twice follows the pen more closely, and uses more power.</source>
+        <translation type="unfinished">Dos veces sigue el lápiz con más precisión, pero consume más energía.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="85"/>
+        <source>Once</source>
+        <translation type="unfinished">Una vez</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="85"/>
+        <source>Twice</source>
+        <translation type="unfinished">Dos veces</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="86"/>
+        <source>The GPU isn&apos;t used after a crash</source>
+        <translation type="unfinished">La GPU no se usa después de un fallo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="86"/>
+        <source>Try again</source>
+        <translation type="unfinished">Reintentar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="87"/>
+        <source>Help</source>
+        <translation type="unfinished">Ayuda</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="87"/>
+        <source>Folder with the settings</source>
+        <translation type="unfinished">Carpeta con los ajustes</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="88"/>
+        <source>Questions and problems</source>
+        <translation type="unfinished">Preguntas y problemas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/SettingsPages.qml" line="89"/>
+        <source>Licences</source>
+        <translation type="unfinished">Licencias</translation>
+    </message>
+</context>
+<context>
+    <name>Shapes</name>
+    <message>
+        <location filename="../../source/quick/ui/Shapes.qml" line="10"/>
+        <source>Straight line</source>
+        <translation type="unfinished">Línea recta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shapes.qml" line="10"/>
+        <source>Arrow</source>
+        <translation type="unfinished">Flecha</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shapes.qml" line="10"/>
+        <source>Rectangle</source>
+        <translation type="unfinished">Rectángulo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shapes.qml" line="10"/>
+        <source>Ellipse</source>
+        <translation type="unfinished">Elipse</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shapes.qml" line="10"/>
+        <source>Triangle</source>
+        <translation type="unfinished">Triángulo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shapes.qml" line="10"/>
+        <source>Polygon: draw it, and its sides become straight</source>
+        <translation type="unfinished">Polígono: dibújelo, y sus lados se volverán rectos</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_color</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_color.qml" line="28"/>
+        <source>Colour</source>
+        <translation type="unfinished">Color</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_color.qml" line="38"/>
+        <source>Hue</source>
+        <translation type="unfinished">Tono</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_color.qml" line="44"/>
+        <source>Strength</source>
+        <translation type="unfinished">Intensidad</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_color.qml" line="48"/>
+        <source>Brightness</source>
+        <translation type="unfinished">Brillo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_color.qml" line="59"/>
+        <source>On paper</source>
+        <translation type="unfinished">En papel</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_color.qml" line="63"/>
+        <source>Remove</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_color.qml" line="64"/>
+        <source>Done</source>
+        <translation type="unfinished">Listo</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_copyPages</name>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Sheet_copyPages.qml" line="16"/>
+        <source>Copy %n page(s) to…</source>
+        <translation type="unfinished">
+            <numerusform>Copiar %n página a…</numerusform>
+            <numerusform>Copiar %n páginas a…</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_copyPages.qml" line="16"/>
+        <source>Copy page %1 to…</source>
+        <translation type="unfinished">Copiar la página %1 a…</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_copyPages.qml" line="17"/>
+        <source>Search</source>
+        <translation type="unfinished">Buscar</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Sheet_copyPages.qml" line="34"/>
+        <source>%n page(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n página</numerusform>
+            <numerusform>%n páginas</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_copyPages.qml" line="39"/>
+        <source>No other notebook with pages was used lately. Open the one you want first.</source>
+        <translation type="unfinished">No se ha usado recientemente ningún otro cuaderno con páginas. Abra primero el que quiera.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_copyPages.qml" line="48"/>
+        <source>At the beginning</source>
+        <translation type="unfinished">Al principio</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_copyPages.qml" line="49"/>
+        <source>After page %1</source>
+        <translation type="unfinished">Después de la página %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_copyPages.qml" line="49"/>
+        <source>At the end</source>
+        <translation type="unfinished">Al final</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_eraser</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_eraser.qml" line="10"/>
+        <source>Whole strokes</source>
+        <translation type="unfinished">Trazos completos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_eraser.qml" line="10"/>
+        <source>Only what it touches</source>
+        <translation type="unfinished">Solo lo que toca</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_eraser.qml" line="10"/>
+        <source>Strokes in a loop</source>
+        <translation type="unfinished">Trazos dentro de un bucle</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_eraser.qml" line="10"/>
+        <source>What is inside a loop</source>
+        <translation type="unfinished">Lo que hay dentro de un bucle</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_font</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_font.qml" line="13"/>
+        <source>Font</source>
+        <translation type="unfinished">Tipografía</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_font.qml" line="14"/>
+        <source>Search</source>
+        <translation type="unfinished">Buscar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_font.qml" line="26"/>
+        <source>Of the system</source>
+        <translation type="unfinished">Del sistema</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_give</name>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="29"/>
+        <source>%n notebook(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno</numerusform>
+            <numerusform>%n cuadernos</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="29"/>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="97"/>
+        <source>Export</source>
+        <translation type="unfinished">Exportar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="30"/>
+        <source>As</source>
+        <translation type="unfinished">Como</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="30"/>
+        <source>PDF</source>
+        <translation type="unfinished">PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="30"/>
+        <source>Notebook in one file</source>
+        <translation type="unfinished">Cuaderno en un archivo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="31"/>
+        <source>Everybody can read and print it.</source>
+        <translation type="unfinished">Cualquiera puede leerlo e imprimirlo.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="31"/>
+        <source>For SpeedyNote on another device. Everything can still be changed there.</source>
+        <translation type="unfinished">Para SpeedyNote en otro dispositivo. Todo se puede seguir cambiando allí.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="36"/>
+        <source>Pages</source>
+        <translation type="unfinished">Páginas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="51"/>
+        <source>All, or such as 3-7, 12</source>
+        <translation type="unfinished">Todas, o como 3-7, 12</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="57"/>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="60"/>
+        <source>Pictures in it</source>
+        <translation type="unfinished">Imágenes que contiene</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="60"/>
+        <source>Small</source>
+        <translation type="unfinished">Pequeña</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="60"/>
+        <source>Good</source>
+        <translation type="unfinished">Buena</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="60"/>
+        <source>For printing</source>
+        <translation type="unfinished">Para imprimir</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="60"/>
+        <source>Other</source>
+        <translation type="unfinished">Otra</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="67"/>
+        <source>Dots per inch</source>
+        <translation type="unfinished">Puntos por pulgada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="73"/>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="74"/>
+        <source>A canvas becomes</source>
+        <translation type="unfinished">Un lienzo se convierte en</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="74"/>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="76"/>
+        <source>Automatic</source>
+        <translation type="unfinished">Automático</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="74"/>
+        <source>One page</source>
+        <translation type="unfinished">Una página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="74"/>
+        <source>Overview and sheets</source>
+        <translation type="unfinished">Vista general y hojas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="75"/>
+        <source>One page at full size, or sheets if it is larger than 200 x 200 inches.</source>
+        <translation type="unfinished">Una página a tamaño real, o hojas si mide más de 200 x 200 pulgadas.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="75"/>
+        <source>Made smaller if it is larger than 200 x 200 inches.</source>
+        <translation type="unfinished">Reducida si mide más de 200 x 200 pulgadas.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="75"/>
+        <source>At full size, for printing or for programs that are slow with large pages.</source>
+        <translation type="unfinished">A tamaño real, para imprimir o para programas que van lentos con páginas grandes.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="76"/>
+        <source>Size of the sheets</source>
+        <translation type="unfinished">Tamaño de las hojas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="80"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="85"/>
+        <source>Only what I wrote</source>
+        <translation type="unfinished">Solo lo que yo escribí</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="85"/>
+        <source>On white paper, without the PDF and the lines.</source>
+        <translation type="unfinished">Sobre papel blanco, sin el PDF ni las líneas.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="86"/>
+        <source>Make light ink darker</source>
+        <translation type="unfinished">Oscurecer la tinta clara</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="86"/>
+        <source>So that it can be seen on paper.</source>
+        <translation type="unfinished">Para que se vea en el papel.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="87"/>
+        <source>Dark pages</source>
+        <translation type="unfinished">Páginas oscuras</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="87"/>
+        <source>PDF pages look as in dark mode.</source>
+        <translation type="unfinished">Las páginas PDF se ven como en el modo oscuro.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="88"/>
+        <source>With the headings of the PDF</source>
+        <translation type="unfinished">Con los títulos del PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="89"/>
+        <source>With its title and author</source>
+        <translation type="unfinished">Con su título y autor</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="93"/>
+        <source>With the PDF it was written on</source>
+        <translation type="unfinished">Con el PDF en el que se escribió</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_give.qml" line="97"/>
+        <source>Share</source>
+        <translation type="unfinished">Compartir</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_handwriting</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="20"/>
+        <source>Handwriting</source>
+        <translation type="unfinished">Escritura a mano</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="21"/>
+        <source>There is no handwriting recognition on this device. Text that was read elsewhere can still be shown.</source>
+        <translation type="unfinished">En este dispositivo no hay reconocimiento de escritura a mano. El texto leído en otro sitio puede mostrarse igualmente.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="22"/>
+        <source>This page</source>
+        <translation type="unfinished">Esta página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="22"/>
+        <source>What can be seen</source>
+        <translation type="unfinished">Lo que se ve</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="22"/>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="23"/>
+        <source>Read</source>
+        <translation type="unfinished">Leer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="23"/>
+        <source>All pages</source>
+        <translation type="unfinished">Todas las páginas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="23"/>
+        <source>The whole canvas</source>
+        <translation type="unfinished">Todo el lienzo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="23"/>
+        <source>The search finds what was read.</source>
+        <translation type="unfinished">La búsqueda encuentra lo que se leyó.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="24"/>
+        <source>Read by itself</source>
+        <translation type="unfinished">Leer por sí solo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="24"/>
+        <source>Shortly after you stop writing.</source>
+        <translation type="unfinished">Poco después de dejar de escribir.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="25"/>
+        <source>Language</source>
+        <translation type="unfinished">Idioma</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="26"/>
+        <source>Show the text over the ink</source>
+        <translation type="unfinished">Mostrar el texto sobre la tinta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="27"/>
+        <source>Mark unsure words</source>
+        <translation type="unfinished">Marcar las palabras dudosas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="28"/>
+        <source>Snap the text to lines or squares</source>
+        <translation type="unfinished">Ajustar el texto a líneas o cuadrados</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="29"/>
+        <source>One character in each square</source>
+        <translation type="unfinished">Un carácter en cada cuadrícula</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="29"/>
+        <source>For Chinese, Japanese and Korean, on paper with a grid.</source>
+        <translation type="unfinished">Para chino, japonés y coreano, en papel cuadriculado.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="29"/>
+        <source>As in the app</source>
+        <translation type="unfinished">Como en la aplicación</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="29"/>
+        <source>On</source>
+        <translation type="unfinished">Activado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="29"/>
+        <source>Off</source>
+        <translation type="unfinished">Desactivado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="30"/>
+        <source>Keep the text as it is now</source>
+        <translation type="unfinished">Mantener el texto tal como está</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="30"/>
+        <source>It isn&apos;t read again, also if the ink changes.</source>
+        <translation type="unfinished">No se vuelve a leer, aunque cambie la tinta.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="30"/>
+        <source>Lock all</source>
+        <translation type="unfinished">Bloquear todo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_handwriting.qml" line="31"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_history</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="14"/>
+        <source>History</source>
+        <translation type="unfinished">Historial</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="19"/>
+        <source>Versions of</source>
+        <translation type="unfinished">Versiones de</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="20"/>
+        <source>This page</source>
+        <translation type="unfinished">Esta página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="20"/>
+        <source>The notebook</source>
+        <translation type="unfinished">El cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="67"/>
+        <source>This version can&apos;t be shown.</source>
+        <translation type="unfinished">No se puede mostrar esta versión.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="67"/>
+        <source>There are no earlier versions of this page yet.</source>
+        <translation type="unfinished">Todavía no hay versiones anteriores de esta página.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="67"/>
+        <source>There are no earlier versions yet. They are made while you write.</source>
+        <translation type="unfinished">Todavía no hay versiones anteriores. Se crean mientras escribe.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="73"/>
+        <source>Previous page</source>
+        <translation type="unfinished">Página anterior</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="74"/>
+        <source>Page %1 of %2</source>
+        <translation type="unfinished">Página %1 de %2</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="75"/>
+        <source>Next page</source>
+        <translation type="unfinished">Página siguiente</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="82"/>
+        <source>Restore the notebook</source>
+        <translation type="unfinished">Restaurar el cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="83"/>
+        <source>Restore this page</source>
+        <translation type="unfinished">Restaurar esta página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_history.qml" line="84"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_insert</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_insert.qml" line="8"/>
+        <source>Note</source>
+        <translation type="unfinished">Nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_insert.qml" line="8"/>
+        <source>Picture</source>
+        <translation type="unfinished">Imagen</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_insert.qml" line="8"/>
+        <source>Highlight text</source>
+        <translation type="unfinished">Resaltar texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_insert.qml" line="8"/>
+        <source>Laser pointer</source>
+        <translation type="unfinished">Puntero láser</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_insert.qml" line="8"/>
+        <source>Move the page</source>
+        <translation type="unfinished">Mover la página</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_key</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="25"/>
+        <source>Press the new keys</source>
+        <translation type="unfinished">Pulse las nuevas teclas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="50"/>
+        <source>Remove</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="54"/>
+        <source>Press the new keys, or another button of the mouse here</source>
+        <translation type="unfinished">Pulse las nuevas teclas, o aquí otro botón del ratón.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="60"/>
+        <source>How</source>
+        <translation type="unfinished">Modo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="61"/>
+        <source>Press</source>
+        <translation type="unfinished">Pulsar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="61"/>
+        <source>While held</source>
+        <translation type="unfinished">Mientras se mantiene</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="61"/>
+        <source>On and off</source>
+        <translation type="unfinished">Activar y desactivar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="64"/>
+        <source>Used by: %1. It is taken away there.</source>
+        <translation type="unfinished">Usado por: %1. Se le quitará allí.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="67"/>
+        <source>Done</source>
+        <translation type="unfinished">Listo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_key.qml" line="69"/>
+        <source>Reset</source>
+        <translation type="unfinished">Restablecer</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_layout</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="19"/>
+        <source>Page layout</source>
+        <translation type="unfinished">Diseño de página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="20"/>
+        <source>The pages follow each other</source>
+        <translation type="unfinished">Las páginas se siguen unas a otras</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="20"/>
+        <source>Down</source>
+        <translation type="unfinished">Bajar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="20"/>
+        <source>Sideways</source>
+        <translation type="unfinished">De lado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="20"/>
+        <source>One at a time</source>
+        <translation type="unfinished">Una a una</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="21"/>
+        <source>Next to each other</source>
+        <translation type="unfinished">Una junto a otra</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="21"/>
+        <source>One</source>
+        <translation type="unfinished">Una</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="21"/>
+        <source>Two</source>
+        <translation type="unfinished">Dos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="21"/>
+        <source>Two if they fit</source>
+        <translation type="unfinished">Dos si caben</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="22"/>
+        <source>The first one alone</source>
+        <translation type="unfinished">La primera sola</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="22"/>
+        <source>As the cover of a book.</source>
+        <translation type="unfinished">Como la portada de un libro.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="23"/>
+        <source>As large as</source>
+        <translation type="unfinished">Tan grande como</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="23"/>
+        <source>I zoom</source>
+        <translation type="unfinished">Amplío yo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="23"/>
+        <source>The width</source>
+        <translation type="unfinished">El ancho</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="23"/>
+        <source>The window</source>
+        <translation type="unfinished">La ventana</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="24"/>
+        <source>Read from right to left</source>
+        <translation type="unfinished">Leer de derecha a izquierda</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="24"/>
+        <source>Saved in the notebook.</source>
+        <translation type="unfinished">Guardado en el cuaderno.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_layout.qml" line="25"/>
+        <source>Done</source>
+        <translation type="unfinished">Listo</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_letters</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_letters.qml" line="10"/>
+        <source>Text box</source>
+        <translation type="unfinished">Cuadro de texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_letters.qml" line="10"/>
+        <source>Text</source>
+        <translation type="unfinished">Texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_letters.qml" line="15"/>
+        <source>How dense</source>
+        <translation type="unfinished">Densidad</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_letters.qml" line="18"/>
+        <source>Frame</source>
+        <translation type="unfinished">Marco</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_letters.qml" line="21"/>
+        <source>Alignment</source>
+        <translation type="unfinished">Alineación</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_letters.qml" line="22"/>
+        <source>Left</source>
+        <translation type="unfinished">Izquierda</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_letters.qml" line="22"/>
+        <source>Centred</source>
+        <translation type="unfinished">Centrado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_letters.qml" line="22"/>
+        <source>Right</source>
+        <translation type="unfinished">Derecha</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_licences</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_licences.qml" line="9"/>
+        <source>Licences</source>
+        <translation type="unfinished">Licencias</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_licences.qml" line="19"/>
+        <source>Done</source>
+        <translation type="unfinished">Listo</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_marks</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_marks.qml" line="10"/>
+        <source>Marks</source>
+        <translation type="unfinished">Etiquetas</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_movePages</name>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Sheet_movePages.qml" line="11"/>
+        <source>Move %n page(s)</source>
+        <translation type="unfinished">
+            <numerusform>Mover %n página</numerusform>
+            <numerusform>Mover %n páginas</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_movePages.qml" line="11"/>
+        <source>Move page %1</source>
+        <translation type="unfinished">Mover la página %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_movePages.qml" line="14"/>
+        <source>To the beginning</source>
+        <translation type="unfinished">Al principio</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_movePages.qml" line="14"/>
+        <source>To the end</source>
+        <translation type="unfinished">Al final</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_movePages.qml" line="18"/>
+        <source>Move</source>
+        <translation type="unfinished">Mover</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_moveTo</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_moveTo.qml" line="11"/>
+        <source>Move to</source>
+        <translation type="unfinished">Mover a</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_moveTo.qml" line="12"/>
+        <source>New folder</source>
+        <translation type="unfinished">Nueva carpeta</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_notebook</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="11"/>
+        <source>As in the app</source>
+        <translation type="unfinished">Como en la aplicación</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="11"/>
+        <source>On</source>
+        <translation type="unfinished">Activado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="11"/>
+        <source>Off</source>
+        <translation type="unfinished">Desactivado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="18"/>
+        <source>This notebook can only be read.</source>
+        <translation type="unfinished">Este cuaderno solo se puede leer.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="18"/>
+        <source>What it looks like can&apos;t be changed here.</source>
+        <translation type="unfinished">Su aspecto no se puede cambiar aquí.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="21"/>
+        <source>On it</source>
+        <translation type="unfinished">Contenido</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="21"/>
+        <source>Nothing</source>
+        <translation type="unfinished">Nada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="21"/>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="24"/>
+        <source>Lines</source>
+        <translation type="unfinished">Pauta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="21"/>
+        <source>Grid</source>
+        <translation type="unfinished">Red</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="22"/>
+        <source>Distance between them</source>
+        <translation type="unfinished">Separación entre ellas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="23"/>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="29"/>
+        <source>Paper</source>
+        <translation type="unfinished">Papel</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="26"/>
+        <source>Page size</source>
+        <translation type="unfinished">Tamaño de página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="27"/>
+        <source>Lines and colours for all pages</source>
+        <translation type="unfinished">Líneas y colores para todas las páginas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="27"/>
+        <source>Pages of a PDF stay as they are.</source>
+        <translation type="unfinished">Las páginas de un PDF se quedan como están.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="27"/>
+        <source>Change them</source>
+        <translation type="unfinished">Cambiarlas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="29"/>
+        <source>New pages</source>
+        <translation type="unfinished">Páginas nuevas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="30"/>
+        <source>Dark mode</source>
+        <translation type="unfinished">Modo oscuro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="30"/>
+        <source>Always as on paper</source>
+        <translation type="unfinished">Siempre como en papel</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="30"/>
+        <source>Light paper stays light. Otherwise it is only shown dark: the file and what is printed stay as they are.</source>
+        <translation type="unfinished">El papel claro se mantiene claro. Si no, solo se muestra oscuro: el archivo y lo que se imprime no cambian.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="31"/>
+        <source>Handwriting</source>
+        <translation type="unfinished">Escritura a mano</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="31"/>
+        <source>Reading it, language, text over the ink</source>
+        <translation type="unfinished">Leerlo, idioma, texto sobre la tinta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="32"/>
+        <source>PDF pages</source>
+        <translation type="unfinished">Páginas PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="33"/>
+        <source>Darken them in dark mode</source>
+        <translation type="unfinished">Oscurecerlas en modo oscuro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="33"/>
+        <source>Seen only while the app is dark.</source>
+        <translation type="unfinished">Solo se ve cuando la aplicación está en oscuro.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="34"/>
+        <source>Pictures in them too</source>
+        <translation type="unfinished">También las imágenes que contienen</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="35"/>
+        <source>Where the PDFs are</source>
+        <translation type="unfinished">Dónde están los PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_notebook.qml" line="38"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_oldPlaces</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_oldPlaces.qml" line="10"/>
+        <source>Notebooks in other places</source>
+        <translation type="unfinished">Cuadernos en otros lugares</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_oldPlaces.qml" line="11"/>
+        <source>In your notes folder, other programs and your backup see them, and they can be in folders. PDFs next to them go along.</source>
+        <translation type="unfinished">En su carpeta de notas, otros programas y su copia de seguridad los ven, y pueden estar en carpetas. Los PDF que están junto a ellos los acompañan.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_oldPlaces.qml" line="11"/>
+        <source>In the notes folder they can be in folders.</source>
+        <translation type="unfinished">En la carpeta de notas pueden estar en carpetas.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_oldPlaces.qml" line="16"/>
+        <source>Move %1</source>
+        <translation type="unfinished">Mover %1</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_pdfs</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pdfs.qml" line="10"/>
+        <source>PDFs of this notebook</source>
+        <translation type="unfinished">PDF de este cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pdfs.qml" line="11"/>
+        <source>Your writing is all there. Only the pages under it can&apos;t be shown until the file is found.</source>
+        <translation type="unfinished">Su escritura está toda. Solo no se pueden mostrar las páginas debajo de ella hasta que se encuentre el archivo.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pdfs.qml" line="11"/>
+        <source>The pages come from these files. What you write is saved in the notebook, not in them.</source>
+        <translation type="unfinished">Las páginas vienen de estos archivos. Lo que escribe se guarda en el cuaderno, no en ellos.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pdfs.qml" line="33"/>
+        <source>Use another file</source>
+        <translation type="unfinished">Usar otro archivo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pdfs.qml" line="33"/>
+        <source>Show where it is</source>
+        <translation type="unfinished">Mostrar dónde está</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pdfs.qml" line="34"/>
+        <source>Try again</source>
+        <translation type="unfinished">Reintentar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pdfs.qml" line="35"/>
+        <source>Show in folder</source>
+        <translation type="unfinished">Mostrar en la carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pdfs.qml" line="41"/>
+        <source>Done</source>
+        <translation type="unfinished">Listo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pdfs.qml" line="42"/>
+        <source>Look through a folder</source>
+        <translation type="unfinished">Buscar en una carpeta</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_pen</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pen.qml" line="18"/>
+        <source>Kind</source>
+        <translation type="unfinished">Tipo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pen.qml" line="19"/>
+        <source>Pen</source>
+        <translation type="unfinished">Lápiz</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pen.qml" line="19"/>
+        <source>Marker</source>
+        <translation type="unfinished">Rotulador</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pen.qml" line="42"/>
+        <source>New pen</source>
+        <translation type="unfinished">Nuevo bolígrafo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_pen.qml" line="43"/>
+        <source>Remove</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_roots</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_roots.qml" line="10"/>
+        <source>Notes folders</source>
+        <translation type="unfinished">Carpetas de notas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_roots.qml" line="11"/>
+        <source>New notebooks go into the chosen one. If you remove a folder here, nothing in it is changed.</source>
+        <translation type="unfinished">Los cuadernos nuevos van a la elegida. Si quita una carpeta aquí, no se modifica nada de lo que hay dentro.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_roots.qml" line="29"/>
+        <source>Not there right now</source>
+        <translation type="unfinished">No está ahora</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_roots.qml" line="33"/>
+        <source>Remove %1</source>
+        <translation type="unfinished">Quitar %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_roots.qml" line="38"/>
+        <source>Another folder</source>
+        <translation type="unfinished">Otra carpeta</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_tool</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tool.qml" line="8"/>
+        <source>Text</source>
+        <translation type="unfinished">Texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tool.qml" line="8"/>
+        <source>Picture</source>
+        <translation type="unfinished">Imagen</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tool.qml" line="8"/>
+        <source>Highlighter</source>
+        <translation type="unfinished">Resaltador</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tool.qml" line="8"/>
+        <source>Laser pointer</source>
+        <translation type="unfinished">Puntero láser</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_tray</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="8"/>
+        <source>Pen</source>
+        <translation type="unfinished">Lápiz</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="8"/>
+        <source>Marker</source>
+        <translation type="unfinished">Rotulador</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="8"/>
+        <source>Highlight text</source>
+        <translation type="unfinished">Resaltar texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="8"/>
+        <source>Eraser</source>
+        <translation type="unfinished">Borrador</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="8"/>
+        <source>Lasso</source>
+        <translation type="unfinished">Lazo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="9"/>
+        <source>Move the page</source>
+        <translation type="unfinished">Mover la página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="9"/>
+        <source>Laser pointer</source>
+        <translation type="unfinished">Puntero láser</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="9"/>
+        <source>Text</source>
+        <translation type="unfinished">Texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="9"/>
+        <source>Note</source>
+        <translation type="unfinished">Nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="9"/>
+        <source>Picture</source>
+        <translation type="unfinished">Imagen</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="23"/>
+        <source>Tools in the tray</source>
+        <translation type="unfinished">Herramientas en la barra</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="55"/>
+        <source>Move %1 with the arrow keys</source>
+        <translation type="unfinished">Mover %1 con las flechas del teclado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="71"/>
+        <source>Done</source>
+        <translation type="unfinished">Listo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_tray.qml" line="72"/>
+        <source>As it was</source>
+        <translation type="unfinished">Como estaba</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_width</name>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_width.qml" line="16"/>
+        <location filename="../../source/quick/ui/Sheet_width.qml" line="23"/>
+        <source>Width</source>
+        <translation type="unfinished">Grosor</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_width.qml" line="26"/>
+        <source>Done</source>
+        <translation type="unfinished">Listo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_width.qml" line="27"/>
+        <source>Another one</source>
+        <translation type="unfinished">Otra</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Sheet_width.qml" line="28"/>
+        <source>Remove</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+</context>
+<context>
+    <name>Shelf</name>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="153"/>
+        <source>&quot;%1&quot;</source>
+        <translation type="unfinished">“%1”</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="153"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="911"/>
+        <source>%n notebook(s)</source>
+        <translation type="unfinished">
             <numerusform>%n cuaderno</numerusform>
             <numerusform>%n cuadernos</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="409"/>
-        <source>%n folder(s)</source>
-        <translation>
-            <numerusform>%n carpeta</numerusform>
-            <numerusform>%n carpetas</numerusform>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="161"/>
+        <source>And %n more.</source>
+        <translation type="unfinished">
+            <numerusform>Y %n más.</numerusform>
+            <numerusform>Y %n más.</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="411"/>
-        <source> found</source>
-        <translation>encontrados</translation>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="204"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="291"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="407"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="535"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="640"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1138"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1280"/>
+        <source>&quot;%1&quot;: %2</source>
+        <translation type="unfinished">“%1”: %2</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="418"/>
-        <source>No results match your search.
-
-Try a different search term.</source>
-        <translation>No hay resultados que coincidan con tu búsqueda.
-
-Prueba con otro término de búsqueda.</translation>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="330"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="349"/>
+        <source>Moving %1</source>
+        <translation type="unfinished">Moviendo %1</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/SearchView.cpp" line="401"/>
-        <source>No results found for &quot;%1&quot;</source>
-        <translation>No se encontraron resultados para &quot;%1&quot;</translation>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="331"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1060"/>
+        <source>Not everything was moved</source>
+        <translation type="unfinished">No se ha movido todo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="335"/>
+        <source>%1 is in no folder now</source>
+        <translation type="unfinished">%1 ya no está en ninguna carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="336"/>
+        <source>%1 moved to &quot;%2&quot;</source>
+        <translation type="unfinished">%1 movido a “%2”</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="337"/>
+        <source>%n notebook(s) moved to &quot;%1&quot;</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno movido a “%1”</numerusform>
+            <numerusform>%n cuadernos movidos a “%1”</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="341"/>
+        <source>There was one with this name already, so it is called &quot;%1&quot; now.</source>
+        <translation type="unfinished">Ya había uno con este nombre, así que ahora se llama “%1”.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="349"/>
+        <source>Not everything was moved back</source>
+        <translation type="unfinished">No todo se pudo devolver a su sitio</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="358"/>
+        <source>Name of the notebook</source>
+        <translation type="unfinished">Nombre del cuaderno</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="364"/>
+        <source>Renaming</source>
+        <translation type="unfinished">Renombrando</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="364"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="839"/>
+        <source>The name could not be changed</source>
+        <translation type="unfinished">No se pudo cambiar el nombre</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="368"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="748"/>
+        <source>The name needs a letter or a number.</source>
+        <translation type="unfinished">El nombre necesita una letra o un número.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="372"/>
+        <source>There is a notebook with this name already.</source>
+        <translation type="unfinished">Ya hay un cuaderno con este nombre.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="395"/>
+        <source>Copying %1</source>
+        <translation type="unfinished">Copiando %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="400"/>
+        <source>%1 copy</source>
+        <translation type="unfinished">%1 copia</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="415"/>
+        <source>Not everything was copied</source>
+        <translation type="unfinished">No se copió todo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="417"/>
+        <source>Copied as &quot;%1&quot;</source>
+        <translation type="unfinished">Copiado como “%1”</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="419"/>
+        <source>%n notebook(s) copied</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno copiado</numerusform>
+            <numerusform>%n cuadernos copiados</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="430"/>
+        <source>Save a copy</source>
+        <translation type="unfinished">Guardar una copia</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="440"/>
+        <source>Copying &quot;%1&quot;</source>
+        <translation type="unfinished">Copiando “%1”</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="452"/>
+        <source>A copy is in %1</source>
+        <translation type="unfinished">Hay una copia en %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="454"/>
+        <source>The copy could not be made</source>
+        <translation type="unfinished">No se pudo crear la copia</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="487"/>
+        <source>%1 deleted</source>
+        <translation type="unfinished">%1 borrado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="557"/>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="614"/>
+        <source>Not everything could be deleted</source>
+        <translation type="unfinished">No se pudo borrar todo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="564"/>
+        <source>Delete the folder &quot;%1&quot; for good?</source>
+        <translation type="unfinished">¿Borrar la carpeta “%1” para siempre?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="564"/>
+        <source>Delete %1 for good?</source>
+        <translation type="unfinished">¿Borrar %1 para siempre?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="565"/>
+        <source>There is no recycle bin for this place, or it can&apos;t be used. This can&apos;t be undone.</source>
+        <translation type="unfinished">No hay papelera en este lugar, o no se puede usar. Esto no se puede deshacer.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="598"/>
+        <source>&quot;%1&quot;: another program is using it, or you may not delete it.</source>
+        <translation type="unfinished">“%1”: otro programa lo está usando, o no tiene permiso para borrarlo.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="602"/>
+        <source>Something is left in &quot;%1&quot;.</source>
+        <translation type="unfinished">Queda algo en “%1”.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="652"/>
+        <source>Not everything could be put back</source>
+        <translation type="unfinished">No se pudo devolver todo a su sitio</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="656"/>
+        <source>&quot;%1&quot; is back</source>
+        <translation type="unfinished">“%1” ha vuelto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="657"/>
+        <source>&quot;%1&quot; is back in &quot;%2&quot;</source>
+        <translation type="unfinished">“%1” ha vuelto a “%2”</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="659"/>
+        <source>%n notebook(s) are back</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno ha vuelto</numerusform>
+            <numerusform>%n cuadernos han vuelto</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="676"/>
+        <source>Delete &quot;%1&quot; for good?</source>
+        <translation type="unfinished">¿Borrar “%1” para siempre?</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="677"/>
+        <source>Delete %n notebook(s) for good?</source>
+        <translation type="unfinished">
+            <numerusform>¿Borrar %n cuaderno para siempre?</numerusform>
+            <numerusform>¿Borrar %n cuadernos para siempre?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="678"/>
+        <source>This can&apos;t be undone. Earlier versions go as well.</source>
+        <translation type="unfinished">Esto no se puede deshacer. Las versiones anteriores también se borrarán.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="729"/>
+        <source>Name of this mark</source>
+        <translation type="unfinished">Nombre de esta etiqueta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="729"/>
+        <source>Only on this device. Without a name it is called by its colour.</source>
+        <translation type="unfinished">Solo en este dispositivo. Sin nombre, se llama por su color.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="751"/>
+        <source>Only notebooks end with &quot;.snb&quot;.</source>
+        <translation type="unfinished">Solo los cuadernos terminan en “.snb”.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="755"/>
+        <source>There is a folder or a file with this name already.</source>
+        <translation type="unfinished">Ya hay una carpeta o un archivo con este nombre.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="762"/>
+        <source>New folder</source>
+        <translation type="unfinished">Nueva carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="769"/>
+        <source>The folder could not be made</source>
+        <translation type="unfinished">No se pudo crear la carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="799"/>
+        <source>Name of the folder</source>
+        <translation type="unfinished">Nombre de la carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="840"/>
+        <source>Another program is using something in this folder, or you may not change it.</source>
+        <translation type="unfinished">Otro programa está usando algo de esta carpeta, o no tiene permiso para cambiarla.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="901"/>
+        <source>Folder &quot;%1&quot; deleted</source>
+        <translation type="unfinished">Carpeta “%1” borrada</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="914"/>
+        <source>%n other file(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n archivo más</numerusform>
+            <numerusform>%n archivos más</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="916"/>
+        <source>Delete the folder &quot;%1&quot;?</source>
+        <translation type="unfinished">¿Borrar la carpeta “%1”?</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="917"/>
+        <source>In it: %1.</source>
+        <translation type="unfinished">Dentro: %1.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="918"/>
+        <source>All of it goes to the recycle bin.</source>
+        <translation type="unfinished">Todo va a la papelera.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="918"/>
+        <source>The notebooks are kept under &quot;Deleted&quot; for 30 days.</source>
+        <translation type="unfinished">Los cuadernos se guardan en “Eliminados” durante 30 días.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="919"/>
+        <source>Delete</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="948"/>
+        <source>Another folder with notebooks</source>
+        <translation type="unfinished">Otra carpeta con cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="951"/>
+        <source>This folder is there already.</source>
+        <translation type="unfinished">Esta carpeta ya existe.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="955"/>
+        <source>Not this folder</source>
+        <translation type="unfinished">No es esta carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="955"/>
+        <source>There is too much in it that has nothing to do with notebooks. Choose the one that they are in.</source>
+        <translation type="unfinished">Hay demasiadas cosas que no tienen nada que ver con los cuadernos. Elija la carpeta en la que están.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1007"/>
+        <source>In the app&apos;s own storage</source>
+        <translation type="unfinished">En el almacenamiento propio de la aplicación</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1008"/>
+        <source>Only SpeedyNote can see them there</source>
+        <translation type="unfinished">Solo SpeedyNote puede verlos allí</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1058"/>
+        <source>Moving %n notebook(s)</source>
+        <translation type="unfinished">
+            <numerusform>Moviendo %n cuaderno</numerusform>
+            <numerusform>Moviendo %n cuadernos</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1062"/>
+        <source>%n notebook(s) moved to your notes folder</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno movido a su carpeta de notas</numerusform>
+            <numerusform>%n cuadernos movidos a su carpeta de notas</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1083"/>
+        <source>Open or import</source>
+        <translation type="unfinished">Abrir o importar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1084"/>
+        <source>Notebooks and PDFs (*.snbx *.pdf %1 %2)</source>
+        <translation type="unfinished">Cuadernos y PDF (*.snbx *.pdf %1 %2)</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1116"/>
+        <source>Unpacking &quot;%1&quot;</source>
+        <translation type="unfinished">Descomprimiendo “%1”</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1117"/>
+        <source>Unpacking %n notebook(s)</source>
+        <translation type="unfinished">
+            <numerusform>Descomprimiendo %n cuaderno</numerusform>
+            <numerusform>Descomprimiendo %n cuadernos</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1147"/>
+        <source>This can&apos;t be opened</source>
+        <translation type="unfinished">No se puede abrir esto</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1151"/>
+        <source>%n notebook(s) imported</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno importado</numerusform>
+            <numerusform>%n cuadernos importados</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1171"/>
+        <source>Something is being exported already.</source>
+        <translation type="unfinished">Ya se está exportando algo.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1214"/>
+        <source>Where to</source>
+        <translation type="unfinished">Destino</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1220"/>
+        <source>Export</source>
+        <translation type="unfinished">Exportar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1221"/>
+        <source>PDF (*.pdf)</source>
+        <translation type="unfinished">PDF (*.pdf)</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1221"/>
+        <source>Notebook in one file (*.snbx)</source>
+        <translation type="unfinished">Cuaderno en un solo archivo (*.snbx)</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1238"/>
+        <source>Exporting %1</source>
+        <translation type="unfinished">Exportando %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1283"/>
+        <source>Nothing was exported</source>
+        <translation type="unfinished">No se exportó nada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1283"/>
+        <source>Exported, but not everything</source>
+        <translation type="unfinished">Exportado, pero no todo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1292"/>
+        <source>Exported to &quot;%1&quot;</source>
+        <translation type="unfinished">Exportado a “%1”</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1293"/>
+        <source>%n notebook(s) exported</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno exportado</numerusform>
+            <numerusform>%n cuadernos exportados</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1294"/>
+        <source>Show</source>
+        <translation type="unfinished">Mostrar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Shelf.cpp" line="1296"/>
+        <source>Export finished</source>
+        <translation type="unfinished">Exportación terminada</translation>
+    </message>
+</context>
+<context>
+    <name>ShelfMenus</name>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="9"/>
+        <source>Put back</source>
+        <translation type="unfinished">Devolver</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="9"/>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="16"/>
+        <source>Choose several</source>
+        <translation type="unfinished">Elegir varios</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="9"/>
+        <source>Delete for good</source>
+        <translation type="unfinished">Borrar definitivamente</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="10"/>
+        <source>Open beside</source>
+        <translation type="unfinished">Abrir al lado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="11"/>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="37"/>
+        <source>Rename</source>
+        <translation type="unfinished">Cambiar nombre</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="11"/>
+        <source>Move to folder</source>
+        <translation type="unfinished">Mover a carpeta</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="11"/>
+        <source>Duplicate</source>
+        <translation type="unfinished">Duplicar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="12"/>
+        <source>Save a copy</source>
+        <translation type="unfinished">Guardar una copia</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="13"/>
+        <source>Export</source>
+        <translation type="unfinished">Exportar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="13"/>
+        <source>Share or export</source>
+        <translation type="unfinished">Compartir o exportar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="14"/>
+        <source>Share the copy for 1.x</source>
+        <translation type="unfinished">Compartir la copia para 1.x</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="15"/>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="38"/>
+        <source>Show in the file manager</source>
+        <translation type="unfinished">Mostrar en el explorador de archivos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="16"/>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="39"/>
+        <source>Delete</source>
+        <translation type="unfinished">Eliminar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="36"/>
+        <source>New folder in it</source>
+        <translation type="unfinished">Nueva carpeta dentro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="40"/>
+        <source>Don&apos;t show it here any more</source>
+        <translation type="unfinished">No volver a mostrarlo aquí</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="50"/>
+        <source>Notebook with pages</source>
+        <translation type="unfinished">Cuaderno con páginas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="50"/>
+        <source>Endless canvas</source>
+        <translation type="unfinished">Lienzo sin bordes</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="50"/>
+        <source>Write on a PDF</source>
+        <translation type="unfinished">Escribir en un PDF</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="51"/>
+        <source>Open or import</source>
+        <translation type="unfinished">Abrir o importar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="51"/>
+        <source>Import notebooks</source>
+        <translation type="unfinished">Importar cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ShelfMenus.qml" line="51"/>
+        <source>Folder</source>
+        <translation type="unfinished">Carpeta</translation>
     </message>
 </context>
 <context>
     <name>ShortcutManager</name>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="112"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="118"/>
         <source>Save Document</source>
         <translation>Guardar documento</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="112"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="113"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="114"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="115"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="116"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="117"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="118"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="119"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="120"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="121"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="122"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="123"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="124"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="125"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="126"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="127"/>
         <source>File</source>
         <translation>Archivo</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="113"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="119"/>
         <source>Save As...</source>
         <translation>Guardar como...</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="114"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="120"/>
         <source>New Paged Notebook</source>
         <translation>Nuevo cuaderno paginado</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="115"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="121"/>
         <source>New Edgeless Canvas</source>
         <translation>Nuevo lienzo infinito</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="116"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="122"/>
         <source>Open PDF</source>
         <translation>Abrir PDF</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="117"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="123"/>
         <source>Open Notebook</source>
         <translation>Abrir cuaderno</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="118"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="124"/>
         <source>Close Tab</source>
         <translation>Cerrar pestaña</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="119"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="125"/>
+        <source>History...</source>
+        <translation type="unfinished">Historial...</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/ShortcutManager.cpp" line="126"/>
         <source>Export/Share</source>
         <translation>Exportar/Compartir</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="120"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="127"/>
         <source>Export to PDF</source>
         <translation>Exportar a PDF</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="123"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="130"/>
         <source>Add Page (Append)</source>
         <translation>Añadir página (al final)</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="123"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="124"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="125"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="130"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="131"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="132"/>
         <source>Document</source>
         <translation>Documento</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="124"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="131"/>
         <source>Insert Page</source>
         <translation>Insertar página</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="125"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="132"/>
         <source>Delete Page</source>
         <translation>Eliminar página</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="128"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="135"/>
         <source>Toggle Launcher</source>
         <translation>Alternar lanzador</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="128"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="130"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="131"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="132"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="133"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="134"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="136"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="135"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="137"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="138"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="139"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="140"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="141"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="143"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="144"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="145"/>
         <source>Navigation</source>
         <translation>Navegación</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="130"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="137"/>
         <source>Previous Page</source>
         <translation>Página anterior</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="131"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="138"/>
         <source>Next Page</source>
         <translation>Página siguiente</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="132"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="139"/>
         <source>First Page</source>
         <translation>Primera página</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="133"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="140"/>
         <source>Last Page</source>
         <translation>Última página</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="134"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="141"/>
         <source>Go to Page...</source>
         <translation>Ir a la página...</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="136"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="143"/>
         <source>Next Tab</source>
         <translation>Pestaña siguiente</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="137"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="144"/>
         <source>Previous Tab</source>
         <translation>Pestaña anterior</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="138"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="145"/>
         <source>Escape/Cancel</source>
         <translation>Escape/Cancelar</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="141"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="148"/>
         <source>Pen Tool</source>
         <translation>Herramienta Pluma</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="141"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="142"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="143"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="144"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="145"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="146"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="147"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="148"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="149"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="150"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="151"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="184"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="185"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="186"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="152"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="153"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="154"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="155"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="158"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="159"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="192"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="193"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="194"/>
         <source>Tools</source>
         <translation>Herramientas</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="142"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="149"/>
         <source>Eraser Tool</source>
         <translation>Herramienta Borrador</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="143"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="150"/>
         <source>Lasso Tool</source>
         <translation>Herramienta Lazo</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="144"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="151"/>
         <source>Text Highlighter Tool</source>
         <translation>Herramienta Resaltador de texto</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="145"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="152"/>
         <source>Marker Tool</source>
         <translation>Herramienta Marcador</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="146"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="153"/>
         <source>Object Select Tool</source>
         <translation>Herramienta Selección de objetos</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="147"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="154"/>
         <source>Pan Tool (Hold)</source>
         <translation>Herramienta Mano (mantener)</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="150"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="155"/>
+        <source>Laser Pointer</source>
+        <translation type="unfinished">Puntero láser</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/ShortcutManager.cpp" line="158"/>
         <source>Cycle Tool Color</source>
         <translation>Alternar color de herramienta</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="151"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="159"/>
         <source>Cycle Tool Thickness</source>
         <translation>Alternar grosor de herramienta</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="154"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="162"/>
         <source>Undo</source>
         <translation>Deshacer</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="154"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="155"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="156"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="157"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="158"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="159"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="160"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="161"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="162"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="163"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="164"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="165"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="166"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="167"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="168"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="169"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="170"/>
         <source>Edit</source>
         <translation>Editar</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="155"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="163"/>
         <source>Redo</source>
         <translation>Rehacer</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="156"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="164"/>
         <source>Redo (Alternative)</source>
         <translation>Rehacer (alternativo)</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="157"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="165"/>
         <source>Copy</source>
         <translation>Copiar</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="158"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="166"/>
         <source>Cut</source>
         <translation>Cortar</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="159"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="167"/>
         <source>Paste</source>
         <translation>Pegar</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="160"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="168"/>
         <source>Delete</source>
         <translation>Eliminar</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="161"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="169"/>
         <source>Select All</source>
         <translation>Seleccionar todo</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="162"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="170"/>
         <source>Deselect</source>
         <translation>Deseleccionar</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="165"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="173"/>
         <source>Zoom In</source>
         <translation>Acercar</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="165"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="166"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="167"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="168"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="169"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="170"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="173"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="174"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="175"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="176"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="177"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="178"/>
         <source>Zoom</source>
         <translation>Zoom</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="166"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="174"/>
         <source>Zoom In (Alternative)</source>
         <translation>Acercar (alternativo)</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="167"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="175"/>
         <source>Zoom Out</source>
         <translation>Alejar</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="168"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="176"/>
         <source>Zoom to Fit</source>
         <translation>Ajustar a la pantalla</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="169"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="177"/>
         <source>Zoom to 100%</source>
         <translation>Zoom al 100%</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="170"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="178"/>
         <source>Zoom to Fit Width</source>
         <translation>Ajustar al ancho</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="173"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="181"/>
         <source>Bring to Front</source>
         <translation>Traer al frente</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="173"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="174"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="175"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="176"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="179"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="180"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="181"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="182"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="183"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="184"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="187"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="188"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="189"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="190"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="197"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="198"/>
         <source>Objects</source>
         <translation>Objetos</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="174"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="182"/>
         <source>Bring Forward</source>
         <translation>Traer adelante</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="175"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="183"/>
         <source>Send Backward</source>
         <translation>Enviar atrás</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="176"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="184"/>
         <source>Send to Back</source>
         <translation>Enviar al fondo</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="179"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="187"/>
         <source>Increase Affinity</source>
         <translation>Aumentar afinidad</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="180"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="188"/>
         <source>Decrease Affinity</source>
         <translation>Disminuir afinidad</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="181"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="189"/>
         <source>Send to Background</source>
         <translation>Enviar al fondo</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="184"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="192"/>
         <source>Image Object Tool</source>
         <translation>Herramienta de objeto de imagen</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="185"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="193"/>
         <source>Link Object Tool</source>
         <translation>Herramienta de objeto de enlace</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="186"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="194"/>
         <source>Text Object Tool</source>
         <translation>Herramienta de objeto de texto</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="189"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="197"/>
         <source>Object Add Mode</source>
         <translation>Modo de adición de objetos</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="190"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="198"/>
         <source>Object Select Mode</source>
         <translation>Modo de selección de objetos</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="193"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="201"/>
         <source>Activate Link Slot 1</source>
         <translation>Activar ranura de enlace 1</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="193"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="194"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="195"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="201"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="202"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="203"/>
         <source>Links</source>
         <translation>Enlaces</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="194"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="202"/>
         <source>Activate Link Slot 2</source>
         <translation>Activar ranura de enlace 2</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="195"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="203"/>
         <source>Activate Link Slot 3</source>
         <translation>Activar ranura de enlace 3</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="198"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="206"/>
         <source>New Layer</source>
         <translation>Nueva capa</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="198"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="199"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="200"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="201"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="202"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="203"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="206"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="207"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="208"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="209"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="210"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="211"/>
         <source>Layers</source>
         <translation>Capas</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="199"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="207"/>
         <source>Toggle Layer Visibility</source>
         <translation>Alternar visibilidad de capa</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="200"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="208"/>
         <source>Select All Layers</source>
         <translation>Seleccionar todas las capas</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="201"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="209"/>
         <source>Select Top Layer</source>
         <translation>Seleccionar capa superior</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="202"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="210"/>
         <source>Select Bottom Layer</source>
         <translation>Seleccionar capa inferior</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="203"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="211"/>
         <source>Merge Layers</source>
         <translation>Combinar capas</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="206"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="214"/>
         <source>Toggle Fullscreen</source>
         <translation type="unfinished">Cambiar a pantalla completa</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="206"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="207"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="208"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="209"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="210"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="211"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="212"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="213"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="214"/>
         <location filename="../../source/core/ShortcutManager.cpp" line="215"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="216"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="217"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="218"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="219"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="220"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="221"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="222"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="223"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="224"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="225"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="226"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="227"/>
         <source>View</source>
         <translation>Vista</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="207"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="215"/>
         <source>Toggle Debug Overlay</source>
         <translation>Alternar superposición de depuración</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="208"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="216"/>
         <source>Toggle Performance HUD</source>
         <translation>Alternar HUD de rendimiento</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="209"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="217"/>
         <source>Toggle Auto Layout</source>
         <translation>Alternar diseño automático</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="210"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="218"/>
+        <source>Two Pages Side by Side</source>
+        <translation type="unfinished">Dos páginas lado a lado</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/ShortcutManager.cpp" line="219"/>
+        <source>First Page on Its Own</source>
+        <translation type="unfinished">Primera página sola</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/ShortcutManager.cpp" line="220"/>
+        <source>Scroll Sideways</source>
+        <translation type="unfinished">Desplazamiento lateral</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/ShortcutManager.cpp" line="221"/>
+        <source>One Page at a Time</source>
+        <translation type="unfinished">Una página a la vez</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/ShortcutManager.cpp" line="222"/>
+        <source>Read from Right to Left</source>
+        <translation type="unfinished">Leer de derecha a izquierda</translation>
+    </message>
+    <message>
+        <location filename="../../source/core/ShortcutManager.cpp" line="223"/>
         <source>Toggle Left Sidebar</source>
         <translation>Alternar barra lateral izquierda</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="211"/>
-        <source>Toggle Right Sidebar</source>
-        <translation>Alternar barra lateral derecha</translation>
-    </message>
-    <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="212"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="224"/>
         <source>Split Tab Right</source>
         <translation>Dividir pestaña a la derecha</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="213"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="225"/>
         <source>Merge All to Left</source>
         <translation>Combinar todo a la izquierda</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="214"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="226"/>
         <source>Focus Left Pane</source>
         <translation>Enfocar panel izquierdo</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="215"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="227"/>
         <source>Focus Right Pane</source>
         <translation>Enfocar panel derecho</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="218"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="230"/>
         <source>Scan Page</source>
         <translation>Escanear página</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="218"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="219"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="220"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="221"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="222"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="230"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="231"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="232"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="233"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="234"/>
         <source>OCR</source>
         <translation>OCR</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="219"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="231"/>
         <source>Scan All Pages</source>
         <translation>Escanear todas las páginas</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="220"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="232"/>
         <source>Toggle Auto OCR</source>
         <translation>Alternar OCR automático</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="221"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="233"/>
         <source>Toggle Recognized Text</source>
         <translation>Alternar texto reconocido</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="222"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="234"/>
         <source>Toggle OCR Snap to Grid</source>
         <translation>Alternar ajuste de OCR a cuadrícula</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="232"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="233"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="234"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="235"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="236"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="244"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="245"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="246"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="247"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="248"/>
         <source>Highlighter</source>
         <translation>Resaltador</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="232"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="244"/>
         <source>Highlighter: Select Text Only</source>
         <translation>Resaltador: seleccionar texto únicamente</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="233"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="245"/>
         <source>Auto-Highlight: Cover Text</source>
         <translation>Resaltado automático: Cubrir texto</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="234"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="246"/>
         <source>Auto-Highlight: Underline</source>
         <translation>Resaltado automático: Subrayado</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="235"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="247"/>
         <source>Auto-Highlight: Dotted Underline</source>
         <translation>Resaltado automático: Subrayado punteado</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="236"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="248"/>
         <source>Toggle Highlighter Source (PDF/OCR)</source>
         <translation>Alternar fuente del resaltador (PDF/OCR)</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="239"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="251"/>
         <source>Settings</source>
         <translation>Ajustes</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="239"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="240"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="241"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="242"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="243"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="251"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="252"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="253"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="254"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="255"/>
         <source>Application</source>
         <translation>Aplicación</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="240"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="252"/>
         <source>Keyboard Shortcuts</source>
         <translation>Atajos de teclado</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="241"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="253"/>
         <source>Find in Document</source>
         <translation>Buscar en el documento</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="242"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="254"/>
         <source>Find Next</source>
         <translation>Buscar siguiente</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="243"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="255"/>
         <source>Find Previous</source>
         <translation>Buscar anterior</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="246"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="258"/>
         <source>Return to Origin</source>
         <translation>Volver al origen</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="246"/>
-        <location filename="../../source/core/ShortcutManager.cpp" line="247"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="258"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="259"/>
         <source>Edgeless</source>
         <translation>Sin bordes</translation>
     </message>
     <message>
-        <location filename="../../source/core/ShortcutManager.cpp" line="247"/>
+        <location filename="../../source/core/ShortcutManager.cpp" line="259"/>
         <source>Go Back</source>
         <translation>Volver</translation>
     </message>
 </context>
 <context>
-    <name>SplitViewManager</name>
+    <name>StorageBar</name>
     <message>
-        <location filename="../../source/ui/SplitViewManager.cpp" line="645"/>
-        <source>Find in Document (Ctrl+F)</source>
-        <translation type="unfinished">Buscar en el documento (Ctrl+F)</translation>
+        <location filename="../../source/quick/ui/StorageBar.qml" line="10"/>
+        <source>Earlier versions</source>
+        <translation type="unfinished">Versiones anteriores</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/StorageBar.qml" line="10"/>
+        <source>Copies for SpeedyNote 1.x</source>
+        <translation type="unfinished">Copias para SpeedyNote 1.x</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/StorageBar.qml" line="10"/>
+        <source>Positions and indexes</source>
+        <translation type="unfinished">Posiciones e índices</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/StorageBar.qml" line="12"/>
+        <source>%1 besides the notebooks</source>
+        <translation type="unfinished">%1 además de los cuadernos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/StorageBar.qml" line="12"/>
+        <source>Calculating...</source>
+        <translation type="unfinished">Calculando...</translation>
     </message>
 </context>
 <context>
-    <name>StarredModel</name>
+    <name>Swatches</name>
     <message>
-        <location filename="../../source/ui/launcher/StarredModel.cpp" line="310"/>
-        <source>Unfiled</source>
-        <translation>Sin clasificar</translation>
+        <location filename="../../source/quick/ui/Swatches.qml" line="22"/>
+        <source>Colour %1</source>
+        <translation type="unfinished">Color %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Swatches.qml" line="28"/>
+        <source>Another colour</source>
+        <translation type="unfinished">Otro color</translation>
     </message>
 </context>
 <context>
-    <name>StarredView</name>
+    <name>TabMenu</name>
     <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="331"/>
-        <source>1 selected</source>
-        <translation>1 seleccionado</translation>
+        <location filename="../../source/quick/ui/TabMenu.qml" line="14"/>
+        <source>To the other side</source>
+        <translation type="unfinished">Al otro lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="333"/>
-        <source>%1 selected</source>
-        <translation>%1 seleccionados</translation>
+        <location filename="../../source/quick/ui/TabMenu.qml" line="16"/>
+        <source>Open beside</source>
+        <translation type="unfinished">Abrir al lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="387"/>
-        <source>Select All</source>
-        <translation>Seleccionar todo</translation>
+        <location filename="../../source/quick/ui/TabMenu.qml" line="18"/>
+        <source>Open a second time beside</source>
+        <translation type="unfinished">Abrir por segunda vez al lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="392"/>
-        <source>Deselect All</source>
-        <translation>Deseleccionar todo</translation>
+        <location filename="../../source/quick/ui/TabMenu.qml" line="19"/>
+        <source>Side by side</source>
+        <translation type="unfinished">Lado a lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="402"/>
-        <source>Export</source>
-        <translation>Exportar</translation>
+        <location filename="../../source/quick/ui/TabMenu.qml" line="19"/>
+        <source>On top of each other</source>
+        <translation type="unfinished">Uno encima de otro</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="406"/>
-        <source>To PDF...</source>
-        <translation>A PDF...</translation>
+        <location filename="../../source/quick/ui/TabMenu.qml" line="20"/>
+        <source>Only one side</source>
+        <translation type="unfinished">Solo un lado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="415"/>
-        <source>To SNBX...</source>
-        <translation>A SNBX...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="429"/>
-        <source>Move to Folder...</source>
-        <translation>Mover a carpeta...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="436"/>
-        <source>Move to Folder</source>
-        <translation>Mover a carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="437"/>
-        <source>Move %1 notebooks to...</source>
-        <translation>Mover %1 cuadernos a...</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="447"/>
-        <source>Remove from Folder</source>
-        <translation>Eliminar de la carpeta</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="460"/>
-        <source>Unstar Selected</source>
-        <translation>Quitar estrella a los seleccionados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="475"/>
-        <source>Delete Selected</source>
-        <translation>Eliminar seleccionados</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="541"/>
-        <source>Unfiled</source>
-        <translation>Sin clasificar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/StarredView.cpp" line="163"/>
-        <source>No starred notebooks yet.
-
-Long-press a notebook in Timeline
-and select &quot;Star&quot; to add it here.</source>
-        <translation>Aún no hay cuadernos destacados.
-
-Mantén presionado un cuaderno en la línea de tiempo
-y selecciona &quot;Destacar&quot; para añadirlo aquí.</translation>
+        <location filename="../../source/quick/ui/TabMenu.qml" line="23"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
     </message>
 </context>
 <context>
-    <name>TabBar</name>
+    <name>TabRow</name>
     <message>
-        <location filename="../../source/ui/TabBar.cpp" line="202"/>
-        <source>Split</source>
-        <translation>Dividir</translation>
+        <location filename="../../source/quick/ui/TabRow.qml" line="17"/>
+        <source>Pages</source>
+        <translation type="unfinished">Páginas</translation>
     </message>
     <message>
-        <location filename="../../source/ui/TabBar.cpp" line="209"/>
-        <source>Merge All to Left</source>
-        <translation>Fusionar todo a la izquierda</translation>
-    </message>
-</context>
-<context>
-    <name>TextBoxFormatBar</name>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="35"/>
-        <source>Size</source>
-        <translation>Tamaño</translation>
+        <location filename="../../source/quick/ui/TabRow.qml" line="20"/>
+        <source>Notebooks</source>
+        <translation type="unfinished">Cuadernos</translation>
     </message>
     <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="36"/>
-        <source>Base font size label</source>
-        <translation>Etiqueta de tamaño de fuente base</translation>
+        <location filename="../../source/quick/ui/TabRow.qml" line="35"/>
+        <source>Search</source>
+        <translation type="unfinished">Buscar</translation>
     </message>
     <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="45"/>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="46"/>
-        <source>Base font size</source>
-        <translation>Tamaño de fuente base</translation>
+        <location filename="../../source/quick/ui/TabRow.qml" line="36"/>
+        <source>New notebook</source>
+        <translation type="unfinished">Cuaderno nuevo</translation>
     </message>
     <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="59"/>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="60"/>
-        <source>Font family</source>
-        <translation>Familia de fuente</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="83"/>
-        <source>Align left</source>
-        <translation>Alinear a la izquierda</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="84"/>
-        <source>Align center</source>
-        <translation>Centrar</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="85"/>
-        <source>Align right</source>
-        <translation>Alinear a la derecha</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="93"/>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="94"/>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="454"/>
-        <source>Text color</source>
-        <translation>Color de texto</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="102"/>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="103"/>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="454"/>
-        <source>Background color</source>
-        <translation>Color de fondo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="108"/>
-        <source>Opacity</source>
-        <translation>Opacidad</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="109"/>
-        <source>Background opacity label</source>
-        <translation>Etiqueta de opacidad de fondo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="119"/>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="120"/>
-        <source>Background opacity</source>
-        <translation>Opacidad de fondo</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="127"/>
-        <location filename="../../source/ui/panels/TextBoxFormatBar.cpp" line="128"/>
-        <source>Show border</source>
-        <translation>Mostrar borde</translation>
+        <location filename="../../source/quick/ui/TabRow.qml" line="37"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
     </message>
 </context>
 <context>
-    <name>ThicknessEditDialog</name>
+    <name>TabStrip</name>
     <message>
-        <location filename="../../source/ui/widgets/ThicknessPresetButton.cpp" line="37"/>
-        <source>Edit Thickness</source>
-        <translation>Editar grosor</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/ThicknessPresetButton.cpp" line="44"/>
-        <source>Thickness (pt):</source>
-        <translation>Grosor (pt):</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/ThicknessPresetButton.cpp" line="73"/>
-        <source>Minimum width (pt):  (set equal to thickness for uniform strokes)</source>
-        <translation>Ancho mínimo (pt): (establecer igual al grosor para trazos uniformes)</translation>
+        <location filename="../../source/quick/ui/TabStrip.qml" line="68"/>
+        <source>Close</source>
+        <translation type="unfinished">Cerrar</translation>
     </message>
 </context>
 <context>
-    <name>ThicknessPresetButton</name>
+    <name>TabsMenu</name>
     <message>
-        <location filename="../../source/ui/widgets/ThicknessPresetButton.cpp" line="187"/>
-        <source>Click to select, click again to edit</source>
-        <translation>Haz clic para seleccionar, haz clic de nuevo para editar</translation>
+        <location filename="../../source/quick/ui/TabsMenu.qml" line="22"/>
+        <source>To the other side</source>
+        <translation type="unfinished">Al otro lado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TabsMenu.qml" line="23"/>
+        <source>Open beside</source>
+        <translation type="unfinished">Abrir al lado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TabsMenu.qml" line="24"/>
+        <source>Open another</source>
+        <translation type="unfinished">Abrir otro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TabsMenu.qml" line="24"/>
+        <source>New notebook</source>
+        <translation type="unfinished">Cuaderno nuevo</translation>
     </message>
 </context>
 <context>
-    <name>TimelineModel</name>
+    <name>Talk</name>
     <message>
-        <location filename="../../source/ui/launcher/TimelineModel.cpp" line="189"/>
-        <source>Unknown</source>
-        <translation>Desconocido</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/TimelineModel.cpp" line="197"/>
-        <source>Today</source>
-        <translation>Hoy</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/TimelineModel.cpp" line="202"/>
-        <source>Yesterday</source>
-        <translation>Ayer</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/TimelineModel.cpp" line="207"/>
-        <source>This Week</source>
-        <translation>Esta semana</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/TimelineModel.cpp" line="212"/>
-        <source>This Month</source>
-        <translation>Este mes</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/launcher/TimelineModel.cpp" line="218"/>
-        <source>Last Month</source>
-        <translation>El mes pasado</translation>
+        <location filename="../../source/quick/ui/LauncherTests.h" line="696"/>
+        <location filename="../../source/quick/ui/Talk.cpp" line="125"/>
+        <source>Undo</source>
+        <translation type="unfinished">Deshacer</translation>
     </message>
 </context>
 <context>
-    <name>Toolbar</name>
+    <name>TextBar</name>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="105"/>
-        <source>Link Object Tool (Ctrl+.)</source>
-        <translation>Herramienta de objeto de enlace (Ctrl+.)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="54"/>
+        <source>Markdown</source>
+        <translation type="unfinished">Markdown</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="111"/>
-        <source>Text Object Tool (Ctrl+T)</source>
-        <translation>Herramienta de objeto de texto (Ctrl+T)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="55"/>
+        <source>Style</source>
+        <translation type="unfinished">Estilo</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="55"/>
-        <source>Pen Tool (B)</source>
-        <translation>Herramienta Pluma (B)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="57"/>
+        <source>Bold</source>
+        <translation type="unfinished">Negrita</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="40"/>
-        <source>Back to drawing tools</source>
-        <translation>Volver a las herramientas de dibujo</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="58"/>
+        <location filename="../../source/quick/ui/TextBar.qml" line="167"/>
+        <source>Italic</source>
+        <translation type="unfinished">Cursiva</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="66"/>
-        <source>Marker Tool (M)</source>
-        <translation>Herramienta Marcador (M)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="59"/>
+        <location filename="../../source/quick/ui/TextBar.qml" line="168"/>
+        <source>Underlined</source>
+        <translation type="unfinished">Subrayado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="75"/>
-        <source>Eraser Tool (E)</source>
-        <translation>Herramienta Borrador (E)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="60"/>
+        <location filename="../../source/quick/ui/TextBar.qml" line="169"/>
+        <source>Struck through</source>
+        <translation type="unfinished">Tachado</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="83"/>
-        <source>Straight Line Mode (/)</source>
-        <translation>Modo Línea recta (/)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="63"/>
+        <source>Colour</source>
+        <translation type="unfinished">Color</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="89"/>
-        <source>Lasso Selection Tool (L)</source>
-        <translation>Herramienta Selección de lazo (L)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="67"/>
+        <source>List</source>
+        <translation type="unfinished">Lista</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="99"/>
-        <source>Image Object Tool (I)</source>
-        <translation>Herramienta de objeto de imagen (I)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="68"/>
+        <source>Alignment</source>
+        <translation type="unfinished">Alineación</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="119"/>
-        <source>Text Highlighter Tool (T)</source>
-        <translation>Herramienta Resaltador de texto (T)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="69"/>
+        <location filename="../../source/quick/ui/TextBar.qml" line="167"/>
+        <source>Formula</source>
+        <translation type="unfinished">Fórmula</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="134"/>
-        <location filename="../../source/ui/Toolbar.cpp" line="725"/>
-        <source>OCR - Text Recognition</source>
-        <translation>OCR - Reconocimiento de texto</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="70"/>
+        <location filename="../../source/quick/ui/TextBar.qml" line="198"/>
+        <source>Link</source>
+        <translation type="unfinished">Enlace</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="144"/>
-        <source>Pan Tool (H)</source>
-        <translation>Herramienta Mano (H)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="72"/>
+        <source>Undo</source>
+        <translation type="unfinished">Deshacer</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="161"/>
-        <source>Redo (Ctrl+Shift+Z / Ctrl+Y)</source>
-        <translation>Rehacer (Ctrl+Shift+Z / Ctrl+Y)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="73"/>
+        <source>More</source>
+        <translation type="unfinished">Más</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="182"/>
-        <source>More tools</source>
-        <translation>Más herramientas</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="74"/>
+        <source>Done</source>
+        <translation type="unfinished">Listo</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="723"/>
-        <source>OCR - View cached text (engine unavailable on this platform)</source>
-        <translation>OCR - Ver texto en caché (motor no disponible en esta plataforma)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="83"/>
+        <source>Fraction</source>
+        <translation type="unfinished">Fracción</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="156"/>
-        <source>Undo (Ctrl+Z)</source>
-        <translation>Deshacer (Ctrl+Z)</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="84"/>
+        <source>Root</source>
+        <translation type="unfinished">Raíz</translation>
     </message>
     <message>
-        <location filename="../../source/ui/Toolbar.cpp" line="170"/>
-        <source>Touch Gesture Mode
-0: Off
-1: Y-axis scroll only
-2: Full gestures</source>
-        <translation>Modo de gestos táctiles
-0: Desactivado
-1: Solo desplazamiento eje Y
-2: Gestos completos</translation>
+        <location filename="../../source/quick/ui/TextBar.qml" line="85"/>
+        <source>Power</source>
+        <translation type="unfinished">Potencia</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="86"/>
+        <location filename="../../source/quick/ui/TextBar.qml" line="135"/>
+        <source>Index</source>
+        <translation type="unfinished">Subíndice</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="87"/>
+        <source>Sum</source>
+        <translation type="unfinished">Suma</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="88"/>
+        <location filename="../../source/quick/ui/TextBar.qml" line="135"/>
+        <source>Integral</source>
+        <translation type="unfinished">Integral</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="89"/>
+        <location filename="../../source/quick/ui/TextBar.qml" line="138"/>
+        <source>Matrix</source>
+        <translation type="unfinished">Matriz</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="90"/>
+        <source>Greek letters</source>
+        <translation type="unfinished">Letras griegas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="91"/>
+        <source>More signs</source>
+        <translation type="unfinished">Más signos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="92"/>
+        <source>Next place</source>
+        <translation type="unfinished">Siguiente posición</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="93"/>
+        <source>Formula done</source>
+        <translation type="unfinished">Fórmula terminada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="135"/>
+        <source>Another root</source>
+        <translation type="unfinished">Otra raíz</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="135"/>
+        <source>Closed integral</source>
+        <translation type="unfinished">Integral cerrada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="136"/>
+        <source>Product</source>
+        <translation type="unfinished">Producto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="136"/>
+        <source>Limit</source>
+        <translation type="unfinished">Límite</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="136"/>
+        <source>Vector</source>
+        <translation type="unfinished">Vector</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="136"/>
+        <source>Line above</source>
+        <translation type="unfinished">Línea encima</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="137"/>
+        <source>Hat</source>
+        <translation type="unfinished">Circunflejo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="137"/>
+        <source>Dot</source>
+        <translation type="unfinished">Punto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="137"/>
+        <source>Binomial</source>
+        <translation type="unfinished">Binomial</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="137"/>
+        <source>Brackets that grow</source>
+        <translation type="unfinished">Paréntesis que crecen</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="138"/>
+        <source>Cases</source>
+        <translation type="unfinished">Casos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="139"/>
+        <source>Words</source>
+        <translation type="unfinished">Palabras</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="139"/>
+        <source>Set of numbers</source>
+        <translation type="unfinished">Conjunto de números</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="163"/>
+        <source>Text</source>
+        <translation type="unfinished">Texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="164"/>
+        <source>Heading %1</source>
+        <translation type="unfinished">Título %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="171"/>
+        <source>Clear formatting</source>
+        <translation type="unfinished">Quitar formato</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="172"/>
+        <source>Font and size</source>
+        <translation type="unfinished">Tipo y tamaño de letra</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="178"/>
+        <source>Points</source>
+        <translation type="unfinished">Viñetas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="179"/>
+        <source>Numbers</source>
+        <translation type="unfinished">Numeración</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="180"/>
+        <source>Boxes to tick</source>
+        <translation type="unfinished">Casillas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="182"/>
+        <source>Deeper</source>
+        <translation type="unfinished">Aumentar sangría</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="183"/>
+        <source>Less deep</source>
+        <translation type="unfinished">Reducir sangría</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="185"/>
+        <source>Left</source>
+        <translation type="unfinished">Izquierda</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="186"/>
+        <source>Centred</source>
+        <translation type="unfinished">Centrado</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="187"/>
+        <source>Right</source>
+        <translation type="unfinished">Derecha</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="193"/>
+        <source>Copy</source>
+        <translation type="unfinished">Copiar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="193"/>
+        <source>Cut</source>
+        <translation type="unfinished">Cortar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="194"/>
+        <source>Paste</source>
+        <translation type="unfinished">Pegar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="195"/>
+        <source>Paste only the words</source>
+        <translation type="unfinished">Pegar solo las palabras</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="196"/>
+        <source>Select all</source>
+        <translation type="unfinished">Seleccionar todo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/TextBar.qml" line="197"/>
+        <source>Redo</source>
+        <translation type="unfinished">Rehacer</translation>
     </message>
 </context>
 <context>
-    <name>UndoDeleteButton</name>
+    <name>Told</name>
     <message>
-        <location filename="../../source/ui/widgets/UndoDeleteButton.cpp" line="29"/>
-        <location filename="../../source/ui/widgets/UndoDeleteButton.cpp" line="234"/>
-        <source>Delete page</source>
-        <translation>Eliminar página</translation>
-    </message>
-    <message>
-        <location filename="../../source/ui/widgets/UndoDeleteButton.cpp" line="133"/>
-        <source>Click to undo delete</source>
-        <translation>Haga clic para deshacer la eliminación</translation>
+        <location filename="../../source/quick/ui/Told.qml" line="31"/>
+        <source>Stop</source>
+        <translation type="unfinished">Detener</translation>
     </message>
 </context>
 <context>
-    <name>ViewportScrollBar</name>
+    <name>ToolOptions</name>
+    <message>
+        <location filename="../../source/quick/ui/ToolOptions.qml" line="12"/>
+        <source>On text</source>
+        <translation type="unfinished">En el texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ToolOptions.qml" line="13"/>
+        <source>Colour</source>
+        <translation type="unfinished">Color</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ToolOptions.qml" line="13"/>
+        <source>Line</source>
+        <translation type="unfinished">Línea</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ToolOptions.qml" line="13"/>
+        <source>Dots</source>
+        <translation type="unfinished">Puntos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/ToolOptions.qml" line="13"/>
+        <source>Only select</source>
+        <translation type="unfinished">Solo seleccionar</translation>
+    </message>
+</context>
+<context>
+    <name>Tray</name>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="77"/>
+        <source>Tools</source>
+        <translation type="unfinished">Herramientas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="90"/>
+        <source>Pen</source>
+        <translation type="unfinished">Lápiz</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="90"/>
+        <source>Marker</source>
+        <translation type="unfinished">Rotulador</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="90"/>
+        <source>Highlight text</source>
+        <translation type="unfinished">Resaltar texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="90"/>
+        <location filename="../../source/quick/ui/Tray.qml" line="219"/>
+        <source>Eraser</source>
+        <translation type="unfinished">Borrador</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="90"/>
+        <source>Lasso</source>
+        <translation type="unfinished">Lazo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="91"/>
+        <source>Move the page</source>
+        <translation type="unfinished">Mover la página</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="91"/>
+        <source>Laser pointer</source>
+        <translation type="unfinished">Puntero láser</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="91"/>
+        <source>Text</source>
+        <translation type="unfinished">Texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="91"/>
+        <source>Note</source>
+        <translation type="unfinished">Nota</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="91"/>
+        <source>Picture</source>
+        <translation type="unfinished">Imagen</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="113"/>
+        <source>Undo</source>
+        <translation type="unfinished">Deshacer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="114"/>
+        <source>Redo</source>
+        <translation type="unfinished">Rehacer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="174"/>
+        <source>Marker %1</source>
+        <translation type="unfinished">Marcador %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="174"/>
+        <source>Pen %1</source>
+        <translation type="unfinished">Bolígrafo %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="179"/>
+        <source>Shapes</source>
+        <translation type="unfinished">Formas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="200"/>
+        <source>On text</source>
+        <translation type="unfinished">En el texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="201"/>
+        <source>Colour</source>
+        <translation type="unfinished">Color</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="201"/>
+        <source>Line</source>
+        <translation type="unfinished">Línea</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="201"/>
+        <source>Dots</source>
+        <translation type="unfinished">Puntos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="201"/>
+        <source>Only select</source>
+        <translation type="unfinished">Solo seleccionar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="220"/>
+        <source>Whole strokes</source>
+        <translation type="unfinished">Trazos completos</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="220"/>
+        <source>Touched part</source>
+        <translation type="unfinished">Parte tocada</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="220"/>
+        <source>Loop</source>
+        <translation type="unfinished">Bucle</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Tray.qml" line="220"/>
+        <source>Inside a loop</source>
+        <translation type="unfinished">Dentro de un bucle</translation>
+    </message>
+</context>
+<context>
+    <name>UnknownObject</name>
+    <message>
+        <location filename="../../source/objects/UnknownObject.cpp" line="36"/>
+        <source>Needs a newer SpeedyNote</source>
+        <translation type="unfinished">Necesita una versión más reciente de SpeedyNote</translation>
+    </message>
+</context>
+<context>
+    <name>Way</name>
+    <message>
+        <location filename="../../source/quick/ui/Way.qml" line="8"/>
+        <source>All notebooks</source>
+        <translation type="unfinished">Todos los cuadernos</translation>
+    </message>
+</context>
+<context>
+    <name>WebDav</name>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="109"/>
+        <source>The address of the server has to start with https://</source>
+        <translation type="unfinished">La dirección del servidor debe empezar por “https://”</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="112"/>
+        <source>The name and the password don&apos;t belong in the address of the server.</source>
+        <translation type="unfinished">El nombre y la contraseña no deben ir en la dirección del servidor.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="115"/>
+        <source>With http://, everybody on the way can read the password and the notebooks. Use https://</source>
+        <translation type="unfinished">Con “http://”, cualquiera en el camino puede leer la contraseña y los cuadernos. Use “https://”</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="198"/>
+        <location filename="../../source/sync/WebDav.cpp" line="235"/>
+        <source>Cancelled.</source>
+        <translation type="unfinished">Cancelado.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="296"/>
+        <location filename="../../source/sync/WebDav.cpp" line="362"/>
+        <source>Can&apos;t write to %1</source>
+        <translation type="unfinished">No se puede escribir en %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="304"/>
+        <source>Can&apos;t read %1</source>
+        <translation type="unfinished">No se puede leer %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="403"/>
+        <source>There is no space left on the disk.</source>
+        <translation type="unfinished">No queda espacio en el disco.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="407"/>
+        <source>The answer of %1 has no end.</source>
+        <translation type="unfinished">La respuesta de %1 no tiene final.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="412"/>
+        <source>The connection to %1 isn&apos;t safe: %2</source>
+        <translation type="unfinished">La conexión con %1 no es segura: %2</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="415"/>
+        <source>%1 can&apos;t be found. Is the address right, and is there a network?</source>
+        <translation type="unfinished">No se encuentra %1. ¿Es correcta la dirección y hay red?</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="424"/>
+        <source>%1 doesn&apos;t answer.</source>
+        <translation type="unfinished">%1 no responde.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="425"/>
+        <source>The connection to %1 breaks off: %2</source>
+        <translation type="unfinished">La conexión con %1 se interrumpe: %2</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="440"/>
+        <source>%1 wants a name and a password.</source>
+        <translation type="unfinished">%1 pide un nombre y una contraseña.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="441"/>
+        <source>%1 doesn&apos;t accept the name or the password. Some servers want an app password.</source>
+        <translation type="unfinished">%1 no acepta el nombre ni la contraseña. Algunos servidores piden una contraseña de aplicación.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="444"/>
+        <source>%1 doesn&apos;t allow this: %2</source>
+        <translation type="unfinished">%1 no permite esto: %2</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="449"/>
+        <source>Not on the server: %1</source>
+        <translation type="unfinished">No está en el servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="453"/>
+        <source>The folder isn&apos;t on the server: %1</source>
+        <translation type="unfinished">La carpeta no está en el servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="459"/>
+        <location filename="../../source/sync/WebDav.cpp" line="500"/>
+        <source>There is no WebDAV at %1. Look for the right address in the settings of the server.</source>
+        <translation type="unfinished">No hay WebDAV en %1. Busque la dirección correcta en los ajustes del servidor.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="463"/>
+        <source>It has changed on the server: %1</source>
+        <translation type="unfinished">Ha cambiado en el servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="467"/>
+        <source>Too large for the server: %1</source>
+        <translation type="unfinished">Demasiado grande para el servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="467"/>
+        <source>There is no space left on the server.</source>
+        <translation type="unfinished">No queda espacio en el servidor.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="473"/>
+        <source>Somebody has locked it on the server: %1</source>
+        <translation type="unfinished">Alguien lo ha bloqueado en el servidor: %1</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="473"/>
+        <source>%1 is busy.</source>
+        <translation type="unfinished">%1 está ocupado.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="480"/>
+        <source>%1 sends us to another address: %2. If that is the right one, use it.</source>
+        <translation type="unfinished">%1 nos envía a otra dirección: %2. Si es la correcta, úsela.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="486"/>
+        <source>%1 has a problem (%2).</source>
+        <translation type="unfinished">%1 tiene un problema (%2).</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="490"/>
+        <location filename="../../source/sync/WebDav.cpp" line="507"/>
+        <source>%1 answers with %2 for %3</source>
+        <translation type="unfinished">%1 responde %2 para %3</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="499"/>
+        <source>The answer of %1 is damaged.</source>
+        <translation type="unfinished">La respuesta de %1 está dañada.</translation>
+    </message>
+    <message>
+        <location filename="../../source/sync/WebDav.cpp" line="520"/>
+        <source>The server couldn&apos;t do it all: %1</source>
+        <translation type="unfinished">El servidor no pudo hacerlo todo: %1</translation>
+    </message>
+</context>
+<context>
+    <name>Welcome</name>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="39"/>
+        <source>SpeedyNote 2 is new from the ground up</source>
+        <translation type="unfinished">SpeedyNote 2 es completamente nuevo</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="39"/>
+        <source>Welcome to SpeedyNote</source>
+        <translation type="unfinished">Bienvenido a SpeedyNote</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="40"/>
+        <source>Your notebooks are all still there, and nothing is moved unless you say so.</source>
+        <translation type="unfinished">Sus cuadernos siguen ahí, y no se mueve nada a menos que usted lo diga.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="40"/>
+        <source>Two or three questions, and you can write. The settings have all of this, too.</source>
+        <translation type="unfinished">Dos o tres preguntas y podrá escribir. Los ajustes también incluyen todo esto.</translation>
+    </message>
     <message numerus="yes">
-        <location filename="../../source/ui/widgets/ViewportScrollBar.cpp" line="226"/>
-        <source>%n match(es)</source>
-        <translation>
-            <numerusform>%n coincidencia</numerusform>
-            <numerusform>%n coincidencias</numerusform>
+        <location filename="../../source/quick/ui/Welcome.qml" line="43"/>
+        <source>%n notebook(s) can move to your notes folder</source>
+        <translation type="unfinished">
+            <numerusform>%n cuaderno puede moverse a su carpeta de notas</numerusform>
+            <numerusform>%n cuadernos pueden moverse a su carpeta de notas</numerusform>
         </translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="43"/>
+        <source>Your notebooks can move to a notes folder</source>
+        <translation type="unfinished">Sus cuadernos pueden pasar a una carpeta de notas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="44"/>
+        <source>Notebooks now have a folder of their own: %1. Other programs and your backup can see them there, and they can be in folders.</source>
+        <translation type="unfinished">Los cuadernos ahora tienen una carpeta propia: %1. Otros programas y su copia de seguridad pueden verlos allí, y pueden estar en carpetas.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="44"/>
+        <source>Notebooks can be in folders now.</source>
+        <translation type="unfinished">Los cuadernos ahora pueden estar en carpetas.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="50"/>
+        <location filename="../../source/quick/ui/Welcome.qml" line="53"/>
+        <source>Hide the list</source>
+        <translation type="unfinished">Ocultar la lista</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="50"/>
+        <location filename="../../source/quick/ui/Welcome.qml" line="53"/>
+        <source>Show and choose</source>
+        <translation type="unfinished">Mostrar y elegir</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="59"/>
+        <location filename="../../source/quick/ui/Welcome.qml" line="60"/>
+        <source>You write with</source>
+        <translation type="unfinished">Escribe con</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="60"/>
+        <source>Left hand</source>
+        <translation type="unfinished">Mano izquierda</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="60"/>
+        <source>Right hand</source>
+        <translation type="unfinished">Mano derecha</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="61"/>
+        <source>Pens and pages go to the other side, where your hand doesn&apos;t cover them.</source>
+        <translation type="unfinished">Los bolígrafos y las páginas pasan al otro lado, donde la mano no los tapa.</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="64"/>
+        <location filename="../../source/quick/ui/Welcome.qml" line="65"/>
+        <source>Light or dark</source>
+        <translation type="unfinished">Claro u oscuro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="65"/>
+        <source>As the system</source>
+        <translation type="unfinished">Como el sistema</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="65"/>
+        <source>Light</source>
+        <translation type="unfinished">Claro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="65"/>
+        <source>Dark</source>
+        <translation type="unfinished">Oscuro</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="69"/>
+        <source>Your tools</source>
+        <translation type="unfinished">Sus herramientas</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="80"/>
+        <source>Not now</source>
+        <translation type="unfinished">Ahora no</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="81"/>
+        <source>Move %1 and start</source>
+        <translation type="unfinished">Mover %1 y empezar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/ui/Welcome.qml" line="81"/>
+        <source>Start</source>
+        <translation type="unfinished">Inicio</translation>
+    </message>
+</context>
+<context>
+    <name>Widths</name>
+    <message>
+        <location filename="../../source/quick/ui/Widths.qml" line="24"/>
+        <source>Width %1</source>
+        <translation type="unfinished">Anchura %1</translation>
+    </message>
+</context>
+<context>
+    <name>WordEditor</name>
+    <message>
+        <location filename="../../source/quick/WordEditor.cpp" line="80"/>
+        <source>Text</source>
+        <translation type="unfinished">Texto</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/WordEditor.cpp" line="2123"/>
+        <source>&amp;Undo</source>
+        <translation type="unfinished">&amp;Deshacer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/WordEditor.cpp" line="2124"/>
+        <source>&amp;Redo</source>
+        <translation type="unfinished">&amp;Rehacer</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/WordEditor.cpp" line="2126"/>
+        <source>Cu&amp;t</source>
+        <translation type="unfinished">Cor&amp;tar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/WordEditor.cpp" line="2127"/>
+        <source>&amp;Copy</source>
+        <translation type="unfinished">&amp;Copiar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/WordEditor.cpp" line="2128"/>
+        <source>&amp;Paste</source>
+        <translation type="unfinished">&amp;Pegar</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/WordEditor.cpp" line="2130"/>
+        <source>Paste only the words</source>
+        <translation type="unfinished">Pegar solo las palabras</translation>
+    </message>
+    <message>
+        <location filename="../../source/quick/WordEditor.cpp" line="2133"/>
+        <source>Select All</source>
+        <translation type="unfinished">Seleccionar todo</translation>
     </message>
 </context>
 </TS>

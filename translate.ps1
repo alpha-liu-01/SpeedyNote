@@ -24,15 +24,9 @@ foreach ($ts in $tsFiles) {
     Move-Item -Force $temp $ts
 }
 
-# Optional: auto-translate Spanish/French (and any other languages) with an LLM,
-# using the English source + Chinese translation as references.
-#
-#   pip install -r scripts/requirements.txt
-#   $env:GEMINI_API_KEY = "<your key from https://aistudio.google.com/app/apikey>"
-#   python scripts/translate_auto.py --lang es
-#   python scripts/translate_auto.py --lang fr
-#
-# See docs/TRANSLATION_GUIDE.md for details and other provider options.
+# Optional: fill in the missing texts with a language model, instead of by hand below:
+#   python tools/translate.py next fr
+# See docs/TRANSLATION_GUIDE.md, Step 3 1/2.
 
 # Open Qt Linguist for each .ts file that has unfinished translations.
 # By default only app_zh.ts is opened; uncomment or add lines for other languages.
