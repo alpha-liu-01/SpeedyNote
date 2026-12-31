@@ -361,7 +361,7 @@ private:
         stage.app.run(QStringLiteral("app.settings"));
         Q::pump(400);
         for (const char* page :
-             {"about", "books", "keys", "look", "paper", "pen"}) {
+             {"about", "books", "keys", "language", "look", "paper", "pen"}) {
             stage.app.setPart(QLatin1String(page));
             Q::pump(200);
         }

@@ -274,6 +274,21 @@ private:
         Q::click(stage, {700, 300});
         Q::pump(150);
         check(wordsOf(stage).isOn() && editorOf(stage).hasFocus(), "a click with the text tool, and one can write");
+        {
+            // The letters of all tools, and keys that do something to the page otherwise
+            const int pagesBefore = doc.pageCount(), layersBefore = doc.page(0)->layerCount();
+            const ToolType toolBefore = stage.view()->currentTool();
+            type(stage, QStringLiteral("help, move box 123"));
+            combine(stage, Qt::Key_E);
+            combine(stage, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            Q::key(stage, Qt::Key_Home);
+            Q::key(stage, Qt::Key_Delete);
+            check(wordsOf(stage).isOn() && stage.view()->currentTool() == toolBefore && doc.pageCount() == pagesBefore
+                      && doc.page(0)->layerCount() == layersBefore && editorOf(stage).document()->toPlainText() == QLatin1String("elp, move box 123"),
+                  "letters are text and no shortcuts, and the page stays as it is");
+            combine(stage, Qt::Key_A);
+            Q::key(stage, Qt::Key_Delete);
+        }
         if (const QInputMethod* keyboard = QGuiApplication::inputMethod(); keyboard->isVisible()) {
             Q::pump(qEnvironmentVariableIntValue("SN_TEST_WAIT"));  // for a picture of the screen
             const QRectF at = keyboard->keyboardRectangle();

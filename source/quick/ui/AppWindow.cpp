@@ -23,6 +23,7 @@
 #include "QuickTools.h"
 #include "QuickWords.h"
 #include "ShadowItem.h"
+#include "WheelGlide.h"
 #include "ScrollModel.h"
 #include "Shelf.h"
 #include "Talk.h"
@@ -338,6 +339,8 @@ AppWindow::AppWindow(QObject* parent)
     m_pictures.setSingleShot(true);
     m_pictures.setInterval(kSlideMs + 200);  // not while the page slides
     connect(&m_pictures, &QTimer::timeout, this, &AppWindow::makePictures);
+
+    new WheelGlide(this);
 
     // Qt waits 800 ms before it takes something for held. Phones have taught everybody half a second.
     QGuiApplication::styleHints()->setMousePressAndHoldInterval(500);

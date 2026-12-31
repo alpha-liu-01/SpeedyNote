@@ -814,7 +814,7 @@ private:
         Q::pump(250);
         all("launcher-book");
         stage.app.setPanel({});
-        for (const char* part : {"", "pen", "look", "paper", "books", "keys", "about"}) {
+        for (const char* part : {"", "pen", "look", "language", "paper", "books", "keys", "about"}) {
             stage.app.openSettings(QLatin1String(part));
             Q::pump(450);
             QQuickItem* list = Q::Stage::find(stage.app.root(), QLatin1String("options"));

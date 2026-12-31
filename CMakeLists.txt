@@ -1874,6 +1874,8 @@ if(SN_QUICK)
         source/quick/ui/QuickWords.h
         source/quick/ui/ShadowItem.cpp
         source/quick/ui/ShadowItem.h
+        source/quick/ui/WheelGlide.cpp
+        source/quick/ui/WheelGlide.h
         source/quick/ui/CoverMaker.cpp
         source/quick/ui/CoverMaker.h
         source/quick/ui/Shelf.cpp

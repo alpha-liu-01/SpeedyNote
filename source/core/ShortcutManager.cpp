@@ -245,7 +245,7 @@ void ShortcutManager::registerDefaults()
     registerAction("highlighter.style_cover",     "Ctrl+H",       tr("Auto-Highlight: Cover Text"),       tr("Highlighter"));
     registerAction("highlighter.style_underline", "Ctrl+U",       tr("Auto-Highlight: Underline"),        tr("Highlighter"));
     registerAction("highlighter.style_dotted",    "Ctrl+Shift+U", tr("Auto-Highlight: Dotted Underline"), tr("Highlighter"));
-    registerAction("highlighter.toggle_source",   "Ctrl+Alt+T",   tr("Toggle Highlighter Source (PDF/OCR)"), tr("Highlighter"));
+    registerAction("highlighter.toggle_source",   "Ctrl+Shift+T", tr("Toggle Highlighter Source (PDF/OCR)"), tr("Highlighter"));
 
     // ===== Application =====
     registerAction("app.settings", "Ctrl+K", tr("Settings"), tr("Application"));
@@ -270,6 +270,11 @@ void ShortcutManager::registerDefaults()
     setMacosDefault("app.settings",            "Ctrl+,");      // Cmd+, (Apple Settings convention)
     setMacosDefault("view.fullscreen",         "Ctrl+Meta+F"); // Ctrl+Cmd+F (Qt swaps Ctrl<->Meta on macOS)
     setMacosDefault("layer.toggle_visibility", "Ctrl+;");      // Cmd+; (avoids collision with Cmd+, Settings)
+    // Cmd+Tab, Cmd+H and Cmd+Alt+H never get here: other app, hide, hide the others
+    setMacosDefault("navigation.next_tab",     "Meta+Tab");
+    setMacosDefault("navigation.prev_tab",     "Meta+Shift+Tab");
+    setMacosDefault("highlighter.style_cover", "Ctrl+Alt+C");
+    setMacosDefault("file.history",            "Ctrl+Alt+Y");
 
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[ShortcutManager] Registered" << m_shortcuts.size() << "default shortcuts";

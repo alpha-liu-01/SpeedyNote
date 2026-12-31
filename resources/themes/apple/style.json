@@ -24,7 +24,7 @@
         "folder": ["folder", "folder.fill"], "formula": "function", "front": "square.2.layers.3d.top.filled",
         "hand": ["hand.raised", "hand.raised.fill"], "highlighter": "textformat.abc.dottedunderline",
         "home": ["books.vertical", "books.vertical.fill"], "image": ["photo", "photo.fill"], "info": ["info.circle", "info.circle.fill"],
-        "italic": "italic", "keyboard": ["keyboard", "keyboard.fill"], "laser": "laser.burst|rays", "lasso": "lasso", "layers": "square.3.layers.3d",
+        "italic": "italic", "keyboard": ["keyboard", "keyboard.fill"], "language": "globe", "laser": "laser.burst|rays", "lasso": "lasso", "layers": "square.3.layers.3d",
         "less-deep": "decrease.indent", "line": "line.diagonal", "shapes": "square.on.circle", "arrow": "line.diagonal.arrow|arrow.up.right", "rectangle": ["rectangle", "rectangle.fill"], "ellipse": ["circle", "circle.fill"], "triangle": ["triangle", "triangle.fill"], "polygon": ["pentagon|hexagon", "pentagon.fill|hexagon.fill"], "link": "link", "list": "list.bullet", "lock": "lock",
         "look": ["paintbrush", "paintbrush.fill"], "marker": "highlighter", "more": "ellipsis", "move": "folder", "next": "chevron.forward",
         "note": "note.text", "notebook": ["book.closed", "book.closed.fill"], "numbers": "list.number",
