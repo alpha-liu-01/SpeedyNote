@@ -6159,6 +6159,10 @@ and select &quot;Star&quot; to add it here.</source>
 <context>
     <name>Sheet_notebook</name>
     <message>
+        <source>Lock zoom</source>
+        <translation>锁定缩放</translation>
+    </message>
+    <message>
         <source>New pages only.</source>
         <translation>仅对新页面生效。</translation>
     </message>
@@ -6205,6 +6209,14 @@ and select &quot;Star&quot; to add it here.</source>
 </context>
 <context>
     <name>MoreMenu</name>
+    <message>
+        <source>Page layout</source>
+        <translation>页面布局</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>设置</translation>
+    </message>
     <message>
         <source>Hide tab bar</source>
         <translation>隐藏标签栏</translation>
@@ -6259,6 +6271,30 @@ and select &quot;Star&quot; to add it here.</source>
 <context>
     <name>SettingsPages</name>
     <message>
+        <source>Appearance</source>
+        <translation>外观</translation>
+    </message>
+    <message>
+        <source>While writing</source>
+        <translation>书写时</translation>
+    </message>
+    <message>
+        <source>Screen orientation</source>
+        <translation>屏幕方向</translation>
+    </message>
+    <message>
+        <source>System</source>
+        <translation>跟随系统</translation>
+    </message>
+    <message>
+        <source>Auto-rotate</source>
+        <translation>自动旋转</translation>
+    </message>
+    <message>
+        <source>Lock current</source>
+        <translation>锁定当前方向</translation>
+    </message>
+    <message>
         <source>Start</source>
         <translation>启动</translation>
     </message>
@@ -6285,6 +6321,101 @@ and select &quot;Star&quot; to add it here.</source>
     <message>
         <source>Notebooks</source>
         <translation>笔记本</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_layout</name>
+    <message>
+        <source>Page layout</source>
+        <translation>页面布局</translation>
+    </message>
+    <message>
+        <source>The pages follow each other</source>
+        <translation>翻页方式</translation>
+    </message>
+    <message>
+        <source>Down</source>
+        <translation>上下滚动</translation>
+    </message>
+    <message>
+        <source>Sideways</source>
+        <translation>左右滚动</translation>
+    </message>
+    <message>
+        <source>One at a time</source>
+        <translation>逐页翻动</translation>
+    </message>
+    <message>
+        <source>Next to each other</source>
+        <translation>并排显示</translation>
+    </message>
+    <message>
+        <source>One</source>
+        <translation>单页</translation>
+    </message>
+    <message>
+        <source>Two</source>
+        <translation>双页</translation>
+    </message>
+    <message>
+        <source>Two if they fit</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>The first one alone</source>
+        <translation>首页单独显示</translation>
+    </message>
+    <message>
+        <source>As the cover of a book.</source>
+        <translation>将首页作为封面。</translation>
+    </message>
+    <message>
+        <source>Lock zoom</source>
+        <translation>锁定缩放</translation>
+    </message>
+    <message>
+        <source>Keep the current scale when rotating or resizing.</source>
+        <translation>旋转屏幕或调整分屏时，保持当前缩放比例。</translation>
+    </message>
+    <message>
+        <source>Keep pages centred</source>
+        <translation>锁定页面居中</translation>
+    </message>
+    <message>
+        <source>Scroll sideways without drifting up or down.</source>
+        <translation>左右滚动时，页面中心保持在水平中线上。</translation>
+    </message>
+    <message>
+        <source>Scroll vertically without drifting sideways.</source>
+        <translation>上下滚动时，页面中心保持在竖直中线上。</translation>
+    </message>
+    <message>
+        <source>As large as</source>
+        <translation>缩放方式</translation>
+    </message>
+    <message>
+        <source>I zoom</source>
+        <translation>手动</translation>
+    </message>
+    <message>
+        <source>The width</source>
+        <translation>适应宽度</translation>
+    </message>
+    <message>
+        <source>The window</source>
+        <translation>适应窗口</translation>
+    </message>
+    <message>
+        <source>Read from right to left</source>
+        <translation>从右到左阅读</translation>
+    </message>
+    <message>
+        <source>Saved in the notebook.</source>
+        <translation>此选项保存在笔记内。</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
     </message>
 </context>
 </TS>
