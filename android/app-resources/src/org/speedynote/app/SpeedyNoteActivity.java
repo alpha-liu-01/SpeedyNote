@@ -4,11 +4,14 @@ import android.app.UiModeManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -70,6 +73,7 @@ public class SpeedyNoteActivity extends QtActivity {
         setTheme(R.style.SpeedyNote);  // no longer the start screen
         super.onCreate(savedInstanceState);
         sInstance = this;
+        applyScreenOrientation();
         applyKeptColor();
         if (savedInstanceState == null) {
             keepGivenFile(getIntent());
@@ -82,6 +86,45 @@ public class SpeedyNoteActivity extends QtActivity {
         keepGivenFile(intent);
     }
     
+    // ===== Screen orientation (PlatformServices::setScreenOrientation) =====
+
+    // Android UI thread only. Keep the request across Activity replacement, not an old Activity.
+    private static Integer sRequestedOrientation;
+
+    public static void setScreenOrientation(int mode) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            sRequestedOrientation = mode == 1 ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                : mode == 2 ? ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+            if (sInstance != null) {
+                sInstance.applyScreenOrientation();
+            }
+        });
+    }
+
+    private void applyScreenOrientation() {
+        if (sRequestedOrientation == null || isFinishing() || isDestroyed() || isInMultiWindowMode()) {
+            return;
+        }
+        // Android owns rotation, including on tablets where it may ignore the request.
+        // Don't fight the system by asking again on every configuration change.
+        try {
+            if (getRequestedOrientation() != sRequestedOrientation) {
+                setRequestedOrientation(sRequestedOrientation);
+            }
+        } catch (IllegalStateException | SecurityException e) {
+            Log.w(TAG, "The system refused the screen orientation request", e);
+        }
+    }
+
+    @Override
+    public void onMultiWindowModeChanged(boolean inMultiWindowMode, Configuration config) {
+        super.onMultiWindowModeChanged(inMultiWindowMode, config);
+        if (!inMultiWindowMode && sInstance == this) {
+            applyScreenOrientation();
+        }
+    }
+
     // ===== Another density while running: display size in the settings, DeX, a window on another display =====
     
     private int mDensity = 0;
