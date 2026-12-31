@@ -952,7 +952,8 @@ int main(int argc, char* argv[])
             qCritical() << "Cannot create the temporary folder for tests";
             return 1;
         }
-        DeviceStore::setRoot(deviceStore.path());
+        // View-state tests count the files here. Keep the test library and settings outside it.
+        DeviceStore::setRoot(deviceStore.filePath(QStringLiteral("views")));
         Settings::useFile(deviceStore.filePath(QStringLiteral("settings.ini")));
         NotebookLibrary::testFolder = deviceStore.filePath(QStringLiteral("library"));
         Document::checkMainFile = true;
