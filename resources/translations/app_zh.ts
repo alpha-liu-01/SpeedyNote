@@ -5977,4 +5977,445 @@ and select &quot;Star&quot; to add it here.</source>
         </translation>
     </message>
 </context>
+<context>
+    <name>Book</name>
+    <message numerus="yes">
+        <source>%n star(s)</source>
+        <translation><numerusform>%n 星</numerusform></translation>
+    </message>
+</context>
+<context>
+    <name>LibraryModel</name>
+    <message numerus="yes">
+        <source>%n star(s)</source>
+        <translation><numerusform>%n 星</numerusform></translation>
+    </message>
+</context>
+<context>
+    <name>LauncherPage</name>
+    <message>
+        <source>Categories</source>
+        <translation>分类</translation>
+    </message>
+    <message>
+        <source>Rating</source>
+        <translation>评级</translation>
+    </message>
+    <message>
+        <source>Category, rating and colour marks</source>
+        <translation>分类、评级与颜色标记</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+</context>
+<context>
+    <name>ShelfMenus</name>
+    <message>
+        <source>Category and rating</source>
+        <translation>分类与评级</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+    <message>
+        <source>Share or export</source>
+        <translation>分享或导出</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_categories</name>
+    <message>
+        <source>Categories</source>
+        <translation>分类</translation>
+    </message>
+    <message>
+        <source>New category</source>
+        <translation>新建分类</translation>
+    </message>
+    <message>
+        <source>No category</source>
+        <translation>未分类</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_marks</name>
+    <message>
+        <source>Category</source>
+        <translation>分类</translation>
+    </message>
+    <message>
+        <source>Multiple categories</source>
+        <translation>多个分类</translation>
+    </message>
+    <message>
+        <source>No category</source>
+        <translation>未分类</translation>
+    </message>
+    <message>
+        <source>Rating</source>
+        <translation>评级</translation>
+    </message>
+    <message>
+        <source>Multiple ratings</source>
+        <translation>多个评级</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n star(s)</source>
+        <translation><numerusform>%n 星</numerusform></translation>
+    </message>
+    <message>
+        <source>Clear rating</source>
+        <translation>清除评级</translation>
+    </message>
+    <message>
+        <source>Colour marks</source>
+        <translation>颜色标记</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+</context>
+<context>
+    <name>Shelf</name>
+    <message>
+        <source>New category</source>
+        <translation>新建分类</translation>
+    </message>
+    <message>
+        <source>Category and rating are kept on this device.</source>
+        <translation>分类和评级仅保存在本设备上。</translation>
+    </message>
+    <message>
+        <source>Saving files</source>
+        <translation>正在保存文件</translation>
+    </message>
+    <message>
+        <source>Saved %1 of %2 files. Check the destination and available space.</source>
+        <translation>已保存 %1 个文件，共 %2 个。请检查目标位置和可用空间。</translation>
+    </message>
+    <message>
+        <source>Nothing was exported</source>
+        <translation>未导出任何文件</translation>
+    </message>
+    <message>
+        <source>Exported, but not everything</source>
+        <translation>仅部分文件导出成功</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n notebook(s) exported</source>
+        <translation><numerusform>已导出 %n 本笔记</numerusform></translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_give</name>
+    <message>
+        <source>Save to…</source>
+        <translation>保存到…</translation>
+    </message>
+    <message>
+        <source>Share</source>
+        <translation>分享</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_color</name>
+    <message>
+        <source>Colour</source>
+        <translation>颜色</translation>
+    </message>
+    <message>
+        <source>Hue</source>
+        <translation>色相</translation>
+    </message>
+    <message>
+        <source>Strength</source>
+        <translation>饱和度</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <translation>亮度</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>On paper</source>
+        <translation>纸上颜色</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_notebook</name>
+    <message>
+        <source>Lock zoom</source>
+        <translation>锁定缩放</translation>
+    </message>
+    <message>
+        <source>New pages only.</source>
+        <translation>仅对新页面生效。</translation>
+    </message>
+    <message>
+        <source>Changes apply automatically except on PDF and image backgrounds.</source>
+        <translation>自动应用到所有页面，PDF 和图片背景除外。</translation>
+    </message>
+    <message>
+        <source>Apply now</source>
+        <translation>立即应用</translation>
+    </message>
+    <message>
+        <source>Lines and colours for all pages</source>
+        <translation>所有页面的线条和颜色</translation>
+    </message>
+    <message>
+        <source>Page size</source>
+        <translation>页面大小</translation>
+    </message>
+    <message>
+        <source>Paper</source>
+        <translation>纸张</translation>
+    </message>
+    <message>
+        <source>Lines</source>
+        <translation>横线</translation>
+    </message>
+    <message>
+        <source>Grid</source>
+        <translation>网格</translation>
+    </message>
+    <message>
+        <source>Nothing</source>
+        <translation>空白</translation>
+    </message>
+    <message>
+        <source>On it</source>
+        <translation>背景样式</translation>
+    </message>
+    <message>
+        <source>Distance between them</source>
+        <translation>间距</translation>
+    </message>
+</context>
+<context>
+    <name>MoreMenu</name>
+    <message>
+        <source>Page layout</source>
+        <translation>页面布局</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>设置</translation>
+    </message>
+    <message>
+        <source>Hide tab bar</source>
+        <translation>隐藏标签栏</translation>
+    </message>
+    <message>
+        <source>Whole screen</source>
+        <translation>全屏</translation>
+    </message>
+    <message>
+        <source>Share or export</source>
+        <translation>分享或导出</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+    <message>
+        <source>Open beside</source>
+        <translation>分屏打开</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>左右分屏</translation>
+    </message>
+    <message>
+        <source>On top of each other</source>
+        <translation>上下分屏</translation>
+    </message>
+    <message>
+        <source>Only one side</source>
+        <translation>合并窗格</translation>
+    </message>
+    <message>
+        <source>Notebook settings</source>
+        <translation>笔记设置</translation>
+    </message>
+</context>
+<context>
+    <name>TrayLayout</name>
+    <message>
+        <source>Show tab bar</source>
+        <translation>显示标签栏</translation>
+    </message>
+</context>
+<context>
+    <name>PaneBorder</name>
+    <message>
+        <source>Border between the two sides</source>
+        <translation>分屏分隔栏</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsPages</name>
+    <message>
+        <source>Appearance</source>
+        <translation>外观</translation>
+    </message>
+    <message>
+        <source>While writing</source>
+        <translation>书写时</translation>
+    </message>
+    <message>
+        <source>Screen orientation</source>
+        <translation>屏幕方向</translation>
+    </message>
+    <message>
+        <source>System</source>
+        <translation>跟随系统</translation>
+    </message>
+    <message>
+        <source>Auto-rotate</source>
+        <translation>自动旋转</translation>
+    </message>
+    <message>
+        <source>Lock current</source>
+        <translation>锁定当前方向</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>启动</translation>
+    </message>
+    <message>
+        <source>SpeedyNote begins with</source>
+        <translation>启动时显示</translation>
+    </message>
+    <message>
+        <source>What was open</source>
+        <translation>上次打开的笔记</translation>
+    </message>
+    <message>
+        <source>All notebooks</source>
+        <translation>全部笔记</translation>
+    </message>
+    <message>
+        <source>Restore the last layout</source>
+        <translation>恢复上次布局</translation>
+    </message>
+    <message>
+        <source>Remember full screen and hidden tab bars along with open tabs and split panes.</source>
+        <translation>恢复标签顺序和分屏布局时，同时恢复全屏和标签栏显隐状态。</translation>
+    </message>
+    <message>
+        <source>Notebooks</source>
+        <translation>笔记本</translation>
+    </message>
+</context>
+<context>
+    <name>Sheet_layout</name>
+    <message>
+        <source>Page layout</source>
+        <translation>页面布局</translation>
+    </message>
+    <message>
+        <source>The pages follow each other</source>
+        <translation>翻页方式</translation>
+    </message>
+    <message>
+        <source>Down</source>
+        <translation>上下滚动</translation>
+    </message>
+    <message>
+        <source>Sideways</source>
+        <translation>左右滚动</translation>
+    </message>
+    <message>
+        <source>One at a time</source>
+        <translation>逐页翻动</translation>
+    </message>
+    <message>
+        <source>Next to each other</source>
+        <translation>并排显示</translation>
+    </message>
+    <message>
+        <source>One</source>
+        <translation>单页</translation>
+    </message>
+    <message>
+        <source>Two</source>
+        <translation>双页</translation>
+    </message>
+    <message>
+        <source>Two if they fit</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>The first one alone</source>
+        <translation>首页单独显示</translation>
+    </message>
+    <message>
+        <source>As the cover of a book.</source>
+        <translation>将首页作为封面。</translation>
+    </message>
+    <message>
+        <source>Lock zoom</source>
+        <translation>锁定缩放</translation>
+    </message>
+    <message>
+        <source>Keep the current scale when rotating or resizing.</source>
+        <translation>旋转屏幕或调整分屏时，保持当前缩放比例。</translation>
+    </message>
+    <message>
+        <source>Keep pages centred</source>
+        <translation>锁定页面居中</translation>
+    </message>
+    <message>
+        <source>Scroll sideways without drifting up or down.</source>
+        <translation>左右滚动时，页面中心保持在水平中线上。</translation>
+    </message>
+    <message>
+        <source>Scroll vertically without drifting sideways.</source>
+        <translation>上下滚动时，页面中心保持在竖直中线上。</translation>
+    </message>
+    <message>
+        <source>As large as</source>
+        <translation>缩放方式</translation>
+    </message>
+    <message>
+        <source>I zoom</source>
+        <translation>手动</translation>
+    </message>
+    <message>
+        <source>The width</source>
+        <translation>适应宽度</translation>
+    </message>
+    <message>
+        <source>The window</source>
+        <translation>适应窗口</translation>
+    </message>
+    <message>
+        <source>Read from right to left</source>
+        <translation>从右到左阅读</translation>
+    </message>
+    <message>
+        <source>Saved in the notebook.</source>
+        <translation>此选项保存在笔记内。</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+</context>
 </TS>
