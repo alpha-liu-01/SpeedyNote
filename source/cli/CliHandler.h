@@ -59,6 +59,9 @@ int handleImport(const QCommandLineParser& parser);
 /// Lists or restores earlier versions of a notebook (NotebookHistory).
 int handleHistory(const QCommandLineParser& parser);
 
+/// Prints what the handwriting in a notebook says (NotebookText).
+int handleText(const QCommandLineParser& parser);
+
 /// Merges what sync programs left, and syncs with a server (LocalMerge, ServerSync).
 int handleSync(const QCommandLineParser& parser);
 

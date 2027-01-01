@@ -6,8 +6,8 @@
 // Remembers the strokes it saw last. If only some were added or taken away since,
 // only what is around them is looked at again.
 //
-// For now it stands next to the old way (OcrLineGrouper.h) and is only used if
-// isOn(): SPEEDYNOTE_INK_LINES=1, or "ocr/inkLines" in the settings file.
+// Places are rounded to 1/64, so that the same strokes give the same lines anywhere on
+// a canvas.
 // ============================================================================
 
 #include "InkLines.h"
@@ -21,14 +21,21 @@
 
 class InkLineFinder {
 public:
-    static bool isOn();
     /// Null if it isn't in this build, or broken
     static std::shared_ptr<const InkLines::Model> model();
 
     InkLineFinder() : m_lines(model()) {}
 
+    struct Line {
+        bool math = false;
+        double slope = 0;             ///< Down for each step to the right
+        QVector<int> strokes;         ///< In the order they were written
+        QVector<QVector<int>> words;  ///< Along the line
+    };
     /// Writing and math as lines, the first written first. Markers, rulings and
     /// drawings are left out. The strokes are in the order in which they were written
+    QVector<Line> find(const QVector<VectorStroke>& strokes);
+    /// The same with a box around each
     QVector<StrokeLineGroup> linesOf(const QVector<VectorStroke>& strokes);
 
     /// Strokes of a marker that lie over other ink. They have nothing to do with lines

@@ -68,11 +68,8 @@ public:
     virtual bool textBoxGeometryProposalAllowed(const TextBoxState& oldState,
                                                 const TextBoxState& proposedState,
                                                 int pageIndex) const = 0;
-    virtual void applyOcrConversion(const UndoAction& action) = 0;
     /// A right-press landed on the box being edited: no object gesture.
     virtual bool inlineEditorClaimsContextMenu() const = 0;
-    /// A double-click asks to convert an OCR object into a text box.
-    virtual void requestOcrConversion(InsertedObject* obj) = 0;
 
     // ----- Links (LinkController, Task 6.3) -----
     virtual void createLinkObjectAtPosition(int pageIndex, const QPointF& pagePos,
@@ -107,7 +104,6 @@ public:
                                               const HighlightRegion& oldRegion,
                                               const QColor& oldIconColor) = 0;
     virtual void discardHighlightAdjust() = 0;
-    virtual void invalidateOcrBlockCache(int pageIndex = -1) = 0;
     /// The tool is switching to the Highlighter to adjust the selected
     /// annotation (the selection must survive the switch).
     virtual bool enteringAdjustMode() const = 0;

@@ -67,7 +67,7 @@
  *
  * Granularity contract (text selection and search rely on it):
  * - One box per whitespace-delimited Latin token (a word), OR one box per
- *   CJK character (isCjkLikeChar() in ocr/OcrTextBlock.h). CJK scripts have no
+ *   CJK character (isCjkLikeChar() in ocr/CjkText.h). CJK scripts have no
  *   spaces; a box per line would collapse selection and search highlights to
  *   line precision.
  * - Boxes come in reading order; whitespace is not emitted. Search joins

@@ -12,7 +12,6 @@
 #include "../layers/VectorLayer.h"
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
-#include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
 
 #include <algorithm>
@@ -167,6 +166,24 @@ void recolorStrokes(Document* doc, const UndoAction& action, bool back)
             }
         }
         layer->invalidateStrokeCache();
+        markChanged(doc, segment);
+    }
+}
+
+void correctInk(Document* doc, const UndoAction& action, bool back)
+{
+    const QVector<Says>& wanted = back ? action.saysBefore : action.saysAfter;
+    for (qsizetype i = 0; i < action.segments.size(); ++i) {
+        const StrokeSegment& segment = action.segments[i];
+        Page* container = containerOf(doc, segment, false);
+        VectorLayer* layer = container ? layerWith(container, action, segment) : nullptr;
+        if (!layer) continue;
+        for (VectorStroke& stroke : layer->strokes()) {
+            if (stroke.id == segment.stroke.id) {
+                wanted.value(i).writeTo(stroke);
+                break;
+            }
+        }
         markChanged(doc, segment);
     }
 }
@@ -345,6 +362,7 @@ void DocumentSession::push(UndoAction action)
             }
         }
     }
+    noteInk(action);
     m_undoStack.push(std::move(action));
     trimHistory();
     m_redoStack.clear();
@@ -431,18 +449,7 @@ std::optional<DocumentSession::Step> DocumentSession::step(bool back, SessionVie
                 : action.objectPageIndex >= 0           ? action.objectPageIndex
                                                         : objectSide;
         }
-        if (UndoAction::affectsInk(action.type)) {
-            for (const auto* segments :
-                 {&action.segments, &action.removedSegments, &action.addedSegments}) {
-                for (const StrokeSegment& segment : *segments) {
-                    if (m_document->isEdgeless()) {
-                        markOcrDirtyTile(segment.tileCoord);
-                    } else {
-                        markOcrDirtyPage(segment.pageIndex);
-                    }
-                }
-            }
-        }
+        noteInk(action);
     }
 
     (back ? m_redoStack : m_undoStack).push(action);
@@ -505,15 +512,8 @@ void DocumentSession::apply(UndoAction& action, bool back)
             markChanged(doc, action);
         }
         break;
-    case UndoAction::OcrLockChange:
-        applyOcrLock(action, back ? !action.ocrLockNewState : action.ocrLockNewState);
-        break;
-    case UndoAction::OcrConvertToTextBox:
-        if (back) {
-            revertOcrConversion(action);
-        } else {
-            applyOcrConversion(action);
-        }
+    case UndoAction::CorrectInk:
+        correctInk(doc, action, back);
         break;
     case UndoAction::PageDelete:
     case UndoAction::PageInsert:
@@ -610,110 +610,4 @@ void DocumentSession::restorePages(UndoAction& action)
             action.focusPageIndex = snapshot.index;
         }
     }
-}
-
-// ===== Recognized text =====
-
-void DocumentSession::applyOcrLock(const UndoAction& action, bool locked)
-{
-    const auto lock = [&](Page* container) {
-        bool found = false;
-        for (const QString& id : action.ocrLockObjectIds) {
-            if (auto* text = dynamic_cast<OcrTextObject*>(container->objectById(id))) {
-                text->ocrLocked = locked;
-                found = true;
-            }
-        }
-        return found;
-    };
-    Page* container = containerOf(m_document, action, false);  // may have to be loaded
-    if (!m_document->isEdgeless()) {
-        if (container) {
-            lock(container);
-            markChanged(m_document, action);
-        }
-        return;
-    }
-    for (const Document::TileCoord& coord : m_document->allLoadedTileCoords()) {
-        if (Page* tile = m_document->getTile(coord.first, coord.second); tile && lock(tile)) {
-            m_document->markTileDirty(coord);
-        }
-    }
-}
-
-void DocumentSession::saveRecognizedText(Page* container, const UndoAction& action)
-{
-    markChanged(m_document, action);
-    if (m_document->isEdgeless()) {
-        m_document->saveTileOcr(action.objectTileCoord);
-    } else {
-        m_document->savePageOcr(container->uuid, container);
-    }
-    noteRecognizedText(m_document->isEdgeless() ? -1 : action.objectPageIndex);
-}
-
-void DocumentSession::applyOcrConversion(const UndoAction& action)
-{
-    Page* container = m_document ? containerOf(m_document, action, true) : nullptr;
-    if (!container) {
-        return;
-    }
-    for (const QString& strokeId : action.ocrSuppressedStrokeIdsAdded) {
-        container->suppressedStrokeIds.insert(strokeId);
-    }
-    if (!action.ocrDismissedBlockKeyAdded.isEmpty()) {
-        container->dismissedOcrBlockKeys.insert(action.ocrDismissedBlockKeyAdded);
-    }
-
-    const QString ocrId = action.ocrSourceObjectData.value(QStringLiteral("id")).toString();
-    for (int i = container->ocrTextBlocks.size() - 1; i >= 0; --i) {
-        if (container->ocrTextBlocks[i].id == ocrId) {
-            container->ocrTextBlocks.removeAt(i);
-            break;
-        }
-    }
-    if (!ocrId.isEmpty()) {
-        forgetObject(ocrId);
-        container->removeObject(ocrId);
-    }
-    if (auto textBox = InsertedObject::fromJson(action.objectData)) {
-        container->addObject(std::move(textBox));
-    }
-    saveRecognizedText(container, action);
-}
-
-void DocumentSession::revertOcrConversion(const UndoAction& action)
-{
-    Page* container = containerOf(m_document, action, true);
-    if (!container) {
-        return;
-    }
-    forgetObject(action.objectId);
-    container->removeObject(action.objectId);
-
-    // Only the ids this conversion added: a stroke suppressed by an earlier OCR
-    // deletion must stay suppressed.
-    for (const QString& strokeId : action.ocrSuppressedStrokeIdsAdded) {
-        container->suppressedStrokeIds.remove(strokeId);
-    }
-    if (!action.ocrDismissedBlockKeyAdded.isEmpty()) {
-        container->dismissedOcrBlockKeys.remove(action.ocrDismissedBlockKeyAdded);
-    }
-    if (action.ocrSourceBlockValid) {
-        const int index = qBound(0, action.ocrSourceBlockIndex, container->ocrTextBlocks.size());
-        container->ocrTextBlocks.insert(index, OcrTextBlock::fromJson(action.ocrSourceBlock));
-    }
-
-    const QJsonObject& source = action.ocrSourceObjectData;
-    auto object = InsertedObject::fromJson(source);
-    if (auto* text = dynamic_cast<OcrTextObject*>(object.get())) {
-        text->showConfidence = source.value(QStringLiteral("uiShowConfidence")).toBool(false);
-        text->ocrSnapEnabled = source.value(QStringLiteral("uiSnapEnabled")).toBool(false);
-        text->ocrCjkGridMode = source.value(QStringLiteral("uiCjkGridMode")).toBool(false);
-        text->ocrGridSpacing = source.value(QStringLiteral("uiGridSpacing")).toInt(32);
-    }
-    if (object) {
-        container->addObject(std::move(object));
-    }
-    saveRecognizedText(container, action);
 }

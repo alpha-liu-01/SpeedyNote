@@ -126,6 +126,8 @@ other way round.
 | **Parts of a stroke erased on both sides** | What neither has erased stays | The start of a line erased on one, the end on the other: the middle is left. Without `part_of` (older notebooks), both pieces stay, so the line looks whole again. |
 | **A stroke got a colour on both sides** | The later colour | |
 | **A stroke got a colour on one side and was erased on the other** | It stays, in the new colour | |
+| **On both sides somebody typed what the same ink says** | The later text. With a new colour on the other side, both count | |
+| **Somebody typed what ink says, and it was erased on the other side** | It stays, with the text | |
 | **An object was moved or resized on both sides** | The later place, the later size | Moved on one and made larger on the other: both count. |
 | **An object was moved to different pages** | It is there once, on the page where it was put last | |
 | **Moved on one side, its text changed on the other** | Both count | |

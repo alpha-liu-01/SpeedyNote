@@ -1,7 +1,7 @@
 #ifdef SPEEDYNOTE_HAS_WINDOWS_INK
 
 #include "WindowsInkOcrEngine.h"
-#include "../OcrTextBlock.h"
+#include "../CjkText.h"
 #include "../../strokes/VectorStroke.h"
 
 #include <QDebug>
@@ -477,7 +477,7 @@ void WindowsInkOcrEngine::clearStrokes()
 }
 
 // CJK detection for the space-joining logic is shared via isCjkLikeChar
-// (OcrTextBlock.h) so all OCR paths use the same range definitions.
+// (CjkText.h) so all OCR paths use the same range definitions.
 
 QVector<OcrEngine::Result> WindowsInkOcrEngine::analyzeWithRecognizer()
 {
@@ -506,8 +506,8 @@ QVector<OcrEngine::Result> WindowsInkOcrEngine::analyzeWithRecognizer()
     QVector<QVector<uint32_t>> groups;
 
     if (m_oneLine || liveIds.size() < 2 || groupRectsIntoBands(strokeRects).size() <= 1) {
-        // The caller already handed us a single line (OcrWorker's snap-group
-        // mode does exactly this). Running the analyzer would only add a
+        // The caller already handed us a single line (InkReader
+        // does exactly this). Running the analyzer would only add a
         // round-trip and risk splitting a group the caller deliberately formed.
         groups.append(liveIds);
     } else {

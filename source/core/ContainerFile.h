@@ -50,7 +50,8 @@ struct ContainerFile {
     QHash<QString, QImage> images;                    ///< Decoded, by file path
     QJsonObject ocr;                                  ///< The sidecar; empty if none
 
-    static ContainerFile read(const ContainerRequest& request);
+    /// @p withImages: also the pictures of its objects, which take the longest
+    static ContainerFile read(const ContainerRequest& request, bool withImages = true);
 
     /// What is in a file besides "layers", in a fraction of the time. @p ok is false
     /// if it is damaged.

@@ -13,15 +13,13 @@ Item {
     readonly property bool changes: !App.readOnly && kind !== "text"
     readonly property bool link: type === "link"                // a sign or highlight
     readonly property bool marked: link && App.selected.marked === true
+    readonly property bool ink: kind === "text" && App.selected.ink === true      // words in handwriting
     readonly property var others: {     // what isn't in the row
         const all = []
+        if (ink && !App.readOnly) return [{ icon: "highlighter", text: qsTr("Highlight"), key: "annotation.highlight" }, { icon: "note", text: qsTr("Note"), key: "annotation.note" }, { icon: "lasso", text: qsTr("Select the ink"), key: "ink.select" }]
         if (!changes) return all
         if (type === "textbox") all.push({ icon: "text-style", text: qsTr("Font and colours"), key: "letters" })
         if (type === "image") all.push({ icon: "image", text: qsTr("Keep the shape"), key: "object.keep_shape", on: App.selected.keepsShape === true })
-        if (type === "ocr_text") {
-            all.push({ icon: "lock", text: qsTr("Lock"), key: "ocr.lock", on: App.selected.locked === true })
-            all.push({ icon: "text", text: qsTr("Make a text box"), key: "ocr.make_text_box" })
-        }
         if (marked) {
             all.push({ icon: "select", text: qsTr("Larger or smaller"), key: "annotation.adjust", on: App.selected.adjusting === true }, { text: "" })
             const names = [qsTr("As colour"), qsTr("As a line"), qsTr("As dots")]
@@ -52,7 +50,7 @@ Item {
         property bool recolor: false
         property bool rewidth: false
         readonly property bool below: root.at.y + root.at.height + 34 + height < root.height - 60
-        visible: root.at.width > 0 && !App.writing
+        visible: root.at.width > 0 && !App.writing && !Ink.open && !Ink.pulling
         onVisibleChanged: { recolor = false; rewidth = false; more.open = false }
         deep: true
         radius: Theme.trayRadius
@@ -63,11 +61,13 @@ Item {
             id: actions
             x: 6; y: 3; visible: !menu.recolor && !menu.rewidth
             IconButton { objectName: "edit"; visible: root.changes && root.type === "textbox"; icon: "rename"; label: root.width < 600 ? "" : qsTr("Edit"); says: qsTr("Edit"); onClicked: App.run("object.edit_text") }
-            IconButton { objectName: "highlight"; visible: !App.readOnly && root.kind === "text"; icon: "highlighter"; label: root.width < 600 ? "" : qsTr("Highlight"); says: qsTr("Highlight"); onClicked: App.run("annotation.highlight") }
-            IconButton { objectName: "note"; visible: !App.readOnly && (root.kind === "text" || (root.link && App.selected.things === 0)); icon: "note"; label: root.width < 600 ? "" : qsTr("Note"); says: qsTr("Note"); onClicked: App.run("annotation.note") }
+            IconButton { objectName: "highlight"; visible: !App.readOnly && root.kind === "text" && !root.ink; icon: "highlighter"; label: root.width < 600 ? "" : qsTr("Highlight"); says: qsTr("Highlight"); onClicked: App.run("annotation.highlight") }
+            IconButton { objectName: "note"; visible: !App.readOnly && ((root.kind === "text" && !root.ink) || (root.link && App.selected.things === 0)); icon: "note"; label: root.width < 600 ? "" : qsTr("Note"); says: qsTr("Note"); onClicked: App.run("annotation.note") }
             IconButton { objectName: "openCard"; visible: root.link && App.selected.things > 0; icon: "note"; label: root.width < 600 ? "" : qsTr("Open"); says: qsTr("Open"); onClicked: App.run("annotation.open") }
             IconButton { objectName: "copyMarked"; visible: root.link && App.selected.words === true; icon: "copy"; says: qsTr("Copy the words"); onClicked: App.cards.copyWords() }
             IconButton { objectName: "copy"; visible: !root.link; icon: "copy"; label: root.width < 600 ? "" : qsTr("Copy"); says: qsTr("Copy"); onClicked: App.run("edit.copy") }
+            IconButton { objectName: "find"; visible: root.ink; icon: "search"; label: root.width < 480 ? "" : qsTr("Search"); says: qsTr("Search"); onClicked: App.run("edit.find_selected") }
+            IconButton { objectName: "correct"; visible: root.ink && !App.readOnly; icon: "rename"; label: root.width < 560 ? "" : qsTr("Correct"); says: qsTr("Correct"); onClicked: App.run("ink.correct") }
             IconButton { objectName: "cut"; visible: root.changes && !root.link; icon: "cut"; says: qsTr("Cut"); onClicked: App.run("edit.cut") }
             IconButton { objectName: "delete"; visible: root.changes; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; onClicked: App.run("edit.delete") }
             Line { visible: root.changes; anchors.verticalCenter: parent.verticalCenter }

@@ -15,7 +15,6 @@
 #include "SettingsTests.h"
 #include "../core/DarkPaper.h"
 #include "../core/DocumentManager.h"
-#include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
 #include "../platform/PlatformServices.h"
 #include "../viewport/InputSystem.h"
@@ -136,14 +135,14 @@ private:
         }
     };
 
-    static const OcrTextObject* recognized(const Page* page)
+    /// What the ink of a page says, one line after the other
+    static QString says(const Page* page)
     {
-        for (const auto& object : page->objects) {
-            if (const auto* text = dynamic_cast<const OcrTextObject*>(object.get())) {
-                return text;
-            }
+        QStringList all;
+        for (const InkLine& line : page->inkText.linesOn(*page)) {
+            all += line.text();
         }
-        return nullptr;
+        return all.join(QLatin1Char('\n'));
     }
 
     // ===== Search =====
@@ -214,10 +213,10 @@ private:
 
     static void useReader(Ocr& ocr, bool broken = false)
     {
-        QMetaObject::invokeMethod(ocr.m_worker, [&] {
+        QMetaObject::invokeMethod(ocr.m_reader, [&] {
                                       auto reader = std::make_unique<Reader>();
                                       reader->broken = broken;
-                                      ocr.m_worker->setEngine(std::move(reader));
+                                      ocr.m_reader->setEngine(std::move(reader));
                                   },
                                   Qt::BlockingQueuedConnection);
     }
@@ -237,67 +236,32 @@ private:
         QObject::connect(&ocr, &Ocr::told, &app.state, [&](const QString& message) { told += message; });
 
         ocr.readPage();
-        check(QTest::qWaitFor([&] { return recognized(page) != nullptr; }), "read");
-        check(told.size() >= 2 && !doc->modified, "and said so, without changing the notebook");
-        check(!recognized(page)->visible, "not shown yet");
-        check(told.last().contains(QLatin1String("Show Recognized Text")), "but said where it is");
+        check(QTest::qWaitFor([&] { return says(page) == QLatin1String("word"); }), "read");
+        check(QTest::qWaitFor([&] { return told.size() >= 2; }) && !doc->modified, "and said so, without changing the notebook");
 
         // An engine that fails says so, and what was read before stays
         useReader(ocr, true);
+        page->activeLayer()->addStroke(ink(QStringLiteral("b")));
         for (const bool all : {false, true}) {
             told.clear();
             all ? ocr.readAll() : ocr.readPage();
-            check(QTest::qWaitFor([&] { return told.size() >= (all ? 3 : 2); })
-                      && told.last().contains(QLatin1String("broken")),
+            check(QTest::qWaitFor([&] { return std::any_of(told.cbegin(), told.cend(), [](const QString& t) { return t.contains(QLatin1String("broken")); }); }),
                   "a failure is told");
-            check(recognized(page) && page->ocrTextBlocks.size() == 1, "and takes nothing away");
+            check(page->inkText.lines.size() == 1, "and takes nothing away");
         }
         useReader(ocr);
-        ocr.setTextShown(true);
-        check(recognized(page)->visible && doc->ocrTextVisible() && doc->modified, "shown");
-        const QColor light = recognized(page)->backgroundColor;
-        doc->setDarkMode({true, false});
-        ocr.lookChanged();
-        const PaperLook look = PaperLook::of(*page, {true, false});
-        check(look.turned && recognized(page)->backgroundColor == light
-                  && static_cast<const TextBoxObject&>(recognized(page)->shown(look.turned)).backgroundColor != light,
-              "shown dark, stored light");
-        recognized(page)->shown(false);
-        page->backgroundColor = QColor(0x20, 0x20, 0x20);
-        doc->setDarkMode({});
-        ocr.lookChanged();
-        check(recognized(page)->backgroundColor != light, "also on dark paper in the light");
-        page->backgroundColor = Qt::white;
-        ocr.lookChanged();
-        check(recognized(page)->backgroundColor == light, "and light again");
-        page->backgroundType = Page::BackgroundType::Lines;
-        page->lineSpacing = 40;
-        ocr.setSnapped(!ocr.isSnapped());
-        const bool snapped = ocr.isSnapped();
-        check(recognized(page)->ocrSnapEnabled == snapped, "along the lines");
-        ocr.setSnapped(!snapped);
-        check(recognized(page)->ocrSnapEnabled == !snapped, "or not");
-        for (const bool scores : {false, true}) {
-            emit ocr.m_worker->confidenceSupported(scores);
-            ocr.setUnsureMarked(true);
-            check(ocr.isUnsureMarked() == scores && recognized(page)->showConfidence == scores,
-                  "marked if the engine knows how sure it is");
+
+        // What a person typed isn't read again
+        doc->clearModified();
+        Says typed{QStringLiteral("mine"), QStringLiteral("w"), 2};
+        for (VectorStroke& stroke : page->activeLayer()->strokes()) {
+            typed.writeTo(stroke);
         }
-
-        app.use(0);
-        check(!ocr.isTextShown(), "the other notebook has switches of its own");
-        app.use(1);
-        check(ocr.isTextShown() && app.doc() == doc, "and these are back");
-
-        ocr.lockAll();
-        check(recognized(page)->ocrLocked, "locked");
-        const QString id = recognized(page)->id;
+        ocr.readPage();
+        check(QTest::qWaitFor([&] { return says(page) == QLatin1String("mine"); }), "typed");
         ocr.readPage();
         told.clear();
-        check(QTest::qWaitFor([&] { return !told.isEmpty(); }) && recognized(page)->id == id
-                  && page->objects.size() == 1, "it stays when the page is read again");
-        app.view()->undo();
-        check(!recognized(page)->ocrLocked, "undone");
+        check(QTest::qWaitFor([&] { return !told.isEmpty(); }) && says(page) == QLatin1String("mine"), "it stays when the page is read again");
     }
 
     static void readingAlone()
@@ -312,13 +276,13 @@ private:
         page->activeLayer()->addStroke(ink(QStringLiteral("a")));
         emit app.view()->strokesChanged();
         QTest::qWait(60);
-        check(!recognized(page), "only if it is switched on");
+        check(says(page).isEmpty(), "only if it is switched on");
         ocr.setAutomatic(true);
         emit app.view()->strokesChanged();
-        check(QTest::qWaitFor([&] { return recognized(page) != nullptr; }), "when the pen rests");
+        check(QTest::qWaitFor([&] { return says(page) == QLatin1String("word"); }), "when the pen rests");
         page->activeLayer()->removeStroke(QStringLiteral("a"));
         emit app.view()->strokesChanged();
-        check(QTest::qWaitFor([&] { return !recognized(page); }), "what is erased is no text any more");
+        check(QTest::qWaitFor([&] { return page->inkText.lines.isEmpty(); }), "what is erased is no text any more");
         ocr.m_readSoon.setInterval(5000);
         emit app.view()->strokesChanged();
         check(ocr.m_readSoon.isActive(), "soon");
@@ -355,7 +319,7 @@ private:
                 int most = 0;
                 QElapsedTimer limit;
                 limit.start();
-                while (ocr.m_run.waiting && !limit.hasExpired(20000)) {
+                while (ocr.m_run.on && !limit.hasExpired(20000)) {
                     QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
                     most = std::max(most, edgeless ? int(doc->tileCount()) : int(doc->loadedPageCount()));
                 }
@@ -365,15 +329,14 @@ private:
             ocr.readAll();
             ocr.readAll();  // again: only this one counts
             const int most = finish();
-            check(!ocr.m_run.waiting && ocr.m_run.withText == kPages && ocr.m_run.read == kPages,
-                  qPrintable(QStringLiteral("%1 pages have text").arg(ocr.m_run.withText)));
+            check(!ocr.m_run.on && ocr.m_run.report.withText == kPages && ocr.m_run.report.read == kPages,
+                  qPrintable(QStringLiteral("%1 pages have text").arg(ocr.m_run.report.withText)));
             check(most <= 16, qPrintable(QStringLiteral("at most %1 pages in memory").arg(most)));
             check(!doc->modified, "reading is no change");
             int found = 0;
             for (int i = 0; i < kPages; ++i) {
                 const Page* page = edgeless ? doc->getTile(i, 0) : doc->page(i);
-                found += page && page->ocrTextBlocks.size() == 1
-                    && page->ocrTextBlocks.first().text == QLatin1String("word");
+                found += page && says(page) == QLatin1String("word");
             }
             check(found == kPages, qPrintable(QStringLiteral("%1 pages keep their text").arg(found)));
 
@@ -383,10 +346,10 @@ private:
             app.notebooks.closeDocument(doc);
             QElapsedTimer limit;
             limit.start();
-            while (ocr.m_run.waiting && !limit.hasExpired(20000)) {
+            while (ocr.m_run.on && !limit.hasExpired(20000)) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
             }
-            check(!ocr.m_run.waiting, "closing the notebook ends it");
+            check(!ocr.m_run.on, "closing the notebook ends it");
         }
     }
 

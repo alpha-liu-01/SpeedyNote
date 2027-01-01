@@ -247,7 +247,6 @@ inline const Declared<QString> language(QStringLiteral("languageOverride"), QStr
 
 // ----- Handwriting recognition -----
 inline const Declared<QString> ocrLanguage(QStringLiteral("ocrLanguage"));  // empty: the first there is
-inline const Declared<bool> ocrCjkGridMode(QStringLiteral("ocrCjkGridMode"), false);
 
 // ----- Notebooks -----
 inline const Declared<bool> autoSave(QStringLiteral("autosave/on"), true);

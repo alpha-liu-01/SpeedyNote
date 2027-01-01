@@ -18,7 +18,7 @@
 // CJK detection shared with PdfSearchEngine / DocumentViewport / OCR engines
 // so the "one PdfTextBox per CJK glyph" rule below stays consistent with the
 // space-joining heuristics used elsewhere.
-#include "../ocr/OcrTextBlock.h"
+#include "../ocr/CjkText.h"
 
 // ============================================================================
 // Construction / Destruction

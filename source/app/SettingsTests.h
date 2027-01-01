@@ -232,7 +232,7 @@ private:
                   && Settings::get(Option::useCustomAccentColor), "accent color");
         check(Settings::get(Option::language) == QLatin1String("de") && !Settings::get(Option::useSystemLanguage),
               "language");
-        check(Settings::get(Option::ocrLanguage) == QLatin1String("ja-JP") && Settings::get(Option::ocrCjkGridMode),
+        check(Settings::get(Option::ocrLanguage) == QLatin1String("ja-JP"),
               "handwriting recognition");
         check(Settings::get(Option::touchGestureMode) == int(TouchGestureMode::YAxisOnly), "touch");
         check(Settings::get(Option::palmRejection) && Settings::get(Option::palmRejectionDelayMs) == 250, "palm");
@@ -298,11 +298,11 @@ private:
         Settings::set(Option::pdfDarkMode, true);  // the default, but now chosen
         Settings::set(Option::pdfDarkMode, true);
         Settings::set(Option::pdfDarkMode, false);
-        Settings::set(Option::ocrCjkGridMode, true);
+        Settings::set(Option::useCustomAccentColor, true);
         check(dark == 2 && told.size() == 3, "told of each change once");
-        Settings::remove(Option::ocrCjkGridMode);
-        Settings::remove(Option::ocrCjkGridMode);
-        check(told.size() == 4 && !Settings::get(Option::ocrCjkGridMode), "and of a removal");
+        Settings::remove(Option::useCustomAccentColor);
+        Settings::remove(Option::useCustomAccentColor);
+        check(told.size() == 4 && !Settings::get(Option::useCustomAccentColor), "and of a removal");
     }
 
     static void together()
@@ -403,7 +403,6 @@ private:
         check(choice.widthIndex(Kit::WholeEraser) == 2 && choice.width(Kit::PartialEraser).width == 15, "eraser picked");
         check(tools().eraserMode() == EraserMode::Lasso, "1 was the lasso");
         check(tools().highlightStyle() == HighlightStyle::Cover && !tools().highlightOnRelease(), "0 was off");
-        check(tools().highlighterMode() == HighlighterMode::Ocr, "text from OCR");
 
         tools().load();
         check(tools().eraserMode() == EraserMode::Lasso && tools().widths(Kit::WholeEraser)[0].width == 6.5,
@@ -574,8 +573,7 @@ private:
         check(left.eraserMode() == EraserMode::Partial && right.eraserMode() == EraserMode::Partial, "one eraser mode");
         check(left.eraserSize() == 8 && right.eraserSize() == 15, "with the size of that eraser");
         tools().setHighlightOnRelease(false);
-        tools().setHighlighterMode(HighlighterMode::Ocr);
-        check(!left.highlightOnRelease() && right.highlighterMode() == HighlighterMode::Ocr, "one highlighter");
+        check(!left.highlightOnRelease() && !right.highlightOnRelease(), "one highlighter");
         check(apart.penColor() == plain && apart.eraserMode() == EraserMode::Normal, "a view that doesn't follow");
     }
 

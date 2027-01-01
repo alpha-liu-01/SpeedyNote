@@ -2,7 +2,7 @@
 
 #include "../OcrLineGrouper.h"
 #include "../OcrStrokeRasterizer.h"
-#include "../OcrTextBlock.h" // isCjkLikeChar
+#include "../CjkText.h" // isCjkLikeChar
 
 #include <QLocale>
 #include <QSet>

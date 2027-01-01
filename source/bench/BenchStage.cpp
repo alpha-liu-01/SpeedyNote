@@ -4,6 +4,8 @@
 
 #include "BenchStage.h"
 
+#include "BenchReader.h"
+
 #include "../core/DocumentViewport.h"
 #include "../viewport/TestCanvas.h"
 
@@ -19,6 +21,7 @@
 #include "../quick/CanvasItem.h"
 #include "../quick/QuickFrames.h"
 #include "../quick/QuickWindow.h"
+#include "../app/Ocr.h"
 #include "../quick/ui/AppWindow.h"
 #include "../quick/ui/LibraryModel.h"
 #include "../quick/ui/Talk.h"
@@ -31,6 +34,7 @@
 
 #include <QPainter>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickImageProvider>
@@ -154,6 +158,16 @@ public:
         if (m_app.start()) {
             m_app.newNotebook(false);
         }
+        if (BenchReader::costMs() > 0) {
+            // The whole notebook is read meanwhile, over and over
+            m_read.callOnTimeout([this] {
+                Ocr* const ocr = m_app.findChild<Ocr*>();
+                if (ocr && ocr->isAvailable() && ocr->progress() < 0) {
+                    ocr->readAll();
+                }
+            });
+            m_read.start(200);
+        }
     }
 
     bool isGood() const { return m_app.root() && m_app.tab() >= 0; }
@@ -166,7 +180,14 @@ public:
         m_app.window().showFullScreen();
         waitFor(window());
     }
-    void hide() override { m_app.window().hide(); }
+    void hide() override
+    {
+        if (BenchReader::costMs() > 0) {
+            const Ocr* ocr = m_app.findChild<Ocr*>();
+            printf("BenchStage: %d lines read beside, %.0f %% of the notebook\n", int(BenchReader::lines), ocr ? ocr->progress() * 100 : -1);
+        }
+        m_app.window().hide();
+    }
     DocumentViewport* split() override
     {
         DocumentViewport* const first = m_app.state().view();
@@ -284,6 +305,7 @@ private:
 
     QTemporaryDir m_folder;
     AppWindow m_app;
+    QTimer m_read;
 };
 
 #endif

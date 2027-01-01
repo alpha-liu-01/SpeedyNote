@@ -3,6 +3,11 @@
 > Part of the [2.0 rework docs](README.md). The engine overview is in
 > [01_OVERVIEW.md §6](01_OVERVIEW.md#6-ocr-the-root-of-complaint-3).
 > This workstream is **independent** of the rendering and UI work and can run in parallel.
+>
+> **State, January 2027:** a small network finds the lines (`ocr/InkLines`), on pages and across the tiles of a canvas
+> (`ocr/InkReader`). The ink knows its text: it can be selected, copied, searched and corrected where it was written, there
+> are no text boxes for it any more, and grid mode is gone. What is saved is in [FORMAT_V4.md](../FORMAT_V4.md#recognized-handwriting).
+> What follows describes how it was before. Next: one engine on every system.
 
 ---
 

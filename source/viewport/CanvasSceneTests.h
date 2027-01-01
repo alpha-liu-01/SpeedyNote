@@ -285,7 +285,7 @@ private:
 
         void documentChanged(const DocumentChange&) override {}
         void historyChanged() override {}
-        void recognizedTextChanged(int) override {}
+        void inkTextChanged(int) override {}
         void indexRead() override {}
         void finishEditing() override {}
         void objectGoingAway(const QString&) override {}
@@ -492,8 +492,10 @@ private:
         const QString path = dir.filePath(QStringLiteral("adopt.snb"));
         auto doc = strokedDoc(4);
         doc->page(1)->activeLayer()->strokes()[0].id = QStringLiteral("one");  // or loading makes one up
-        doc->page(1)->ocrTextBlocks.append(OcrTextBlock());
-        doc->page(1)->suppressedStrokeIds.insert(QStringLiteral("quiet"));
+        InkLine line;
+        line.words = {InkWord{QStringLiteral("quiet"), 0, 50}};
+        doc->page(1)->inkText.lines = {line};
+        doc->page(1)->inkText.engine = QStringLiteral("1 test");
         doc->markPageDirty(1);
         check(doc->savePageOcr(doc->pageUuidAt(1), doc->page(1)) == false, "no bundle, no sidecar");
         check(doc->saveBundle(path), "bundle saved");
@@ -511,8 +513,8 @@ private:
         check(doc->adopt(request, ContainerFile::read(request)) == Adoption::Loaded
                   && doc->isPageLoaded(1) && !doc->pageNeedsFile(1), "a page is adopted");
         const QJsonObject adopted = doc->page(1)->toJson();
-        check(doc->page(1)->suppressedStrokeIds.contains(QStringLiteral("quiet")),
-              "with its OCR sidecar");
+        check(doc->page(1)->inkText.lines == QVector<InkLine>{line},
+              "with what its ink says");
         evictAll();
         const QJsonObject loaded = doc->page(1)->toJson();
         for (const QString& key : loaded.keys()) {

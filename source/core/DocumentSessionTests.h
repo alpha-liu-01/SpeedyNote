@@ -15,9 +15,7 @@
 #include "Page.h"
 #include "../app/Ocr.h"
 #include "../layers/VectorLayer.h"
-#include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
-#include "../ocr/OcrWorker.h"
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
 #include "../viewport/tools/TextBoxController.h"
@@ -60,7 +58,7 @@ public:
             {"both views follow the list of pages", testPageListInBoth},
             {"the page one looks at stays in place while others come and go", testPlaceStays},
             {"every change is reported, with its place and origin", testReports},
-            {"text recognition is told pages, not numbers", testOcrDirty},
+            {"what is to be read are pages, not numbers", testOcrDirty},
             {"the paper of all pages: saved, and unloaded again", testPaperPages},
             {"the paper of a canvas: tiles that aren't loaded too", testPaperTiles},
             {"the paper in parts, while pages come and go", testPaperInParts},
@@ -1017,10 +1015,11 @@ private:
         t.a->scrollToPage(2);
         draw(*t.a, {100, 100}, {300, 100}, 2);
         t.doc->movePage(2, 0);
-        check(t.session().takeOcrDirtyPages() == std::set<int>{0}, "where the page is now");
-        check(t.session().takeOcrDirtyPages().empty(), "once");
+        const QStringList page{t.doc->pageUuidAt(0)};
+        check(t.session().takePagesToRead() == page, "where the page is now");
+        check(t.session().takePagesToRead().isEmpty(), "once");
         t.b->undo();
-        check(t.session().takeOcrDirtyPages() == std::set<int>{0}, "undo changes the text too");
+        check(t.session().takePagesToRead() == page, "undo changes the text too");
         return true;
     }
 

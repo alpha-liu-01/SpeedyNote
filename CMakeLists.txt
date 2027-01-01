@@ -1138,16 +1138,22 @@ set(OBJECT_SOURCES
     source/objects/ImageObject.cpp
     source/objects/LinkObject.cpp
     source/objects/TextBoxObject.cpp
-    source/objects/OcrTextObject.cpp
     source/objects/UnknownObject.cpp
 )
 
-# OCR engine abstraction and worker
+# Reading the handwriting: the lines, the engines, and what the ink says
 set(OCR_SOURCES
     source/ocr/OcrEngine.cpp
-    source/ocr/OcrWorker.cpp
     source/ocr/InkLineFinder.cpp
     source/ocr/InkLines.cpp
+    source/ocr/InkCorrection.cpp
+    source/ocr/InkOnCanvas.cpp
+    source/ocr/InkPieces.cpp
+    source/ocr/InkReader.cpp
+    source/ocr/NotebookText.cpp
+    source/ocr/InkText.cpp
+    source/ocr/InkWords.cpp
+    source/ocr/OldRecognizedText.cpp
 )
 # It has to calculate the same on every processor, so nothing may be reordered or fused.
 # And fast in debug builds too: it is a few hundred million multiplications for a full page
@@ -1214,6 +1220,7 @@ set(PDF_SOURCES
     source/pdf/PdfSearchEngine.cpp
     source/pdf/MuPdfExporter.cpp
     source/pdf/MuPdfCanvasExport.cpp
+    source/pdf/InkTextPdf.cpp
     source/pdf/CanvasSheets.cpp
     source/pdf/PdfStreams.cpp
     source/pdf/ObjectPdf.cpp
@@ -1288,6 +1295,7 @@ if(NOT ANDROID AND NOT IOS AND NOT OHOS)
         source/cli/CliPlaces.cpp
         source/cli/CliPlaces.h
         source/cli/CliSync.cpp
+        source/cli/CliText.cpp
         source/cli/CliSignal.cpp
     )
 endif()
@@ -1879,6 +1887,8 @@ if(SN_QUICK)
         source/quick/ui/QuickCards.h
         source/quick/ui/NoteText.cpp
         source/quick/ui/NoteText.h
+        source/quick/ui/QuickInk.cpp
+        source/quick/ui/QuickInk.h
         source/quick/ui/QuickWords.cpp
         source/quick/ui/QuickWords.h
         source/quick/ui/ShadowItem.cpp

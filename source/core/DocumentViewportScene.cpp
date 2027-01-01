@@ -657,8 +657,14 @@ void DocumentViewport::addSearchMatchOverlays(OverlayList& out, int pageIndex) c
             pageRect = QRectF(r.x() * PDF_TO_PAGE_SCALE, r.y() * PDF_TO_PAGE_SCALE,
                               r.width() * PDF_TO_PAGE_SCALE, r.height() * PDF_TO_PAGE_SCALE);
         } else {
-            // OcrText: already in page coords (96 DPI)
+            // Already in page coords (96 DPI)
             pageRect = match.boundingRect;
+        }
+        if (!match.bands.isEmpty()) {
+            for (const QPolygonF& band : match.bands) {
+                out << Overlay::polygon(band, Qt::NoPen, fillColor);
+            }
+            continue;
         }
         out << Overlay::rect(pageRect, Qt::NoPen, fillColor);
     }
@@ -676,6 +682,13 @@ void DocumentViewport::addSearchMatchOverlaysEdgeless(OverlayList& out) const
         const QColor fillColor = (i == m_currentSearchMatchIndex)
             ? m_searchHighlightCurrent
             : m_searchHighlightOther;
+
+        for (const QPolygonF& band : match.bands) {
+            out << Overlay::polygon(band.translated(QPointF(match.tileX, match.tileY) * tileSize), Qt::NoPen, fillColor);
+        }
+        if (!match.bands.isEmpty()) {
+            continue;
+        }
 
         // Tile-local rect to document coordinates
         const QRectF docRect(

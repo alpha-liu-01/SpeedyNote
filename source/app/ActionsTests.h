@@ -407,23 +407,23 @@ private:
         const Defaults defaults;
         Window window;
         bool shown = false;
-        window.app.provide(QStringLiteral("ocr.show_text"), [&] { shown = !shown; }, [&] { return shown; });
-        window.addAction(shortcuts().action(QStringLiteral("ocr.show_text")));
-        window.type(Qt::Key_F6);
+        window.app.provide(QStringLiteral("ocr.auto_ocr"), [&] { shown = !shown; }, [&] { return shown; });
+        window.addAction(shortcuts().action(QStringLiteral("ocr.auto_ocr")));
+        window.type(Qt::Key_F5, Qt::ControlModifier);
         check(shown, "pressed: on");
-        window.type(Qt::Key_F6);
+        window.type(Qt::Key_F5, Qt::ControlModifier);
         check(!shown, "pressed: off");
-        shortcuts().setHow(QStringLiteral("ocr.show_text"), How::Hold);
-        window.down(Qt::Key_F6);
+        shortcuts().setHow(QStringLiteral("ocr.auto_ocr"), How::Hold);
+        window.down(Qt::Key_F5, Qt::ControlModifier);
         check(shown, "held: on");
-        window.up(Qt::Key_F6);
+        window.up(Qt::Key_F5, Qt::ControlModifier);
         check(!shown, "released: off");
         shown = true;
-        window.down(Qt::Key_F6);
+        window.down(Qt::Key_F5, Qt::ControlModifier);
         const bool during = shown;
-        window.up(Qt::Key_F6);
+        window.up(Qt::Key_F5, Qt::ControlModifier);
         check(during && shown, "on before, on after");
-        check(!Actions::instance().allows(QStringLiteral("ocr.show_text"), How::Switch), "it is a switch already");
+        check(!Actions::instance().allows(QStringLiteral("ocr.auto_ocr"), How::Switch), "it is a switch already");
     }
 
     static void highlighterStyle()
@@ -442,8 +442,6 @@ private:
                   && !tools.highlightOnRelease(), "all as before");
         window.type(Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
         check(window.tool() == ToolType::Highlighter && !tools.highlightOnRelease(), "only selecting");
-        window.type(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
-        check(tools.highlighterMode() == HighlighterMode::Ocr, "text from OCR");
     }
 
     static void mouseButtons()

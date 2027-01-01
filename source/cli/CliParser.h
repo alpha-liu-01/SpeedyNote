@@ -42,6 +42,7 @@ enum class Command {
     ExportSnbx,     ///< Export notebooks to SNBX packages
     Import,         ///< Import SNBX packages
     History,        ///< List or restore earlier versions of a notebook
+    Text,           ///< Print what the handwriting in a notebook says
     Sync            ///< Merge conflict files, and sync with a WebDAV server
 };
 

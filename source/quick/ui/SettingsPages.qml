@@ -52,8 +52,7 @@ QtObject {
             { name: "", rows: [
                 { kind: "one", key: "app/language", name: qsTr("Language of the app"), note: qsTr("After the next start."), words: "language system english translation" } ] },
             { name: qsTr("Handwriting"), rows: [
-                { kind: "one", key: "app/handwriting", name: qsTr("Language of the handwriting"), note: Options.handwritingHint() || qsTr("A notebook can have another one."), words: "ocr recognition language" },
-                { kind: "switch", key: "ocrCjkGridMode", name: qsTr("One character in each square"), note: qsTr("For Chinese, Japanese and Korean on paper with a grid, if the text snaps to it."), words: "ocr cjk grid cells" } ] } ] },
+                { kind: "one", key: "app/handwriting", name: qsTr("Language of the handwriting"), note: Options.handwritingHint() || qsTr("A notebook can have another one."), words: "ocr recognition language" } ] } ] },
         { id: "paper", icon: "paper", name: qsTr("New notebooks"), about: qsTr("Page size, lines, colours"), groups: [
             { name: "", rows: [
                 { kind: "paper", words: "page background" } ] },

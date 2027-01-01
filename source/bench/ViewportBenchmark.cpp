@@ -4,6 +4,8 @@
 
 #include "ViewportBenchmark.h"
 
+#include "BenchReader.h"
+
 #include "BenchStage.h"
 #include "ScreenWatch.h"
 #include "SyntheticInk.h"
@@ -1710,6 +1712,7 @@ QString buildPanNotebook(const QString& root, const QString& kind)
             }
         }
     }
+    doc->ocrAutoRecognize = BenchReader::costMs() > 0;
     return doc->saveBundle(bundle) ? bundle : QString();
 }
 

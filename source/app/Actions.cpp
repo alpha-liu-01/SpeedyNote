@@ -23,7 +23,7 @@ bool isWindowSwitch(const QString& id)
     static const QSet<QString> ids = {
         QStringLiteral("view.fullscreen"),   QStringLiteral("view.debug_overlay"), QStringLiteral("view.perf_hud"),
         QStringLiteral("view.left_sidebar"),
-        QStringLiteral("ocr.auto_ocr"),      QStringLiteral("ocr.show_text"),      QStringLiteral("ocr.snap_grid"),
+        QStringLiteral("ocr.auto_ocr"),
     };
     return ids.contains(id);
 }
@@ -107,9 +107,7 @@ Actions::Actions()
     for (const QString& id : shortcuts->allActionIds()) {
         connectShortcut(id);
     }
-    for (const char* id : {"ocr.auto_ocr", "ocr.show_text", "ocr.snap_grid"}) {
-        shortcuts->action(QLatin1String(id))->setCheckable(true);
-    }
+    shortcuts->action(QStringLiteral("ocr.auto_ocr"))->setCheckable(true);
     connect(&PlatformServices::instance(), &PlatformServices::penTapped, this, &Actions::penTapped);
     connect(shortcuts, &ShortcutManager::shortcutChanged, this, [this](const QString& id) {
         endHold();
@@ -460,8 +458,6 @@ void Actions::refresh()
 
     if (const Document* notebook = m_app ? m_app->notebook() : nullptr) {
         shortcuts->action(QStringLiteral("ocr.auto_ocr"))->setChecked(notebook->ocrAutoRecognize);
-        shortcuts->action(QStringLiteral("ocr.show_text"))->setChecked(notebook->ocrTextVisible());
-        shortcuts->action(QStringLiteral("ocr.snap_grid"))->setChecked(notebook->ocrSnapToBackground);
     }
 
 #ifdef Q_OS_MACOS
@@ -661,13 +657,6 @@ void Actions::addAll()
     addStyle("highlighter.style_cover", HighlightStyle::Cover);
     addStyle("highlighter.style_underline", HighlightStyle::Underline);
     addStyle("highlighter.style_dotted", HighlightStyle::DottedUnderline);
-    m_actions[QStringLiteral("highlighter.toggle_source")].run = [](AppState& app) {
-        app.pickTool(ToolType::Highlighter);
-        ToolState& tools = ToolState::instance();
-        tools.setHighlighterMode(tools.highlighterMode() == HighlighterMode::Pdf ? HighlighterMode::Ocr
-                                                                                 : HighlighterMode::Pdf);
-    };
-
     // ----- Objects: also pick the tool -----
     // With what the button does too: the next click puts one there
     const auto addInsert = [this](const char* id, View::ObjectInsertMode mode) {

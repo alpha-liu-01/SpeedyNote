@@ -609,34 +609,61 @@ bool Document::mayLeaveMemory(const QString& key, bool dirty)
 // Recognized text
 // ============================================================================
 
-bool Document::saveOcr(const QString& key, const Page* page)
+bool Document::saveOcr(const QString& key, const InkText& text)
 {
-    if (m_saving) {
-        m_ocrToSave.insert(key);  // the same file may be on its way there
-        return true;
-    }
     ++m_bundleWrites;  // whatever is being read may be outdated
-    if (m_bundlePath.isEmpty() || !page || !BundleSave::finish(m_bundlePath)) {
+    if (m_bundlePath.isEmpty() || !BundleSave::finish(m_bundlePath)) {
         return false;
     }
     const QString file = stemOf(key) + QStringLiteral(".ocr.json");
-    const PageSnapshot snapshot = PageSnapshot::ofPage(*page);
-    if (!snapshot.hasOcr()) {
+    if (text.isEmpty()) {
         QFile::remove(m_bundlePath + QLatin1Char('/') + file);
         return true;
     }
-    return writeBundleFile(file, snapshot.ocrToData());
+    return writeBundleFile(file, text.toData());
 }
 
 bool Document::savePageOcr(const QString& uuid, const Page* page)
 {
-    return saveOcr(uuid, page);
+    if (!page) {
+        return false;
+    }
+    if (page->saysFromSidecar) {
+        markPageDirty(pageIndexByUuid(uuid));  // or what is only in there would be lost
+        return true;
+    }
+    return savePageOcr(uuid, page->inkText);
+}
+
+bool Document::savePageOcr(const QString& uuid, const InkText& text)
+{
+    if (m_saving) {
+        m_ocrToSave.insert(uuid, text);  // the same file may be on its way there
+        return true;
+    }
+    return saveOcr(uuid, text);
 }
 
 bool Document::saveTileOcr(TileCoord coord)
 {
     const auto it = m_tiles.find(coord);
-    return it != m_tiles.end() && saveOcr(tileKey(coord), it->second.get());
+    if (it == m_tiles.end()) {
+        return false;
+    }
+    if (it->second->saysFromSidecar) {
+        markTileDirty(coord);
+        return true;
+    }
+    return saveTileOcr(coord, it->second->inkText);
+}
+
+bool Document::saveTileOcr(TileCoord coord, const InkText& text)
+{
+    if (m_saving) {
+        m_ocrToSave.insert(tileKey(coord), text);
+        return true;
+    }
+    return saveOcr(tileKey(coord), text);
 }
 
 // ============================================================================
@@ -882,13 +909,11 @@ bool Document::finishSaving()
     const std::shared_ptr<Saving> saving = std::exchange(m_saving, nullptr);
     m_savingDone = {};
     const bool saved = completeSave(*saving);
-    const QSet<QString> ocr = std::exchange(m_ocrToSave, {});
-    for (const QString& key : ocr) {
+    const QHash<QString, InkText> texts = std::exchange(m_ocrToSave, {});
+    for (auto it = texts.cbegin(); it != texts.cend(); ++it) {
         TileCoord coord;
-        if (isEdgeless() && coordOfKey(key, coord)) {
-            saveTileOcr(coord);
-        } else if (const auto it = m_loadedPages.find(key); it != m_loadedPages.end()) {
-            savePageOcr(key, it->second.get());
+        if (isEdgeless() ? coordOfKey(it.key(), coord) && (isTileLoaded(coord) || tileExistsOnDisk(coord)) : pageIndexByUuid(it.key()) >= 0) {
+            saveOcr(it.key(), it.value());
         }
     }
     return saved;

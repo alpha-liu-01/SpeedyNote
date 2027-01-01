@@ -15,6 +15,7 @@
 #include "LibraryModel.h"
 #include "NotebookOptions.h"
 #include "PagesModel.h"
+#include "QuickInk.h"
 #include "Pane.h"
 #include "PdfsModel.h"
 #include "QuickCards.h"
@@ -36,7 +37,6 @@
 #include "../../core/NotebookLibrary.h"
 #include "../../core/ShortcutManager.h"
 #include "../../library/PlaceNames.h"
-#include "../../objects/OcrTextObject.h"
 #include "../../app/DebugText.h"
 
 #include <QFileInfo>
@@ -314,12 +314,7 @@ void AppWindow::followOcr()
                                  : tr("%n page(s) could not be read: %1", nullptr, report.failed).arg(report.failure);
             text = text.isEmpty() ? failed : failed + QLatin1Char(' ') + text;
         }
-        if (report.hidden) {
-            m_talk->offer(text + QLatin1Char(' ') + tr("Search finds it."), tr("Show text"),
-                          [this, in = report.notebook] { m_ocr->setTextShown(true, in); });
-        } else {
-            m_talk->say(text);
-        }
+        m_talk->say(text);
     });
 }
 
@@ -482,25 +477,23 @@ void AppWindow::provideNotebookActions()
             }
         });
     }
-    name("ocr.lock", tr("Lock This Text"), tr("OCR"));
-    provide("ocr.lock", [this] {
-        m_ocr->toggleLock();
+    // ----- Words that are selected -----
+    name("edit.find_selected", tr("Search for the Selected Words"), tr("Edit"));
+    provide("edit.find_selected", [this] {
+        if (const QString words = view()->selectedText().simplified(); !words.isEmpty()) {
+            m_find->setText(words.left(200));
+            find();
+        }
+    });
+    name("ink.correct", tr("Correct What the Handwriting Says"), tr("OCR"));
+    provide("ink.correct", [this] { m_ink->correct(); });
+    name("ink.select", tr("Select the Ink of the Words"), tr("OCR"));
+    provide("ink.select", [this] {
+        if (!isReadOnly() && view()->selectedInk() && !view()->selectInkStrokes()) {
+            m_talk->say(tr("This ink is on another layer."));
+        }
         updateSelection();
     });
-    name("ocr.make_text_box", tr("Turn Into a Text Box"), tr("OCR"));
-    const auto makeTextBox = [this](InsertedObject* object, bool write) {
-        auto* text = dynamic_cast<OcrTextObject*>(object);
-        if (text && !isReadOnly() && view()->convertOcrTextToTextBox(text, write)) {
-            m_pages->sayDone(tr("Now it is a text box. Its handwriting won't be read again."));
-        }
-    };
-    provide("ocr.make_text_box", [this, makeTextBox] {
-        const auto& selected = view()->selectedObjects();
-        makeTextBox(selected.size() == 1 ? selected.first() : nullptr, false);
-    });
-    // A double click on it: to change what was read
-    m_app->follow(&DocumentViewport::convertOcrTextRequested, this,
-                  [makeTextBox](InsertedObject* object) { makeTextBox(object, true); });
 
     // ----- Handwriting -----
     const auto canRead = [this] {
@@ -514,11 +507,6 @@ void AppWindow::provideNotebookActions()
     const auto canSet = [this] { return m_app->hasNotebook() && !m_app->isReadOnly(); };
     provide("ocr.auto_ocr", [this, canSet] { if (canSet()) m_ocr->setAutomatic(!m_ocr->isAutomatic()); },
             [this] { return m_ocr->isAutomatic(); });
-    provide("ocr.show_text", [this] { m_ocr->setTextShown(!m_ocr->isTextShown()); }, [this] { return m_ocr->isTextShown(); });
-    provide("ocr.snap_grid", [this, canSet] { if (canSet()) m_ocr->setSnapped(!m_ocr->isSnapped()); },
-            [this] { return m_ocr->isSnapped(); });
-    name("ocr.lock_all", tr("Lock Recognized Text"), tr("OCR"));
-    provide("ocr.lock_all", [this, canSet] { if (canSet()) m_ocr->lockAll(); });
 }
 
 QString AppWindow::debugText()

@@ -1048,14 +1048,6 @@ private:
                                int affinity = -1)
     {
         InsertedObject* raw = object.get();
-        if (auto* ocr = dynamic_cast<OcrTextObject*>(raw)) {
-            for (auto& word : ocr->wordSegments) {
-                word.boundingRect.translate(at - raw->position);
-                for (QRectF& r : word.charBoundingBoxes) {
-                    r.translate(at - raw->position);
-                }
-            }
-        }
         raw->position = at;
         raw->setLayerAffinity(affinity);
         page->addObject(std::move(object));
@@ -2340,10 +2332,6 @@ private:
             content.changeOverlays = onlyObjects;
             const QImage before = gpuFrame(canvas, content, *s.view);
             const qint64 made = renderer.picturesMadeInFrames();
-            // Recognized text has its words at places of their own on the page
-            const auto ocr = std::count_if(objects.cbegin(), objects.cend(), [](const auto* o) {
-                return o->type() == QLatin1String("ocr_text");
-            });
             const auto lift = [&](const QPointF& by) {
                 tool.m_selectedObjects = objects;
                 for (InsertedObject* object : std::as_const(objects)) {
@@ -2376,7 +2364,7 @@ private:
             check(dragged != inHand && near(dragged, down, 1),
                   QStringLiteral("%1: put down, they stay where they were shown")
                       .arg(QLatin1String(name)));
-            check(renderer.picturesMadeInFrames() <= made + ocr,
+            check(renderer.picturesMadeInFrames() == made,
                   QStringLiteral("%1: with the same pictures").arg(QLatin1String(name)));
             renderer.releaseResources();
         }

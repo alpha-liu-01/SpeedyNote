@@ -27,7 +27,6 @@
 #include "../../layers/VectorLayer.h"
 #include "../../objects/ImageObject.h"
 #include "../../objects/LinkObject.h"
-#include "../../objects/OcrTextObject.h"
 #include "../../objects/TextBoxObject.h"
 
 #include <QBuffer>
@@ -354,15 +353,6 @@ void ObjectSelectController::press(const PointerEvent& pe)
             }
             m_host.startInlineTextEdit(
                 static_cast<TextBoxObject*>(hitObject), false);
-            return;
-        }
-        if (t == QLatin1String("ocr_text")) {
-            cancelObjectPointerGesture();
-            if (!m_selectedObjects.contains(hitObject)) {
-                deselectAllObjects();
-                selectObject(hitObject, false);
-            }
-            m_host.requestOcrConversion(hitObject);
             return;
         }
     }
@@ -2477,89 +2467,10 @@ void ObjectSelectController::deleteSelectedObjects()
         }
     }
 
-    // Separate OcrTextObjects (derived cache — no undo) from regular objects
-    QVector<InsertedObject*> regularObjects;
-    QVector<InsertedObject*> ocrObjects;
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        if (obj->type() == QStringLiteral("ocr_text"))
-            ocrObjects.append(obj);
-        else
-            regularObjects.append(obj);
-    }
-    
-    // Handle OcrTextObject deletion (no undo, update suppressedStrokeIds)
-    int ocrDeletedCount = 0;
-    for (InsertedObject* obj : ocrObjects) {
-        auto* ocrObj = static_cast<OcrTextObject*>(obj);
-        
-        auto deleteOcrFromPage = [&](Page* page, const QString& pageId,
-                                     int pageIndex, Document::TileCoord tileCoord) {
-            if (!page || !page->objectById(ocrObj->id))
-                return false;
-            
-            for (const auto& sid : ocrObj->sourceStrokeIds)
-                page->suppressedStrokeIds.insert(sid);
-            
-            // Remove matching OcrTextBlock
-            bool removedBlock = false;
-            for (int b = page->ocrTextBlocks.size() - 1; b >= 0; --b) {
-                if (page->ocrTextBlocks[b].id == ocrObj->id) {
-                    // A block with no strokes cannot be kept out by stroke
-                    // suppression, so remember it by fingerprint instead.
-                    if (ocrObj->sourceStrokeIds.isEmpty()) {
-                        page->dismissedOcrBlockKeys.insert(
-                            ocrBlockDismissalKey(page->ocrTextBlocks[b]));
-                    }
-                    page->ocrTextBlocks.removeAt(b);
-                    removedBlock = true;
-                    break;
-                }
-            }
-
-            // Keep the Highlighter's OCR cache in sync for this page/tile.
-            if (removedBlock) {
-                m_host.invalidateOcrBlockCache(pageIndex);
-            }
-            
-            m_services.removeObject(page, ocrObj->id);
-            
-            if (document()->isEdgeless()) {
-                document()->markTileDirty(tileCoord);
-                document()->saveTileOcr(tileCoord);
-            } else {
-                document()->markPageDirty(pageIndex);
-                document()->savePageOcr(pageId, page);
-            }
-            ocrDeletedCount++;
-            return true;
-        };
-        
-        if (document()->isEdgeless()) {
-            for (const auto& coord : document()->allLoadedTileCoords()) {
-                Page* tile = document()->getTile(coord.first, coord.second);
-                if (tile && deleteOcrFromPage(tile, tile->uuid, -1, coord))
-                    break;
-            }
-        } else {
-            Page* currentPage = document()->page(m_services.currentPage());
-            if (currentPage && deleteOcrFromPage(currentPage, currentPage->uuid,
-                                                  m_services.currentPage(), {})) {
-                // found on current page
-            } else {
-                for (int i : document()->loadedPageIndices()) {
-                    Page* page = document()->page(i);
-                    if (page && deleteOcrFromPage(page, page->uuid, i, {}))
-                        break;
-                }
-            }
-        }
-    }
-    
     // The notes go with the links they belong to. Afterwards: undoing brings them back,
     // so what is in them is read when the link is taken away.
     QStringList notes;
-    for (InsertedObject* obj : regularObjects) {
+    for (InsertedObject* obj : m_selectedObjects) {
         if (const auto* link = dynamic_cast<LinkObject*>(obj)) {
             for (const LinkSlot& slot : link->linkSlots) {
                 if (slot.type == LinkSlot::Type::Markdown && !slot.markdownNoteId.isEmpty()) {
@@ -2575,7 +2486,7 @@ void ObjectSelectController::deleteSelectedObjects()
 
     if (document()->isEdgeless()) {
         // ========== EDGELESS MODE ==========
-        for (InsertedObject* obj : regularObjects) {
+        for (InsertedObject* obj : m_selectedObjects) {
             if (!obj) continue;
             
             bool found = false;
@@ -2597,7 +2508,7 @@ void ObjectSelectController::deleteSelectedObjects()
         // ========== PAGED MODE ==========
         Page* currentPage = document()->page(m_services.currentPage());
         if (currentPage) {
-            for (InsertedObject* obj : regularObjects) {
+            for (InsertedObject* obj : m_selectedObjects) {
                 if (!obj) continue;
                 
                 if (currentPage->objectById(obj->id)) {
@@ -2633,7 +2544,7 @@ void ObjectSelectController::deleteSelectedObjects()
     m_services.notify(ViewportEvent::ObjectSelectionChanged);
     
     // Emit modification signal
-    if (deletedCount > 0 || ocrDeletedCount > 0) {
+    if (deletedCount > 0) {
         m_services.notify(ViewportEvent::DocumentModified);
         m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);  // M.7.3: Refresh sidebar
     }
@@ -2641,7 +2552,7 @@ void ObjectSelectController::deleteSelectedObjects()
     m_services.requestRepaint();
     
     #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "deleteSelectedObjects: Deleted" << deletedCount << "regular +" << ocrDeletedCount << "OCR objects";
+    qDebug() << "deleteSelectedObjects: Deleted" << deletedCount << "objects";
     #endif
 }
 
@@ -2663,7 +2574,6 @@ void ObjectSelectController::copySelectedObjects()
     // Serialize each selected object to JSON
     for (InsertedObject* obj : m_selectedObjects) {
         if (!obj) continue;
-        if (obj->type() == QStringLiteral("ocr_text")) continue;
         // A link object is not meaningful at a second location: its slots point
         // at places, and a duplicated markdown note would be one file under two
         // annotations. Its copyable content is its text, which Copy reaches
@@ -3008,128 +2918,6 @@ void ObjectSelectController::pasteObjects(bool inMiddle)
     #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "pasteObjects: Pasted" << pastedObjects.size() << "objects from internal clipboard";
     #endif
-}
-
-bool ObjectSelectController::convertOcrTextToTextBox(OcrTextObject* ocr,
-                                               bool startEditing)
-{
-    if (!ocr || !document())
-        return false;
-
-    int pageIndex = -1;
-    Document::TileCoord tileCoord = {0, 0};
-    Page* container = m_host.locateObjectContainer(ocr->id, pageIndex, tileCoord);
-    if (!container)
-        return false;
-
-    if (m_host.inlineEditActive())
-        m_host.commitInlineTextEdit();
-
-    // Build the replacement first: a paged conversion whose reflowed height
-    // does not fit must leave the OCR block and its sidecar untouched.
-    TextBoxObject textBox;
-    textBox.id = NewId::make();
-    textBox.position = ocr->position;
-    textBox.rotation = ocr->rotation;
-    textBox.setLayerAffinity(ocr->getLayerAffinity());
-    // Conversion replaces the block in place, so it keeps the stacking the user
-    // already sees. Promoting it to the top would reorder it against unrelated
-    // neighbours on every convert.
-    textBox.zOrder = ocr->zOrder;
-    textBox.visible = true;
-    textBox.text = ocr->text;
-    textBox.fontFamily = ocr->fontFamily;
-    textBox.fontColor = ocr->fontColor;
-    textBox.backgroundColor = ocr->backgroundColor;
-    textBox.alignment = ocr->alignment;
-    textBox.showBorder = ocr->showBorder;
-    textBox.fontSize = ocr->estimateBaseFontSize();
-    textBox.textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
-
-    qreal width = qMax(ocr->size.width(), TextBoxObject::MINIMUM_WIDTH);
-    if (!document()->isEdgeless() && pageIndex >= 0) {
-        const qreal pageWidth =
-            qMax<qreal>(1.0, document()->pageSizeAt(pageIndex).width());
-        width = qMin(width, pageWidth);
-    }
-    textBox.size = QSizeF(width, 1.0);
-    textBox.reflowToWidth(width);
-
-    const QRectF ocrBounds = objectBoundsInViewport(ocr);
-    if (!document()->isEdgeless() && pageIndex >= 0) {
-        const QSizeF pageSize = document()->pageSizeAt(pageIndex);
-        textBox.position = clampObjectPositionToPage(
-            pageIndex, textBox.position, textBox.size);
-        const QRectF bounds(textBox.position, textBox.size);
-        if (bounds.bottom() > pageSize.height() + 0.01
-            || bounds.right() > pageSize.width() + 0.01) {
-            showObjectGeometryFeedback(
-                QCoreApplication::translate("DocumentViewport", "Not enough room on this page to convert this text"),
-                ocrBounds);
-            return false;
-        }
-    }
-
-    UndoAction action;
-    action.type = UndoAction::OcrConvertToTextBox;
-    action.objectPageIndex = pageIndex;
-    action.objectTileCoord = tileCoord;
-    action.objectId = textBox.id;
-    action.objectData = textBox.toJson();
-    action.ocrSourceObjectData = ocr->toJson();
-    // Display-only flags are driven by the OCR toolbar and are deliberately
-    // absent from the persisted OCR schema, so carry them in the snapshot.
-    action.ocrSourceObjectData[QStringLiteral("uiShowConfidence")] =
-        ocr->showConfidence;
-    action.ocrSourceObjectData[QStringLiteral("uiSnapEnabled")] =
-        ocr->ocrSnapEnabled;
-    action.ocrSourceObjectData[QStringLiteral("uiCjkGridMode")] =
-        ocr->ocrCjkGridMode;
-    action.ocrSourceObjectData[QStringLiteral("uiGridSpacing")] =
-        ocr->ocrGridSpacing;
-
-    for (int i = 0; i < container->ocrTextBlocks.size(); ++i) {
-        if (container->ocrTextBlocks[i].id == ocr->id) {
-            action.ocrSourceBlock = container->ocrTextBlocks[i].toJson();
-            action.ocrSourceBlockValid = true;
-            action.ocrSourceBlockIndex = i;
-            break;
-        }
-    }
-    for (const auto& strokeId : ocr->sourceStrokeIds) {
-        if (!container->suppressedStrokeIds.contains(strokeId))
-            action.ocrSuppressedStrokeIdsAdded.append(strokeId);
-    }
-
-    // Without stroke ids there is nothing to suppress, so the block is recorded
-    // by geometry fingerprint instead; otherwise a scan already in flight would
-    // hand the block straight back.
-    if (ocr->sourceStrokeIds.isEmpty() && action.ocrSourceBlockValid) {
-        const QString key = ocrBlockDismissalKey(
-            OcrTextBlock::fromJson(action.ocrSourceBlock));
-        if (!container->dismissedOcrBlockKeys.contains(key))
-            action.ocrDismissedBlockKeyAdded = key;
-    }
-
-    m_host.applyOcrConversion(action);
-    m_services.undoSink().push(action);
-
-    InsertedObject* created = container->objectById(action.objectId);
-    deselectAllObjects();
-    if (created)
-        selectObject(created, false);
-
-    if (!document()->isEdgeless() && pageIndex >= 0) {
-        markThumbnailDirty(pageIndex);
-        m_services.notify(ViewportEvent::PageModified, pageIndex);
-    }
-    m_services.notify(ViewportEvent::DocumentModified);
-    m_services.notify(ViewportEvent::TextBoxLayoutCommitted);
-    m_services.requestRepaint();
-
-    if (startEditing && created)
-        m_host.startInlineTextEdit(static_cast<TextBoxObject*>(created), false);
-    return true;
 }
 
 void ObjectSelectController::bringSelectedToFront()
@@ -3989,7 +3777,7 @@ ObjectSelectController::HandleHit ObjectSelectController::objectHandleAtPoint(co
     }
 
     // User text boxes derive height from content, so only expose width
-    // handles. OCR text remains geometry-driven and keeps all handles.
+    // handles.
     if (obj->type() == QLatin1String("textbox")) {
         if (grabs(handles[3]))
             return HandleHit::Left;

@@ -44,7 +44,6 @@ enum class ViewportEvent {
     TextSelectionChanged,         ///< textSelectionChanged(a text selection exists)
     AutoHighlightStyleChanged,    ///< autoHighlightStyleChanged(the current style)
     HighlightOnReleaseChanged,    ///< highlightOnReleaseChanged(the current setting)
-    HighlighterModeChanged,       ///< highlighterModeChanged(the current mode)
 };
 
 class ViewportServices {
@@ -90,24 +89,9 @@ public:
     // ----- Changes -----
     virtual UndoSink& undoSink() = 0;
     virtual void notify(ViewportEvent event, int pageIndex = -1) = 0;
-    /// Content changed under the OCR engine: re-run it for this page or tile.
-    virtual void markOcrDirtyPage(int pageIndex) = 0;
-    virtual void markOcrDirtyTile(Document::TileCoord tile) = 0;
     /// Remove an object from a page or tile and free it, after other views of the
     /// document let go of it. The caller sees to its own view, and marks the change.
     virtual void removeObject(Page* container, const QString& objectId) = 0;
-    /// Every edgeless tile an undo action touches (no-op for paged documents).
-    void markOcrDirtyTiles(const UndoAction& action)
-    {
-        Document* doc = document();
-        if (!doc || !doc->isEdgeless()) return;
-        for (const auto& seg : action.segments)
-            markOcrDirtyTile(seg.tileCoord);
-        for (const auto& seg : action.removedSegments)
-            markOcrDirtyTile(seg.tileCoord);
-        for (const auto& seg : action.addedSegments)
-            markOcrDirtyTile(seg.tileCoord);
-    }
 
     // ----- Feedback -----
     virtual void requestRepaint() = 0;

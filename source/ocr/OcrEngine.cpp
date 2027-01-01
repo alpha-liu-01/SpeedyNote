@@ -16,8 +16,17 @@
 #include "engines/PaddleOcrEngine.h"
 #endif
 
+#ifdef SPEEDYNOTE_BENCH
+#include "../bench/BenchReader.h"
+#endif
+
 std::unique_ptr<OcrEngine> OcrEngine::createBest()
 {
+#ifdef SPEEDYNOTE_BENCH
+    if (BenchReader::costMs() > 0) {
+        return std::make_unique<BenchReader>();
+    }
+#endif
 #ifdef SPEEDYNOTE_HAS_WINDOWS_INK
     {
         auto engine = std::make_unique<WindowsInkOcrEngine>();

@@ -20,7 +20,6 @@
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
 #include "../objects/ObjectPictureTests.h"
-#include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
 #include "../objects/UnknownObject.h"
 
@@ -34,6 +33,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 
+#include <array>
 #include <clocale>
 #include <cmath>
 #include <functional>
@@ -495,43 +495,6 @@ inline void testNotes()
           QStringLiteral("a linked note is in the comment"));
 }
 
-/// Recognized text: only what is locked, without the lock.
-inline void testRecognizedText()
-{
-    auto doc = Document::createNew(QStringLiteral("Recognized"));
-    Page* page = doc->page(0);
-    const auto add = [&](const QString& text, qreal y, bool locked, bool visible) {
-        auto o = std::make_unique<OcrTextObject>();
-        o->text = text;
-        o->position = QPointF(100, y);
-        o->size = QSizeF(200, 30);
-        o->ocrLocked = locked;
-        o->visible = visible;
-        OcrTextBlock::WordSegment word;
-        word.text = text;
-        word.boundingRect = QRectF(100, y, 200, 30);
-        o->wordSegments = {word};
-        o->backgroundColor = Qt::white;
-        page->addObject(std::move(o));
-    };
-    add(QStringLiteral("placed"), 100, true, true);
-    add(QStringLiteral("recognized"), 200, false, true);
-    add(QStringLiteral("switched off"), 300, true, false);
-    const Exported out = exportNotebook(doc.get());
-    if (!check(out.ok, QStringLiteral("recognized text: exported"))) {
-        return;
-    }
-    const QString text = out.pages[0].text;
-    check(text.contains(QStringLiteral("placed")) && !text.contains(QStringLiteral("recognized"))
-              && !text.contains(QStringLiteral("switched off")),
-          QStringLiteral("only locked text that is shown"));
-    bool clean = true;
-    for (int x = 278; x < 300; ++x) {
-        clean &= out.pages[0].picture.pixelColor(x, 111).lightness() > 250;
-    }
-    check(clean, QStringLiteral("without the lock"));
-}
-
 /// Colour emoji are pictures in a PDF, and sharp ones.
 inline void testEmoji()
 {
@@ -730,6 +693,97 @@ inline void testUnknownObjects()
     check(out.leftOut == 2, QStringLiteral("two visible ones are reported (%1)").arg(out.leftOut));
 }
 
+/// Where @p words are in a PDF, as the corners of each: top left, top right, bottom left
+inline QVector<std::array<QPointF, 3>> placesInPdf(const QByteArray& file, int page, const QString& words)
+{
+    QVector<std::array<QPointF, 3>> places;
+    fz_context* ctx = fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT);
+    fz_register_document_handlers(ctx);
+    fz_try(ctx) {
+        fz_stream* stream = fz_open_memory(ctx, reinterpret_cast<const unsigned char*>(file.constData()), size_t(file.size()));
+        fz_document* pdf = fz_open_document_with_stream(ctx, "application/pdf", stream);
+        fz_quad found[64];
+        const int count = fz_search_page_number(ctx, pdf, page, words.toUtf8().constData(), nullptr, found, 64);
+        for (int i = 0; i < count; ++i) {
+            const auto at = [](const fz_point& p) { return QPointF(p.x, p.y) / (72 / 96.0); };
+            places.append({at(found[i].ul), at(found[i].ur), at(found[i].ll)});
+        }
+        fz_drop_document(ctx, pdf);
+        fz_drop_stream(ctx, stream);
+    }
+    fz_catch(ctx) {
+        places.clear();
+    }
+    fz_drop_context(ctx);
+    return places;
+}
+
+inline InkLine writtenLine(const QStringList& words, const QPointF& at, double slope, const QStringList& strokes)
+{
+    InkLine line;
+    line.at = at;
+    line.slope = slope;
+    line.top = -15;
+    line.bottom = 15;
+    line.strokes = strokes;
+    for (qsizetype i = 0; i < words.size(); ++i) {
+        InkWord word;
+        word.text = words[i];
+        word.from = double(i) * 100;
+        word.to = word.from + 80;
+        line.words.append(word);
+    }
+    return line;
+}
+
+/// What was read is invisible on the ink
+inline void testHandwriting()
+{
+    auto doc = Document::createNew(QStringLiteral("Ink"));
+    Page* page = doc->page(0);
+    page->vectorLayers[0]->addStroke(stroke({100, 100}, {380, 100}, Qt::black, 3));
+    page->vectorLayers[0]->addStroke(stroke({100, 300}, {380, 440}, Qt::black, 3));
+    page->vectorLayers[0]->addStroke(stroke({100, 600}, {380, 600}, Qt::black, 3));
+    const Exported plain = exportNotebook(doc.get());
+    const auto id = [&](int i) { return QStringList{page->vectorLayers[0]->strokes()[i].id}; };
+    const QString rare = QString::fromUcs4(U"\U00020BB7\u91ce\U0001F600", 3);
+    page->inkText.lines = {
+        writtenLine({QStringLiteral("level"), QStringLiteral("writing"), QStringLiteral("here")}, {100, 100}, 0, id(0)),
+        writtenLine({QStringLiteral("slanted"), QStringLiteral("gr\u00fc\u00dfe"), QStringLiteral("\u624b\u5199"), QStringLiteral("\u6587\u5b57")}, {100, 300}, 0.5, id(1)),
+        writtenLine({rare}, {100, 600}, 0, id(2)),
+        writtenLine({QStringLiteral("erased")}, {100, 800}, 0, {QStringLiteral("gone")}),
+    };
+    const Exported out = exportNotebook(doc.get());
+    if (!check(out.ok && out.pages.size() == 1, QStringLiteral("a page with handwriting is exported"))) {
+        return;
+    }
+    check(out.pages[0].picture == plain.pages[0].picture, QStringLiteral("its text can't be seen"));
+    const QString text = out.pages[0].text.simplified();
+    check(text.contains(QStringLiteral("level writing here")) && text.contains(QStringLiteral("gr\u00fc\u00dfe \u624b\u5199\u6587\u5b57"))
+              && text.contains(rare) && !text.contains(QStringLiteral("erased")),
+          QStringLiteral("it can be copied: %1").arg(text));
+    const auto level = placesInPdf(out.file, 0, QStringLiteral("writing"));
+    const auto slanted = placesInPdf(out.file, 0, QStringLiteral("gr\u00fc\u00dfe"));
+    const auto isNear = [](const QPointF& a, const QPointF& b) { return QLineF(a, b).length() < 1.5; };
+    check(level.size() == 1 && isNear(level[0][0], {200, 85}) && isNear(level[0][1], {280, 85}) && isNear(level[0][2], {200, 115}),
+          QStringLiteral("it is found on the ink"));
+    const double k = 1 / std::sqrt(1.25);
+    const QPointF along(k, k / 2), down(-k / 2, k);
+    check(slanted.size() == 1 && isNear(slanted[0][0], QPointF(100, 300) + along * 100 - down * 15)
+              && isNear(slanted[0][1], QPointF(100, 300) + along * 180 - down * 15)
+              && isNear(slanted[0][2], QPointF(100, 300) + along * 100 + down * 15),
+          QStringLiteral("as slanted as it is"));
+    check(out.file.size() - plain.file.size() < 6000 && !plain.file.contains("InkText"),
+          QStringLiteral("%1 bytes more, and nothing without handwriting").arg(out.file.size() - plain.file.size()));
+    if (const QString dir = qEnvironmentVariable("SN_EXPORT_SHOTS"); !dir.isEmpty()) {
+        QFile copy(dir + QStringLiteral("/handwriting.pdf"));
+        copy.open(QIODevice::WriteOnly) && copy.write(out.file);
+    }
+
+    page->vectorLayers[0]->visible = false;
+    check(!exportNotebook(doc.get()).pages[0].text.contains(QStringLiteral("level")), QStringLiteral("not that of a hidden layer"));
+}
+
 inline bool runAllTests()
 {
     qDebug() << "";
@@ -737,11 +791,11 @@ inline bool runAllTests()
     failures() = 0;
     testEveryKind();
     testUnknownObjects();
+    testHandwriting();
     testOrderAndLayers();
     testOddPdfPages();
     testTextAndLinks();
     testNotes();
-    testRecognizedText();
     testEmoji();
     testOptions();
     testDecimalComma();

@@ -34,7 +34,6 @@
 class ImageObject;
 class QMimeData;
 class InsertedObject;
-class OcrTextObject;
 
 class ObjectSelectController final : public ToolController {
 public:
@@ -362,23 +361,6 @@ public:
      * Objects will render below all stroke layers.
      */
     void sendSelectedToBackground();
-
-    /**
-     * @brief Replace a recognized OCR block with an editable user text box.
-     *
-     * OCR objects are derived from ink and cannot be edited. Conversion hands
-     * the recognized text to a normal current-version TextBoxObject, removes
-     * the OCR object and its sidecar block, and suppresses the source strokes
-     * so a later scan does not recreate a duplicate block. The whole exchange
-     * is one undo action.
-     *
-     * @param ocr The OCR object to convert; may be locked or unlocked.
-     * @param startEditing Start an inline edit session on the new text box.
-     * @return True when the conversion happened. A paged conversion that
-     *         cannot fit its reflowed height on the page is rejected and
-     *         leaves the OCR object untouched.
-     */
-    bool convertOcrTextToTextBox(OcrTextObject* ocr, bool startEditing = true);
 
     // ----- Pointer gesture -----
 

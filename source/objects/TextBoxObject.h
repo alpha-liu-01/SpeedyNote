@@ -86,7 +86,7 @@ public:
     QColor fontColor = QColor(60, 60, 60);
     QColor backgroundColor = QColor(255, 255, 255, 160);
     TextAlignment alignment = TextAlignment::Left;
-    bool showBorder = true;   // true for manual textbox, false for ocr_text
+    bool showBorder = true;
     int textLayoutVersion = 0; ///< 0/missing = legacy rectangle-driven layout
     /// Its text stands on the lines of the paper, which are that far apart (beta1 4.11): if the
     /// upper edge is on one of them, so are all base lines. 0: lines as high as the font wants.

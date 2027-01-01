@@ -10,9 +10,7 @@
 PageSnapshot::PageSnapshot(const Page& page)
     : m_objectIds(page.objectIds())
     , m_state(page.fileState())
-    , m_ocrBlocks(page.ocrTextBlocks)
-    , m_ocrSuppressed(page.suppressedStrokeIds)
-    , m_ocrDismissed(page.dismissedOcrBlockKeys)
+    , m_inkText(page.inkText)
 {
     for (const auto& object : page.objects) {
         if (!object->cameAs.isEmpty()) {
@@ -114,39 +112,6 @@ QByteArray PageSnapshot::toData()
     }
     if (!m_state.changed.isEmpty()) {
         json[QStringLiteral("changed")] = m_state.changed;
-    }
-    return QJsonDocument(json).toJson(QJsonDocument::Compact);
-}
-
-bool PageSnapshot::hasOcr() const
-{
-    return !m_ocrBlocks.isEmpty() || !m_ocrSuppressed.isEmpty() || !m_ocrDismissed.isEmpty();
-}
-
-QByteArray PageSnapshot::ocrToData() const
-{
-    const auto toArray = [](const QSet<QString>& texts) {
-        QJsonArray array;
-        for (const QString& text : texts) {
-            array.append(text);
-        }
-        return array;
-    };
-    QJsonObject json;
-    json[QStringLiteral("version")] = 1;
-    if (!m_ocrBlocks.isEmpty()) {
-        json[QStringLiteral("engineId")] = m_ocrBlocks.first().engineId;
-    }
-    QJsonArray blocks;
-    for (const OcrTextBlock& block : m_ocrBlocks) {
-        blocks.append(block.toJson());
-    }
-    json[QStringLiteral("blocks")] = blocks;
-    if (!m_ocrSuppressed.isEmpty()) {
-        json[QStringLiteral("suppressedStrokeIds")] = toArray(m_ocrSuppressed);
-    }
-    if (!m_ocrDismissed.isEmpty()) {
-        json[QStringLiteral("dismissedBlockKeys")] = toArray(m_ocrDismissed);
     }
     return QJsonDocument(json).toJson(QJsonDocument::Compact);
 }

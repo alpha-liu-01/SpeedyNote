@@ -12,6 +12,7 @@
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
 
 #include "CanvasSheets.h"
+#include "InkTextPdf.h"
 #include "PdfStreams.h"
 #include "../core/Document.h"
 #include "../core/PageBackground.h"
@@ -253,6 +254,15 @@ struct MuPdfExporter::Canvas {
     qreal simpleTolerance = 0.0;
     CanvasSheets sheets;
     Marks marks;
+    /// What the handwriting says, by the tile a word is in the middle of
+    struct Said {
+        int order = 0;
+        InkTextPdf::Word word;
+    };
+    std::map<Document::TileCoord, std::vector<Said>> said;
+    int words = 0;
+    void addWords(const QVector<InkTextPdf::Word>& more);
+    QVector<InkTextPdf::Word> wordsIn(const QRectF& area) const;
     std::vector<pdf_obj*> pages;                  ///< ours
     bool hasOverview = false;
     int font = 0;

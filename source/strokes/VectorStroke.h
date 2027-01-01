@@ -427,6 +427,7 @@ struct VectorStroke {
             VectorStroke fragment = *this;
             fragment.id = NewId::make();
             fragment.unknown.remove(QStringLiteral("shape"));  // it is ink now, see Shape
+            fragment.unknown.remove(QStringLiteral("says"));   // nobody knows, see Says
             fragment.points.clear();
             // What is left of the points across a joint still leads to the piece
             // behind it, which was cut in the same place.

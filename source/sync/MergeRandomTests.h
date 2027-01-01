@@ -280,6 +280,7 @@ private:
                 // Its page may be gone, but stay as somebody else drew on it
                 deleted = deleted || (!there && (copy.contents.places.contains(it->place) || it->place.contains(QLatin1Char(','))));
                 touched = touched || (there && !(*now == *it)) || copy.changed.contains(it.key())
+                    || copy.changed.contains(it.key() + QStringLiteral("/says"))
                     || copy.changed.contains(it.key() + QStringLiteral("/place"));
             }
             check(!deleted || touched || !result.contents.items.contains(it.key()),
@@ -343,7 +344,7 @@ private:
         return check(different.isEmpty(), what + different.mid(0, 3).join(QStringLiteral(", ")));
     }
 
-    /// Strokes that got a new colour on one device, and of which another one erased all, or
+    /// Strokes that got a new colour, or a text, on one device, and of which another one erased all, or
     /// two others erased parts. What was recoloured stays, but how much of it that is
     /// depends on who meets first (06_SYNC.md).
     static QSet<QString> erasedAndColoured(const QList<Look>& copies)
@@ -351,7 +352,7 @@ private:
         QSet<QString> coloured, found;
         for (const Look& copy : copies) {
             for (auto it = copy.rootOf.cbegin(); it != copy.rootOf.cend(); ++it) {
-                if (copy.changed.contains(it.key())) coloured << it.value();
+                if (copy.changed.contains(it.key()) || copy.changed.contains(it.key() + QStringLiteral("/says"))) coloured << it.value();
             }
         }
         for (const QString& root : std::as_const(coloured)) {

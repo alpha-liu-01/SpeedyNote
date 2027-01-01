@@ -68,7 +68,7 @@ public:
     /// Something can be undone or redone, or no longer.
     virtual void historyChanged() = 0;
     /// The recognized text of a page is new. -1: of any
-    virtual void recognizedTextChanged(int pageIndex) = 0;
+    virtual void inkTextChanged(int pageIndex) = 0;
     /// Links and objects on pages that aren't loaded are known now.
     virtual void indexRead() = 0;
 
@@ -166,9 +166,6 @@ public:
     /// The recognized text of a page is new. -1: of any
     void noteRecognizedText(int pageIndex);
 
-    /// Puts a text box in place of recognized text.
-    void applyOcrConversion(const UndoAction& action);
-
     // Each is one step in the history.
     bool appendPage();
     bool insertPage(int index);
@@ -211,13 +208,12 @@ public:
     /// @return False once all are done.
     bool changePaper(PaperChange& change);
 
-    // ===== Waiting for text recognition =====
+    // ===== Ink that is to be read =====
 
-    void markOcrDirtyPage(int pageIndex);
-    void markOcrDirtyTile(Document::TileCoord tile) { m_ocrDirtyTiles.insert(tile); }
-    /// Those since the last call.
-    std::set<int> takeOcrDirtyPages();
-    std::set<Document::TileCoord> takeOcrDirtyTiles();
+    /// Pages (UUIDs) and tiles whose ink was changed since the last call, by any step or
+    /// by undoing it.
+    QStringList takePagesToRead();
+    QVector<Document::TileCoord> takeTilesToRead();
 
 signals:
     void changed(const DocumentChange& change);
@@ -268,9 +264,7 @@ private:
     void removePages(UndoAction& action);
     void movePages(const QVector<UndoAction::MovedPage>& where);
     void restorePages(UndoAction& action);
-    void applyOcrLock(const UndoAction& action, bool locked);
-    void revertOcrConversion(const UndoAction& action);
-    void saveRecognizedText(Page* container, const UndoAction& action);
+    void noteInk(const UndoAction& action);
 
     Document* m_document = nullptr;
     std::unique_ptr<Document> m_owned;
@@ -289,8 +283,8 @@ private:
     QStack<UndoAction> m_redoStack;
     quint64 m_historyState = 0;
 
-    std::set<Document::TileCoord> m_ocrDirtyTiles;
-    QSet<QString> m_ocrDirtyPages;  ///< UUIDs
+    std::set<Document::TileCoord> m_tilesToRead;
+    std::set<QString> m_pagesToRead;
 
     friend class DocumentViewport;     // its tests look at the stacks
     friend class EdgelessBorderTests;  // waits for the index

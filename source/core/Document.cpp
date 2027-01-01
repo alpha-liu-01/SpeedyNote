@@ -9,7 +9,8 @@
 #include "ContainerFile.h"
 #include "../objects/TextBoxObject.h"
 #include "../objects/ImageObject.h"
-#include "../objects/OcrTextObject.h"
+#include "../ocr/OldRecognizedText.h"
+#include "../strokes/Says.h"
 #include "../objects/LinkObject.h"
 #include "../pdf/PdfMaterializer.h"
 #include "../pdf/PdfTileCache.h"
@@ -1957,9 +1958,7 @@ bool Document::adoptPage(int index, ContainerFile&& file) const
     Page* rawPagePtr = page.get();
     m_loadedPages[uuid] = std::move(page);
     
-    // Load OCR sidecar data and materialize text objects
-    applyOcrSidecar(rawPagePtr, file.ocr);
-    materializeOcrTextObjects(rawPagePtr);
+    OldRecognizedText::readSidecar(*rawPagePtr, file.ocr, false);
     
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "Loaded page" << index << "(" << uuid.left(8) << ") from disk";
@@ -2302,9 +2301,8 @@ QJsonObject Document::regeneratePageIds(const QJsonObject& pageJson,
     out["uuid"] = newPageUuid;
 
     // New layer ids. Stroke ids are intentionally preserved: they are
-    // cross-document-unique UUIDs, are effectively page-scoped (OCR suppression
-    // and undo are keyed per page), and keeping them preserves locked-OCR
-    // sourceStrokeIds linkage without any remap.
+    // cross-document-unique UUIDs, are effectively page-scoped (undo is keyed per
+    // page), and what was read of them (InkText) names them.
     QHash<QString, QString> layerMap;
     QJsonArray layers = out.value("layers").toArray();
     for (int i = 0; i < layers.size(); ++i) {
@@ -3466,14 +3464,8 @@ QJsonObject Document::toJson() const
     // OCR settings
     if (!ocrLanguage.isEmpty())
         obj["ocr_language"] = ocrLanguage;
-    if (ocrSnapToBackground)
-        obj["ocr_snap_to_background"] = true;
     if (ocrAutoRecognize)
         obj["ocr_auto_recognize"] = true;
-    if (m_ocrTextVisible)
-        obj["ocr_show_text"] = true;
-    if (ocrCjkGridModeOverride >= 0)
-        obj["ocr_cjk_grid_mode"] = (ocrCjkGridModeOverride == 1);
 
     // PDF display overrides (written only when overridden; absent = inherit global)
     if (pdfInvertDarkOverride >= 0)
@@ -3560,11 +3552,7 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
 
     // OCR settings
     doc->ocrLanguage = obj["ocr_language"].toString();
-    doc->ocrSnapToBackground = obj["ocr_snap_to_background"].toBool(false);
     doc->ocrAutoRecognize = obj["ocr_auto_recognize"].toBool(false);
-    doc->m_ocrTextVisible = obj["ocr_show_text"].toBool(false);
-    doc->ocrCjkGridModeOverride = obj.contains("ocr_cjk_grid_mode")
-        ? (obj["ocr_cjk_grid_mode"].toBool() ? 1 : 0) : -1;
 
     // PDF display overrides (absent key = inherit global, stored as -1)
     doc->pdfInvertDarkOverride = obj.contains("pdf_invert_dark")
@@ -3907,13 +3895,21 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file, const QString
         // Phase O1.5: Load objects from tile file
         if (obj.contains("objects")) {
             QJsonArray objectsArray = obj["objects"].toArray();
+            QVector<QJsonObject> oldBoxes;
             for (const auto& val : objectsArray) {
                 const QJsonObject json = val.toObject();
+                if (OldRecognizedText::isBox(json)) {
+                    oldBoxes.append(json);
+                    continue;
+                }
                 auto object = InsertedObject::fromJson(json);
                 if (object && !TextBoxObject::isNothing(*object)) {
                     tieToEdgelessLayer(*tile, *object, json);
                     tile->objects.push_back(std::move(object));
                 }
+            }
+            if (!oldBoxes.isEmpty()) {
+                OldRecognizedText::adoptBoxes(*tile, oldBoxes, true);
             }
             // Rebuild affinity map after loading objects
             tile->rebuildAffinityMap();
@@ -3927,7 +3923,7 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file, const QString
         tile->deleted = obj["deleted"].toArray();
         tile->changed = obj["changed"].toArray();
         tile->noteFileContent(true);
-        applyOcrSidecar(tile.get(), file.ocr);
+        OldRecognizedText::readSidecar(*tile, file.ocr, true);
         return tile;
     } else {
         // Legacy format or paged mode: use full Page deserialization
@@ -3941,7 +3937,7 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file, const QString
         // Page::fromJson() only sets imagePath; it does NOT load the actual pixmap.
         tile->loadImages(bundlePath, file.images);
         
-        applyOcrSidecar(tile.get(), file.ocr);
+        OldRecognizedText::readSidecar(*tile, file.ocr, true);
         return tile;
     }
 }
@@ -4006,11 +4002,9 @@ bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
     }
     m_unread.remove(key);
 
-    Page* rawTilePtr = tile.get();
     m_tiles[coord] = std::move(tile);
     ++m_tileLoadVersion;
     m_reachToUpdate.insert(coord);
-    materializeOcrTextObjects(rawTilePtr);
 
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "Loaded tile" << coord.first << "," << coord.second << "from disk";
@@ -5208,6 +5202,17 @@ void Document::noteLayerDeleted(int index, const QString& into)
     }
 }
 
+bool Document::isInkOutdated(TileCoord coord) const
+{
+    const auto tile = m_tiles.find(coord);
+    if (tile == m_tiles.end()) {
+        return false;
+    }
+    const InkText& text = tile->second->inkText;
+    return text.isOutdated(*tile->second)
+        || std::any_of(text.with.cbegin(), text.with.cend(), [this](const TileCoord& other) { return !isTileLoaded(other) && !tileExistsOnDisk(other); });
+}
+
 bool Document::removeEdgelessLayer(int index)
 {
     if (isReadOnly()) {
@@ -5441,6 +5446,7 @@ int Document::duplicateEdgelessLayer(int index)
     m_edgelessLayers.insert(m_edgelessLayers.begin() + newIndex, newDef);
     
     // For each loaded tile: duplicate the layer's strokes
+    Says::NewWords words;
     for (auto& [coord, tile] : m_tiles) {
         VectorLayer* source = tile->layer(index);
         
@@ -5461,6 +5467,7 @@ int Document::duplicateEdgelessLayer(int index)
             for (const VectorStroke& stroke : source->strokes()) {
                 VectorStroke copy = stroke;  // Copy all properties
                 copy.id = NewId::make();  // New UUID
+                words.rename(copy);
                 newLayer->addStroke(std::move(copy));
             }
         }
@@ -5602,168 +5609,10 @@ void Document::setEdgelessActiveLayerIndex(int index)
 }
 
 // =========================================================================
-// OCR Sidecar File I/O (Phase 1A)
+// What the handwriting says
 // =========================================================================
-
-void Document::applyOcrSidecar(Page* page, const QJsonObject& root)
-{
-    if (!page || root.isEmpty())
-        return;
-
-    page->ocrTextBlocks.clear();
-    page->suppressedStrokeIds.clear();
-    page->dismissedOcrBlockKeys.clear();
-
-    for (const auto& val : root["blocks"].toArray())
-        page->ocrTextBlocks.append(OcrTextBlock::fromJson(val.toObject()));
-    for (const auto& val : root["suppressedStrokeIds"].toArray())
-        page->suppressedStrokeIds.insert(val.toString());
-    for (const auto& val : root["dismissedBlockKeys"].toArray())
-        page->dismissedOcrBlockKeys.insert(val.toString());
-
-    page->ocrDirty = false;
-}
-
-bool Document::isCjkOcrLanguage(const QString& lang)
-{
-    // Empty or explicit "auto" = unknown. Preserve the caller's enable flag
-    // (it has already decided grid mode should apply), so return true here to
-    // keep the previous behaviour for system-default languages.
-    if (lang.isEmpty() || lang.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0)
-        return true;
-
-    // BCP-47: "zh", "ja", "ko", optionally followed by script/region subtags.
-    static const QRegularExpression kBcp47Cjk(
-        QStringLiteral("^(zh|ja|ko)(?:[-_].*)?$"),
-        QRegularExpression::CaseInsensitiveOption);
-    if (kBcp47Cjk.match(lang).hasMatch())
-        return true;
-
-    // Localized InkRecognizer display names. Covers the common display-language
-    // permutations; the English tokens cover EN Windows, the CJK tokens cover
-    // ZH / JA / KO Windows regardless of which recognizer's name we're reading.
-    static const QString kCjkMarkers[] = {
-        // English tokens (EN Windows UI)
-        QStringLiteral("Chinese"),
-        QStringLiteral("Japanese"),
-        QStringLiteral("Korean"),
-        // Chinese tokens
-        QStringLiteral("中文"),    // Chinese (ZH name)
-        QStringLiteral("中国"),    // China / Chinese
-        QStringLiteral("日语"),    // Japanese (ZH name)
-        QStringLiteral("韩国"),    // Korea (ZH name, simplified)
-        QStringLiteral("韓国"),    // Korea (JP / traditional)
-        // Japanese / Korean tokens
-        QStringLiteral("日本"),    // Japan / Japanese (JP & ZH)
-        QStringLiteral("한국"),    // Korea / Korean (KO)
-        QStringLiteral("한글"),    // Hangul script (KO)
-        QStringLiteral("조선"),    // Korean (alt.)
-    };
-    for (const auto& marker : kCjkMarkers) {
-        if (lang.contains(marker, Qt::CaseInsensitive))
-            return true;
-    }
-    return false;
-}
 
 QString Document::resolveOcrLanguage() const
 {
-    if (!ocrLanguage.isEmpty())
-        return ocrLanguage;
-    return Settings::get(Option::ocrLanguage);
-}
-
-bool Document::resolveOcrCjkGridMode() const
-{
-    bool enabled;
-    if (ocrCjkGridModeOverride >= 0) {
-        enabled = (ocrCjkGridModeOverride == 1);
-    } else {
-        enabled = Settings::get(Option::ocrCjkGridMode);
-    }
-    // Grid-cell snapping exists only for CJK: for every other language we fall
-    // back to line snapping regardless of background (see OcrWorker grouping).
-    return enabled && isCjkOcrLanguage(resolveOcrLanguage());
-}
-
-void Document::materializeOcrTextObjects(Page* page) const
-{
-    if (!page || page->ocrTextBlocks.isEmpty())
-        return;
-
-    // Collect stroke IDs claimed by locked OCR objects already on the page
-    QSet<QString> lockedStrokeIds;
-    for (const auto& obj : page->objects) {
-        if (obj && obj->type() == QStringLiteral("ocr_text")) {
-            auto* ocr = static_cast<OcrTextObject*>(obj.get());
-            if (ocr->ocrLocked) {
-                for (const auto& sid : ocr->sourceStrokeIds)
-                    lockedStrokeIds.insert(sid);
-            }
-        }
-    }
-
-    // Pre-compute snap rendering state once for all blocks on this page
-    bool isGrid = (page->backgroundType == Page::BackgroundType::Grid);
-    bool isLines = (page->backgroundType == Page::BackgroundType::Lines);
-    bool pageSnap = ocrSnapToBackground && (isGrid || isLines);
-    bool pageCjk = pageSnap && isGrid && resolveOcrCjkGridMode();
-    // Grid spacing only drives the CJK grid-cell overlay; non-CJK uses line
-    // spacing regardless of background (matches OcrWorker line snapping).
-    int snapSpacing = pageCjk ? page->gridSpacing : page->lineSpacing;
-
-    for (const auto& block : page->ocrTextBlocks) {
-        if (block.dirty || block.text.isEmpty())
-            continue;
-
-        // A sidecar written before a block was dismissed can still hold it;
-        // its strokes are suppressed, so it must not become an overlay again.
-        if (isOcrBlockDismissed(block, page->suppressedStrokeIds,
-                                page->dismissedOcrBlockKeys))
-            continue;
-
-        // Skip blocks whose strokes are claimed by locked objects
-        bool suppressed = false;
-        if (!lockedStrokeIds.isEmpty()) {
-            for (const auto& sid : block.sourceStrokeIds) {
-                if (lockedStrokeIds.contains(sid)) {
-                    suppressed = true;
-                    break;
-                }
-            }
-        }
-        if (suppressed) continue;
-
-        QColor color = OcrTextObject::dominantStrokeColor(page, block.sourceStrokeIds);
-        auto obj = OcrTextObject::createFromBlock(block, color, isInkForDark(*page));
-        obj->visible = m_ocrTextVisible;
-        obj->showConfidence = m_ocrShowConfidence;
-        obj->layerAffinity = OcrTextObject::resolveLayerAffinity(page, block.sourceStrokeIds);
-        obj->ocrSnapEnabled = pageSnap;
-        obj->ocrGridSpacing = snapSpacing;
-        obj->ocrCjkGridMode = pageCjk;
-
-        page->addObject(std::move(obj));
-    }
-}
-
-QVector<OcrTextBlock> Document::loadOcrBlocksFromFile(const QString& ocrJsonPath)
-{
-    QVector<OcrTextBlock> result;
-
-    QFile file(ocrJsonPath);
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
-        return result;
-
-    QJsonParseError parseError;
-    QJsonDocument jsonDoc = QJsonDocument::fromJson(file.readAll(), &parseError);
-    file.close();
-    if (parseError.error != QJsonParseError::NoError)
-        return result;
-
-    QJsonObject root = jsonDoc.object();
-    for (const auto& val : root["blocks"].toArray())
-        result.append(OcrTextBlock::fromJson(val.toObject()));
-
-    return result;
+    return ocrLanguage.isEmpty() ? Settings::get(Option::ocrLanguage) : ocrLanguage;
 }

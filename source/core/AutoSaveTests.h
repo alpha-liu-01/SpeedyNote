@@ -470,23 +470,26 @@ private:
         const QString path = notebook(dir, false);
         const DocPtr doc = Document::loadBundle(path);
         drawOn(*doc, 0, QStringLiteral("x"));
-        OcrTextBlock block;
-        block.id = QStringLiteral("b");
-        block.text = QStringLiteral("old");
-        block.engineId = QStringLiteral("test");
-        doc->page(0)->ocrTextBlocks = {block};
+        const auto says = [](const QString& text) {
+            InkText ink;
+            ink.engine = QStringLiteral("1 test");
+            InkLine line;
+            line.words = {InkWord{text, 0, 50}};
+            ink.lines = {line};
+            return ink;
+        };
+        doc->page(0)->inkText = says(QStringLiteral("old"));
         {
             Hold hold;
             check(doc->startSaving(path).isValid() && hold.reached(), "it is being written");
-            doc->page(0)->ocrTextBlocks.first().text = QStringLiteral("new");
+            doc->page(0)->inkText = says(QStringLiteral("new"));
             check(doc->savePageOcr(doc->pageUuidAt(0), doc->page(0)), "noted");
             hold.release();
             check(doc->finishSaving(), "saved");
         }
         BundleSteps::before = nullptr;
         const DocPtr again = Document::loadBundle(path);
-        const auto blocks = again->page(0)->ocrTextBlocks;
-        check(blocks.size() == 1 && blocks.first().text == QLatin1String("new"), "the later text counts");
+        check(again->page(0)->inkText == says(QStringLiteral("new")), "the later text counts");
     }
 
     // ----- When -----

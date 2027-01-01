@@ -139,7 +139,7 @@ bool tagStartsWithAny(const QString& tag, std::initializer_list<const char*> pre
 // private thread; the caller blocks on a semaphore. This is essential because
 // the download is triggered from inside RasterOcrEngine::analyze() on the OCR
 // worker thread -- pumping that thread's event loop here would dispatch queued
-// OcrWorker slots (processPage/setLanguage/...) reentrantly into the engine
+// InkReader slots (start/setLanguage/...) reentrantly into the engine
 // mid-analysis. A transfer timeout bounds a stalled server so the worker can
 // never hang permanently.
 QByteArray blockingHttpGet(const QString& url, int timeoutMs, bool* ok)

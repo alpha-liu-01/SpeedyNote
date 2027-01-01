@@ -66,7 +66,6 @@ const Setting<int> kEraserVersion{QStringLiteral("eraser/eraserModeVersion"), 1}
 const Setting<QString> kHighlightStyle{QStringLiteral("highlighter/autoHighlight"), QStringLiteral("1")};
 const Setting<int> kHighlightStyleNumber{QStringLiteral("highlighter/autoHighlight"), 1};
 const Setting<bool> kHighlightOnRelease{QStringLiteral("highlighter/highlightOnRelease"), true};
-const Setting<int> kHighlighterMode{QStringLiteral("highlighter/selectionSource"), 0};
 const Setting<double> kOldMinWidth{QStringLiteral("tools/minStrokeWidth"), 0.3};  // once for all pens
 const Setting<QString> kFavorites{QStringLiteral("tools/favorites")};
 const Setting<int> kPickedFavorite{QStringLiteral("tools/pickedFavorite"), -1};
@@ -209,7 +208,6 @@ void ToolState::load()
     if (m_highlightStyle == HighlightStyle::None) {
         m_highlightStyle = HighlightStyle::Cover;
     }
-    m_highlighterMode = Settings::get(kHighlighterMode) == 1 ? HighlighterMode::Ocr : HighlighterMode::Pdf;
 
     m_favorites.clear();
     const QJsonArray favorites = QJsonDocument::fromJson(Settings::get(kFavorites).toUtf8()).array();
@@ -480,15 +478,6 @@ void ToolState::setHighlightOnRelease(bool on)
     if (m_highlightOnRelease != on) {
         m_highlightOnRelease = on;
         Settings::set(kHighlightOnRelease, on);
-        emit changed();
-    }
-}
-
-void ToolState::setHighlighterMode(HighlighterMode mode)
-{
-    if (m_highlighterMode != mode) {
-        m_highlighterMode = mode;
-        Settings::set(kHighlighterMode, int(mode));
         emit changed();
     }
 }

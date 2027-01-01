@@ -44,9 +44,7 @@ TileReach::Span TileReach::of(const Page& tile)
 {
     Span span;
     for (const auto& object : tile.objects) {
-        if (!Page::isDerived(*object)) {
-            span.add(object->coveredRect());
-        }
+        span.add(object->coveredRect());
     }
     return span;
 }

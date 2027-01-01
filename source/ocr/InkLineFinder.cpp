@@ -5,18 +5,9 @@
 #include <QDebug>
 #include <QFile>
 #include <QHashFunctions>
-#include <QSettings>
 
 #include <cmath>
 #include <cstring>
-
-bool InkLineFinder::isOn()
-{
-    if (qEnvironmentVariableIsSet("SPEEDYNOTE_INK_LINES"))
-        return qEnvironmentVariableIntValue("SPEEDYNOTE_INK_LINES") != 0 && model();
-    static const bool on = QSettings(QStringLiteral("SpeedyNote"), QStringLiteral("App")).value(QStringLiteral("ocr/inkLines"), false).toBool();
-    return on && model();
-}
 
 std::shared_ptr<const InkLines::Model> InkLineFinder::model()
 {
@@ -49,7 +40,7 @@ QVector<bool> InkLineFinder::markersIn(const QVector<VectorStroke>& strokes)
     return marker;
 }
 
-QVector<StrokeLineGroup> InkLineFinder::linesOf(const QVector<VectorStroke>& strokes)
+QVector<InkLineFinder::Line> InkLineFinder::find(const QVector<VectorStroke>& strokes)
 {
     const auto shapeOf = [](const VectorStroke& stroke) {
         size_t h = size_t(stroke.points.size());
@@ -115,7 +106,7 @@ QVector<StrokeLineGroup> InkLineFinder::linesOf(const QVector<VectorStroke>& str
         const double step = (next - last) / double(end - i + 1);
         if (step < 1e-6) {  // no room left between them: number them again
             m_known.clear();
-            return linesOf(strokes);
+            return find(strokes);
         }
         for (; i < end; ++i) {
             last += step;
@@ -123,7 +114,7 @@ QVector<StrokeLineGroup> InkLineFinder::linesOf(const QVector<VectorStroke>& str
                 continue;
             points.clear();
             for (const StrokePoint& point : strokes[i].points)
-                points.push_back({point.pos.x(), point.pos.y()});
+                points.push_back({std::round(point.pos.x() * 64) / 64, std::round(point.pos.y() * 64) / 64});
             const int number = m_lines.add(points.data(), points.size(), last);
             now.insert(strokes[i].id, {number, last, shapes[i]});
             indexOf.insert(number, int(i));
@@ -131,20 +122,40 @@ QVector<StrokeLineGroup> InkLineFinder::linesOf(const QVector<VectorStroke>& str
     }
     m_known.swap(now);
 
-    QVector<StrokeLineGroup> groups;
+    QVector<Line> found;
     for (const InkLines::Line& line : m_lines.lines()) {
         if (line.kind != InkLines::Writing && line.kind != InkLines::Math)
             continue;
+        Line own;
+        own.math = line.kind == InkLines::Math;
+        own.slope = line.slope;
+        const auto known = [&](const std::vector<int>& numbers) {
+            QVector<int> list;
+            for (const int number : numbers)
+                if (const int i = indexOf.value(number, -1); i >= 0)
+                    list.append(i);
+            return list;
+        };
+        own.strokes = known(line.strokes);
+        for (const InkLines::Word& word : line.words)
+            if (const QVector<int> ofWord = known(word.strokes); !ofWord.isEmpty())
+                own.words.append(ofWord);
+        if (!own.strokes.isEmpty())
+            found.append(own);
+    }
+    return found;
+}
+
+QVector<StrokeLineGroup> InkLineFinder::linesOf(const QVector<VectorStroke>& strokes)
+{
+    QVector<StrokeLineGroup> groups;
+    const QVector<Line> lines = find(strokes);
+    for (const Line& line : lines) {
         StrokeLineGroup group;
-        for (const int number : line.strokes) {
-            const int i = indexOf.value(number, -1);
-            if (i < 0)
-                continue;
-            group.strokeIndices.append(i);
+        group.strokeIndices = line.strokes;
+        for (const int i : line.strokes)
             group.boundingRect = group.boundingRect.united(strokes[i].boundingBox);
-        }
-        if (!group.strokeIndices.isEmpty())
-            groups.append(group);
+        groups.append(group);
     }
     return groups;
 }

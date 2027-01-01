@@ -587,7 +587,7 @@ inline bool testHighlightRegion()
         link.region.style = HighlightRegion::Style::DottedUnderline;
         link.region.color = QColor(255, 255, 0, 128);
         link.region.sourceRange.pageUuid = QStringLiteral("page-uuid-xyz");
-        link.region.sourceRange.source = HighlightRegion::Source::Ocr;
+        link.region.sourceRange.source = HighlightRegion::Source::Ink;
         link.region.sourceRange.startBoxIndex = 2;
         link.region.sourceRange.startCharIndex = 5;
         link.region.sourceRange.endBoxIndex = 4;
@@ -615,7 +615,7 @@ inline bool testHighlightRegion()
         }
         const HighlightRegion::SourceRange& r = restored.region.sourceRange;
         if (r.pageUuid != QStringLiteral("page-uuid-xyz")
-            || r.source != HighlightRegion::Source::Ocr
+            || r.source != HighlightRegion::Source::Ink
             || r.startBoxIndex != 2 || r.startCharIndex != 5
             || r.endBoxIndex != 4 || r.endCharIndex != 11
             || r.stale) {

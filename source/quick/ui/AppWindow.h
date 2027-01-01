@@ -59,6 +59,7 @@ class QQmlEngine;
 class QQuickItem;
 class QuickTheme;
 class QuickTools;
+class QuickInk;
 class QuickWords;
 class QuickWindow;
 class FormFactor;
@@ -133,7 +134,7 @@ class AppWindow final : public QObject
     /// Around what is selected, in the window. Empty: nothing is.
     Q_PROPERTY(QRectF selection READ selection NOTIFY selectionChanged)
     /// What that is: `kind` ("strokes", "objects" or "text"), and for a single object
-    /// `type`, `keepsShape` (a picture), `locked` (recognized text)
+    /// `type` and `keepsShape` (a picture). `ink`: words of the handwriting
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectionChanged)
     Q_PROPERTY(bool writing READ isWriting NOTIFY writingChanged)
     /// ... or rather a finger moves something selected
@@ -501,6 +502,7 @@ private:
     QuickTheme* m_theme;
     QuickTools* m_tools;
     QuickWords* m_words;
+    QuickInk* m_ink;
     LibraryModel* m_library;
     Shelf* m_shelf;
     QuickOptions* m_options;

@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Java bridge for ML Kit Digital Ink Recognition.
- * All methods are static and blocking (called from OcrWorker's background thread via JNI).
+ * All methods are static and blocking (called from InkReader's background thread via JNI).
  */
 public class MlKitDigitalInkHelper {
     private static final String TAG = "MlKitDigitalInk";

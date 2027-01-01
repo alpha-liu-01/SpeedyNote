@@ -13,6 +13,7 @@
 #include <QHash>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 
 class AppState;
@@ -80,6 +81,9 @@ private:
     void found(const PdfSearchMatch& match, const QVector<PdfSearchMatch>& onPage);
     void setNow(int page, int match, const QVector<PdfSearchMatch>& onPage);
     void clearMatches();
+    /// Handwriting was read meanwhile. What was found stays until it is known what there is now.
+    void refresh();
+    void takeFresh();
 
     AppState* m_app;
     QPointer<DocumentViewport> m_view;
@@ -89,6 +93,10 @@ private:
     QHash<int, QVector<PdfSearchMatch>> m_matches;
     int m_count = 0;
     bool m_done = false;
+    bool m_isRefreshing = false;
+    QHash<int, QVector<PdfSearchMatch>> m_fresh;  ///< Instead of m_matches, when they are complete
+    QSet<int> m_readPages;
+    QTimer m_readSoon;   ///< While somebody is writing
     QTimer m_scanSoon;   ///< While the user is typing
     QTimer m_marksSoon;  ///< While pages are coming in
 };

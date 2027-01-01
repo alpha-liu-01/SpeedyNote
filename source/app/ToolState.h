@@ -43,7 +43,6 @@ class ToolState : public QObject
     Q_PROPERTY(EraserMode eraserMode READ eraserMode WRITE setEraserMode NOTIFY changed)
     Q_PROPERTY(HighlightStyle highlightStyle READ highlightStyle WRITE setHighlightStyle NOTIFY changed)
     Q_PROPERTY(bool highlightOnRelease READ highlightOnRelease WRITE setHighlightOnRelease NOTIFY changed)
-    Q_PROPERTY(HighlighterMode highlighterMode READ highlighterMode WRITE setHighlighterMode NOTIFY changed)
 
 public:
     static constexpr qreal kMinEraser = 2.0;
@@ -113,8 +112,6 @@ public:
     void setHighlightStyle(HighlightStyle style);  ///< Not None: that is highlightOnRelease
     bool highlightOnRelease() const { return m_highlightOnRelease; }
     void setHighlightOnRelease(bool on);
-    HighlighterMode highlighterMode() const { return m_highlighterMode; }
-    void setHighlighterMode(HighlighterMode mode);
 
 signals:
     void changed();
@@ -144,7 +141,6 @@ private:
     EraserMode m_eraserMode = EraserMode::Normal;
     HighlightStyle m_highlightStyle = HighlightStyle::Cover;
     bool m_highlightOnRelease = true;
-    HighlighterMode m_highlighterMode = HighlighterMode::Pdf;
     Picked m_last;  ///< What the view in use has picked; new views start with it
 };
 

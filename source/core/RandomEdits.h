@@ -22,7 +22,9 @@
 #include "Revision.h"
 #include "../layers/VectorLayer.h"
 #include "../objects/TextBoxObject.h"
+#include "../strokes/Says.h"
 #include "../viewport/InputSystem.h"
+#include "../viewport/TestCanvas.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -49,7 +51,7 @@ public:
         Type, MoveObject, DeleteObject,
         AddPage, InsertPage, MovePage, DeletePage,
         AddLayer, RemoveLayer, MoveLayer, RenameLayer, ChooseLayer,
-        Recolour, Rewrite, MergeLayers,
+        Recolour, Rewrite, MergeLayers, Correct,
         Kinds
     };
     static const char* name(int kind)
@@ -59,7 +61,7 @@ public:
             "type", "move an object", "delete an object",
             "add a page", "insert a page", "move a page", "delete a page",
             "add a layer", "remove a layer", "move a layer", "rename a layer", "choose a layer",
-            "recolour a stroke", "change a text", "merge layers",
+            "recolour a stroke", "change a text", "merge layers", "correct",
         };
         return names[kind];
     }
@@ -84,12 +86,12 @@ public:
     QString step()
     {
         // How often, compared to the others
-        static constexpr std::array<int, Kinds> weights{30, 8, 8, 6, 9, 4, 6, 4, 3, 3, 2, 3, 2, 2, 1, 2, 2, 3, 4, 3, 1};
+        static constexpr std::array<int, Kinds> weights{30, 8, 8, 6, 9, 4, 6, 4, 3, 3, 2, 3, 2, 2, 1, 2, 2, 3, 4, 3, 1, 6};
         if (m_two) {
             m_now = &((m_which() % 2 ? m_second : m_widget).viewport());
         }
         for (;;) {
-            int pick = below(106);
+            int pick = below(112);
             int kind = 0;
             while (pick >= weights[size_t(kind)]) {
                 pick -= weights[size_t(kind)];
@@ -225,6 +227,7 @@ private:
                 return done ? QStringLiteral("%1 %2 times").arg(what).arg(done) : QString();
             }
             case Type: return type();
+            case Correct: return correct();
             case Rewrite: return rewrite();
             case MoveObject:
             case DeleteObject: return object(kind == DeleteObject);
@@ -317,6 +320,36 @@ private:
                  : drag({inside, inside + by / 2, inside + by});
         m_now->setCurrentTool(ToolType::Pen);  // that is when it is written
         return QStringLiteral("%1 stroke %2 on %3").arg(QLatin1String(recolour ? "recolour" : "move"), id, where(m_doc, place));
+    }
+
+    /// Says what one to four strokes that follow each other are.
+    QString correct()
+    {
+        const Place place = anyPlace(true);
+        const VectorStroke* stroke = anyStroke(place);
+        if (!stroke) return {};
+        const QString first = stroke->id;
+        const int count = 1 + below(4);
+        const Says says{below(6) ? QStringLiteral("word%1").arg(below(1000)) : QString(), NewId::make(), count};
+        UndoAction action;
+        action.type = UndoAction::CorrectInk;
+        action.layerIndex = m_doc.isEdgeless() ? m_now->edgelessActiveLayerIndex() : place.page->activeLayerIndex;
+        bool found = false;
+        for (VectorStroke& own : place.page->layer(action.layerIndex)->strokes()) {
+            found = found || own.id == first;
+            if (!found || action.segments.size() >= count) continue;
+            UndoAction::StrokeSegment segment;
+            segment.pageIndex = place.index;
+            segment.tileCoord = place.tile;
+            segment.stroke.id = own.id;
+            action.segments.append(segment);
+            action.saysBefore.append(Says::of(own));
+            action.saysAfter.append(says);
+            says.writeTo(own);
+        }
+        m_doc.isEdgeless() ? m_doc.markTileDirty(place.tile) : m_doc.markPageDirty(place.index);
+        session().push(action);
+        return QStringLiteral("correct %1 strokes from %2 on %3").arg(action.segments.size()).arg(first.left(8), where(m_doc, place));
     }
 
     QString rewrite()

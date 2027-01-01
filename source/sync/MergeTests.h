@@ -16,6 +16,7 @@
 #include "../core/MarkdownNote.h"
 #include "../core/NotebookHistory.h"
 #include "../core/RandomEdits.h"
+#include "../strokes/Says.h"
 
 #include <QDebug>
 #include <QTemporaryDir>
@@ -33,6 +34,7 @@ public:
             {"one order out of two", testOrder},
             {"only one of them changed: its files, to the byte", testOnlyOne},
             {"strokes: new, deleted, recoloured", testStrokes},
+            {"what was typed for ink", testSays},
             {"a stroke erased in two places", testParts},
             {"pieces that don't say where they come from", testOldPieces},
             {"brought back by undo", testUndo},
@@ -335,6 +337,45 @@ protected:  // SyncTests and ServerSyncTests use the same words
             QStringList order;
             for (const VectorStroke& s : doc.page(0)->layer(0)->strokes()) order << s.id;
             check(order.indexOf("stays") == 0 && order.last() == QLatin1String("of b"), "in the order they were drawn: " + order.join(", "));
+        });
+    }
+
+    static void say(Document& doc, const QStringList& ids, const QString& text)
+    {
+        const Says says{text, NewId::make(), int(ids.size())};
+        for (const QString& id : ids) {
+            says.writeTo(*stroke(*doc.page(0), id));
+        }
+        doc.markPageDirty(0);
+    }
+    static void testSays()
+    {
+        Two two([](Document& doc) {
+            for (const char* id : {"a", "b", "c", "d", "e", "f"}) {
+                draw(doc, QLatin1String(id), 100);
+            }
+            say(doc, {"e"}, "before");
+        });
+        two.change(0, [](Document& doc) {
+            say(doc, {"a"}, "first");
+            say(doc, {"c", "d"}, "earlier");
+            recolour(doc, "b", Qt::red);
+            say(doc, {"f"}, "typed");
+        });
+        two.change(1, [](Document& doc) {
+            say(doc, {"b"}, "second");
+            say(doc, {"c", "d"}, "later");
+            say(doc, {"e"}, "after");
+            recolour(doc, "a", Qt::blue);
+            erase(doc, "f");
+        });
+        check(strokes(two.merge()) == QStringList({"a", "b", "c", "d", "e", "f"}), "a stroke that was typed for stays");
+        two.change(0, [](Document& doc) {
+            const auto text = [&](const char* id) { return Says::of(*stroke(*doc.page(0), id)).text; };
+            check(text("a") == QLatin1String("first") && text("b") == QLatin1String("second"), "each has what was typed on one of the devices");
+            check(stroke(*doc.page(0), "a")->color == QColor(Qt::blue) && stroke(*doc.page(0), "b")->color == QColor(Qt::red), "with the colour of the other");
+            check(text("c") == QLatin1String("later") && text("d") == QLatin1String("later"), "the later text");
+            check(text("e") == QLatin1String("after") && text("f") == QLatin1String("typed"), "instead of what was there");
         });
     }
 

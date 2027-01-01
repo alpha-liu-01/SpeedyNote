@@ -33,7 +33,7 @@ public:
         const struct { const char* name; void (*run)(); } tests[] = {
             {"everyAction", everyAction}, {"letters", letters}, {"twoTabs", twoTabs}, {"fullScreen", fullScreen},
             {"asked", asked}, {"goingBack", goingBack}, {"unsaved", unsaved}, {"elsewhere", elsewhere},
-            {"untouched", untouched}, {"applied", applied}, {"deletedPage", deletedPage}, {"readText", readText},
+            {"untouched", untouched}, {"applied", applied}, {"deletedPage", deletedPage},
             {"marks", marks}, {"keptLayers", keptLayers}, {"trouble", trouble},
         };
         const QStringList only = qEnvironmentVariable("SN_TEST_PART").split(QLatin1Char('+'), Qt::SkipEmptyParts);
@@ -421,35 +421,6 @@ private:
         stage.app.talk().undo();
         Q::pump(200);
         check(two->pageCount() == 5 && two->pageIndexByUuid(uuid) == 2 && one->pageCount() == 4, "taken back where it was");
-    }
-
-    /// A double click on text that was read: to change it
-    static void readText()
-    {
-        Stage stage;
-        N::open(stage, N::make(QStringLiteral("One"), 1));
-        stage.notebook()->setOcrTextVisible(true);
-        OcrTextBlock block;
-        block.id = QStringLiteral("b");
-        block.text = QStringLiteral("read");
-        block.boundingRect = QRectF(150, 300, 200, 40);
-        auto text = OcrTextObject::createFromBlock(block, Qt::black, false);
-        text->visible = true;
-        stage.notebook()->page(0)->addObject(std::move(text));
-        stage.view()->update();
-        stage.view()->setCurrentTool(ToolType::ObjectSelect);
-        Q::pump(300);
-        const QPointF at = stage.view()->documentToViewport(stage.view()->pagePosition(0) + QPointF(250, 320))
-            + Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
-        Q::click(stage, at);
-        Q::click(stage, at);
-        Q::pump(400);
-        check(N::boxes(stage).size() == 1 && N::words(stage) == QLatin1String("read"), "it is a text box");
-        check(N::wordsOf(stage).isOn(), "and is written in");
-        N::type(stage, QStringLiteral("y"));
-        stage.app.back();
-        check(N::words(stage).contains(QLatin1Char('y')), "it gets what is typed");
-        stage.notebook()->clearModified();
     }
 
     /// In every direction pages can follow each other, a mark is where its page is.

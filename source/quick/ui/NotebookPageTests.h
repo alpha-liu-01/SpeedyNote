@@ -20,6 +20,7 @@
 #include "PagesModel.h"
 #include "PdfsModel.h"
 #include "QuickCards.h"
+#include "QuickInk.h"
 #include "QuickTools.h"
 #include "QuickWords.h"
 #include "QuickOptions.h"
@@ -30,11 +31,12 @@
 #include "../WordEditor.h"
 #include "../../app/Ocr.h"
 #include "../../core/DocumentSession.h"
+#include "../../core/NewId.h"
 #include "../../library/NotesFolders.h"
 #include "../../objects/ImageObject.h"
 #include "../../objects/LinkObject.h"
-#include "../../objects/OcrTextObject.h"
 #include "../../objects/TextBoxObject.h"
+#include "../../strokes/Says.h"
 #include "../../viewport/tools/StrokeTiles.h"
 
 #include <QInputMethod>
@@ -67,7 +69,7 @@ public:
             {"pages", pages}, {"between", between}, {"dragging", dragging}, {"copying", copying}, {"fromPdf", fromPdf}, {"headings", headings},
             {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting}, {"dropping", dropping}, {"map", map}, {"darkness", darkness}, {"oneFinger", oneFinger}, {"shapes", shapes}, {"shapesOnCanvas", shapesOnCanvas},
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"viewLocks", viewLocks},
-            {"handwriting", handwriting}, {"pdfs", pdfs},
+            {"handwriting", handwriting}, {"inkWords", inkWords}, {"inkWordsPhone", inkWordsPhone}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
             {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"ownFormulas", ownFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
             {"notes", notes}, {"notesOnWords", notesOnWords}, {"noteLinks", noteLinks}, {"pinned", pinned}, {"pinnedOnCanvas", pinnedOnCanvas}, {"notesPhone", notesPhone},
@@ -3926,15 +3928,203 @@ private:
         Q::pump(400);
         shot(stage, "handwriting");
         check(sheet(stage) == QLatin1String("handwriting"), "a sheet for the handwriting");
-        QQuickItem* row = stage.in("sheet", "option book/textShown");
-        const bool before = stage.notebook()->ocrTextVisible();
-        check(stage.click(row) && stage.notebook()->ocrTextVisible() != before, "the text can be shown");
-        check(!stage.in("sheet", "option book/cells")->isVisible(), "squares only");
-        stage.click("sheet", "option book/snapped");
-        Q::pump(100);
-        check(stage.notebook()->ocrSnapToBackground && stage.in("sheet", "option book/cells")->isVisible(), "if the text snaps to them");
         const auto languages = part<NotebookOptions>(stage).languages(true);
         check(languages.size() >= 2 && languages.first().toList().first().toString().isEmpty(), "as in the app, or another one");
+    }
+
+    /// A page with lines of handwriting that were read: each word is a wave of ink
+    static QString makeWritten(const QString& name, const QList<QStringList>& lines, double slope = 0, bool canvas = false)
+    {
+        const QString path = s_folder + QLatin1Char('/') + name + QStringLiteral(".snb");
+        const std::unique_ptr<Document> doc = Document::createNew(name, canvas ? Document::Mode::Edgeless : Document::Mode::Paged);
+        Page* page = canvas ? doc->getOrCreateTile(0, 0) : doc->page(0);
+        for (qsizetype n = 0; n < lines.size(); ++n) {
+            InkLine line;
+            line.at = {80, 200 + 90.0 * double(n)};
+            line.slope = slope;
+            line.top = -24;
+            line.bottom = 24;
+            double x = 0;
+            const double k = 1 / std::sqrt(1 + slope * slope);
+            for (const QString& text : lines[n]) {
+                InkWord word;
+                word.text = text;
+                word.from = x;
+                word.to = x + 22.0 * double(text.size());
+                VectorStroke stroke;
+                stroke.color = QColor(30, 40, 90);
+                stroke.baseThickness = 3;
+                for (double at = word.from; at <= word.to; at += 2) {
+                    const double y = 15 * std::sin(at / 4.2) * std::cos(at / 23);
+                    stroke.points.append({line.at + QPointF(at - slope * y, slope * at + y) * k, 0.7});
+                }
+                stroke.updateBoundingBox();
+                stroke.id = NewId::make();
+                line.strokes.append(stroke.id);
+                page->layer(0)->addStroke(stroke);
+                line.words.append(word);
+                x = word.to + 26;
+            }
+            page->inkText.lines.append(line);
+        }
+        page->inkText.engine = QString::number(InkText::kGeneration) + QStringLiteral(" test");
+        page->inkText.ink = InkText::inkOf(*page);
+        canvas ? doc->markTileDirty({0, 0}) : doc->markPageDirty(0);
+        check(doc->saveBundle(path), "a notebook with handwriting");
+        return path;
+    }
+    /// The middle of a word, in the window
+    static QPointF onWord(Stage& stage, int line, int word)
+    {
+        const InkLine& own = stage.notebook()->page(0)->inkText.lines[line];
+        const double x = (own.words[word].from + own.words[word].to) / 2, k = 1 / std::sqrt(1 + own.slope * own.slope);
+        return at(stage, own.at + QPointF(x, own.slope * x) * k);
+    }
+    static QString chosen(Stage& stage) { return stage.view()->selectedText(); }
+    static void drag(Stage& stage, const QPointF& from, const QPointF& to)
+    {
+        Q::mouse(stage, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        for (int i = 1; i <= 10; ++i) {
+            Q::mouse(stage, QEvent::MouseMove, from + (to - from) * i / 10.0, Qt::NoButton, Qt::LeftButton);
+            Q::pump(10);
+        }
+        Q::mouse(stage, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        Q::pump(200);
+    }
+
+    static void inkWords()
+    {
+        Stage stage;
+        open(stage, makeWritten(QStringLiteral("Written"), {{QStringLiteral("The"), QStringLiteral("quick"), QStringLiteral("brawn"), QStringLiteral("fox")},
+                                                          {QStringLiteral("jumps"), QStringLiteral("over"), QStringLiteral("the"), QStringLiteral("dog")}}, 0.06));
+        QuickTools& tools = part<QuickTools>(stage);
+        QuickInk& ink = part<QuickInk>(stage);
+        check(stage.notebook()->page(0)->inkText.lines.size() == 2, "what was read is there");
+        tools.pick(QStringLiteral("highlighter"));
+        Q::pump(300);
+        check(stage.notebook()->page(0)->inkText.lines.size() == 2, "and stays");
+        const qsizetype strokes = Q::strokes(*stage.notebook());
+
+        // With the pen, and then with the handles
+        stage.write(onWord(stage, 0, 1), onWord(stage, 0, 2));
+        Q::pump(300);
+        check(chosen(stage) == QLatin1String("quick brawn"), "two words with the pen");
+        check(stage.app.selected().value(QStringLiteral("ink")).toBool() && objects(stage) == 0, "they stay selected, and nothing is marked");
+        const QQuickItem* const copy = stage.in("selection", "copy");
+        const QQuickItem* const mark = stage.in("selection", "highlight");
+        check(copy && copy->isVisible() && stage.in("selection", "find")->isVisible() && stage.in("selection", "correct")->isVisible() && mark && !mark->isVisible(), "Copy, Search and Correct");
+        shot(stage, "ink_selected");
+        QQuickItem* const last = Q::Stage::find(stage.app.root(), QLatin1String("inkLast"));
+        check(last && last->isVisible() && last->width() >= 44 && ink.ends().size() == 2, "a handle at each end");
+        if (!last) {
+            return;
+        }
+        const QPointF grip = last->mapToScene(QPointF(23, 15));
+        // The line is a little above the handle
+        const auto pullTo = [&](int end, const QPointF& word) { return word - ink.ends().value(end).toPointF() + QPointF(0, 12); };
+        drag(stage, grip, grip + pullTo(1, onWord(stage, 1, 1)));
+        check(chosen(stage) == QLatin1String("quick brawn fox\njumps over"), qPrintable(QStringLiteral("pulled into the next line: ") + chosen(stage)));
+        QQuickItem* const first = Q::Stage::find(stage.app.root(), QLatin1String("inkFirst"));
+        const QPointF other = first->mapToScene(QPointF(25, 15));
+        drag(stage, other, other + pullTo(0, onWord(stage, 0, 3)));
+        check(chosen(stage) == QLatin1String("fox\njumps over"), qPrintable(QStringLiteral("and from the other side: ") + chosen(stage)));
+        check(Q::strokes(*stage.notebook()) == strokes, "which writes nothing");
+
+        // What works in a PDF works here
+        Q::key(stage, Qt::Key_C, {}, Qt::ControlModifier);
+        check(QGuiApplication::clipboard()->text() == QLatin1String("fox\njumps over"), "Ctrl+C");
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(100);
+        check(chosen(stage).isEmpty() && ink.ends().isEmpty(), "Escape");
+        drag(stage, onWord(stage, 1, 0), onWord(stage, 1, 3));
+        check(chosen(stage) == QLatin1String("jumps over the dog"), "with the mouse");
+
+        // Search
+        Q::click(stage, onWord(stage, 1, 3));
+        Q::pump(300);
+        FindModel& find = part<FindModel>(stage);
+        stage.view()->putDownSelection();
+        stage.write(onWord(stage, 0, 3), onWord(stage, 0, 3) + QPointF(8, 0));
+        Q::pump(200);
+        check(stage.click("selection", "find") && find.isOpen(), "the word is searched for");
+        check(wait([&] { return find.count() == 1 && !find.isBusy(); }), "and found in the ink");
+        find.setText(QStringLiteral("brown"));
+        check(wait([&] { return find.count() == 0 && !find.isBusy(); }), "what was read wrong isn't found");
+
+        // Correct
+        stage.write(onWord(stage, 0, 2), onWord(stage, 0, 2) + QPointF(8, 0));
+        Q::pump(200);
+        check(stage.click("selection", "correct") && ink.isOpen() && ink.text() == QLatin1String("The quick brawn fox"), "the card has the whole line");
+        QQuickItem* const field = Q::Stage::find(stage.app.root(), QLatin1String("inkText"));
+        check(field && field->hasActiveFocus(), "one can type at once");
+        shot(stage, "ink_correct");
+        field->setProperty("text", QStringLiteral("The quick brown fox"));
+        Q::key(stage, Qt::Key_Return);
+        Q::pump(200);
+        const auto saysNow = [&] { return stage.notebook()->page(0)->inkText.lines[0].text(); };
+        check(!ink.isOpen() && saysNow() == QLatin1String("The quick brown fox"), "Enter takes it");
+        check(Says::of(stage.notebook()->page(0)->layer(0)->strokes()[2]).text == QLatin1String("brown"), "the ink has it");
+        check(Q::strokes(*stage.notebook()) == strokes && objects(stage) == 0, "and is as it was");
+        check(wait([&] { return find.count() == 1 && !find.isBusy(); }), "the search finds it, without being asked again");
+        shot(stage, "ink_found");
+        stage.app.run(QStringLiteral("edit.undo"));
+        Q::pump(100);
+        check(!Says::isOn(stage.notebook()->page(0)->layer(0)->strokes()[2]), "one step back");
+        stage.app.run(QStringLiteral("edit.redo"));
+        Q::pump(100);
+        check(Says::of(stage.notebook()->page(0)->layer(0)->strokes()[2]).text == QLatin1String("brown"), "and forward");
+
+        // Changed one's mind, and not writing at all
+        stage.view()->putDownSelection();
+        stage.write(onWord(stage, 1, 1), onWord(stage, 1, 1) + QPointF(8, 0));
+        Q::pump(200);
+        stage.app.run(QStringLiteral("ink.correct"));
+        Q::pump(200);
+        Q::type(stage, QStringLiteral("xyz"));
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(200);
+        check(!ink.isOpen() && stage.notebook()->page(0)->inkText.lines[1].text() == QLatin1String("jumps over the dog"), "Escape forgets what was typed");
+
+        // The ink of the words, for the lasso
+        stage.view()->putDownSelection();
+        stage.write(onWord(stage, 1, 1), onWord(stage, 1, 2));
+        Q::pump(200);
+        stage.app.run(QStringLiteral("ink.select"));
+        Q::pump(300);
+        check(stage.app.selected().value(QStringLiteral("kind")) == QLatin1String("strokes") || stage.view()->hasLassoSelection(), "their ink is selected");
+        shot(stage, "ink_lasso");
+        stage.app.clearSelection();
+
+        // Saved and opened again
+        stage.app.run(QStringLiteral("file.save"));
+        Q::pump(500);
+        const auto again = Document::loadBundle(s_folder + QStringLiteral("/Written.snb"));
+        check(again && again->page(0)->inkText.lines.value(0).text() == QLatin1String("The quick brown fox")
+                  && Says::of(again->page(0)->layer(0)->strokes()[2]).text == QLatin1String("brown"), "it is in the notebook");
+    }
+
+    static void inkWordsPhone()
+    {
+        Stage stage({400, 800});
+        open(stage, makeWritten(QStringLiteral("Small"), {{QStringLiteral("Small"), QStringLiteral("windo")}, {QStringLiteral("next"), QStringLiteral("line")}}));
+        part<QuickTools>(stage).pick(QStringLiteral("highlighter"));
+        Q::pump(300);
+        QuickInk& ink = part<QuickInk>(stage);
+        // A finger selects as well, if it is the one that writes
+        stage.write(onWord(stage, 0, 1), onWord(stage, 0, 1) + QPointF(6, 0));
+        Q::pump(300);
+        check(chosen(stage) == QLatin1String("windo"), "a word on a phone");
+        shot(stage, "ink_phone_selected");
+        QQuickItem* const correct = stage.in("selection", "correct");
+        const QPointF right = correct ? correct->mapToScene(QPointF(correct->width(), 0)) : QPointF(1e6, 0);
+        check(right.x() <= 400, "the menu has room");
+        check(stage.click("selection", "correct") && ink.isOpen(), "the card");
+        shot(stage, "ink_phone_correct");
+        QQuickItem* const card = Q::Stage::find(stage.app.root(), QLatin1String("inkCard"));
+        const QRectF place(card->mapToScene({0, 0}), QSizeF(card->width(), card->height()));
+        check(QRectF(0, 0, 400, 800).contains(place) && !place.intersects(ink.line()), "beside the line, and all of it can be seen");
+        check(stage.click("inkDone") && !ink.isOpen(), "Done");
+        check(!Says::isOn(stage.notebook()->page(0)->layer(0)->strokes()[1]), "nothing was changed");
     }
 
     static void pdfs()

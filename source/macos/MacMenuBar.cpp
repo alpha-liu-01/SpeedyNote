@@ -107,7 +107,7 @@ void MacMenuBar::create()
                  "tool.straight", "-"});
     fill(tools->addMenu(tr("Highlighter Style")),
          {"highlighter.style_none", "highlighter.style_cover", "highlighter.style_underline",
-          "highlighter.style_dotted", "-", "highlighter.toggle_source"});
+          "highlighter.style_dotted"});
     fill(tools->addMenu(tr("Annotation")),
          {"annotation.highlight", "annotation.open", "annotation.adjust", "-", "link.slot_1", "link.slot_2", "link.slot_3"});
     fill(tools->addMenu(tr("Object")),
@@ -117,8 +117,7 @@ void MacMenuBar::create()
          {"layer.new", "layer.toggle_visibility", "layer.select_all", "layer.select_top",
           "layer.select_bottom", "layer.merge"});
     fill(tools->addMenu(tr("Handwriting")),
-         {"ocr.show_sheet", "-", "ocr.scan_page", "ocr.scan_all", "ocr.auto_ocr", "-", "ocr.show_text", "ocr.snap_grid", "-",
-          "ocr.lock", "ocr.lock_all", "ocr.make_text_box"});
+         {"ocr.show_sheet", "-", "ocr.scan_page", "ocr.scan_all", "ocr.auto_ocr", "-", "ink.correct"});
 
     // The system adds what windows can do, and the windows.
     fill(bar->addMenu(tr("&Window")), {"-", "navigation.next_tab", "navigation.prev_tab"});

@@ -215,6 +215,7 @@ speedynote import ~/Downloads/*.snbx -d ~/Notes/
 | `export-snbx` | Export notebooks to .snbx packages |
 | `import`      | Import .snbx packages as notebooks |
 | `history`     | List or restore earlier versions of a notebook |
+| `text`        | Print what the handwriting in a notebook says |
 | `sync`        | Merge what sync programs left, and sync with a WebDAV server |
 
 Without a folder, the commands work with your notes folder, as it is set in the launcher (`Documents/SpeedyNote` if you never changed it). A notebook in it can be named as it is there, for example `Physics/Optics`.
@@ -341,6 +342,22 @@ speedynote history ~/Notes/Physics.snb --page 3 --restore 2026-12-24T18:30:05
 | `--page <page>`    | Only this page: its number, or its id if it was deleted    |
 | `--restore <time>` | Go back to the version of this time, as in the list        |
 | `--json`           | Output results as JSON                                     |
+
+### Text
+
+```bash
+# What does my handwriting say?
+speedynote text Physics > physics.txt
+speedynote text ~/Notes/Physics.snb --page 3
+```
+
+Pages that haven't been read yet are read for this, which takes a while. The notebook isn't changed.
+
+| Option            | Description                                     |
+| ----------------- | ----------------------------------------------- |
+| `--page <number>` | Only this page                                  |
+| `--known`         | Only what has been read already                 |
+| `--json`          | Output results as JSON, with the place of each line |
 
 ### Sync
 

@@ -680,6 +680,50 @@ inline void testMarks()
 }
 
 /// One tile at a time, in another thread, from a file; and what is in memory stays.
+/// What was read, on one page and on sheets. A line may go over several tiles and sheets.
+inline void testHandwriting()
+{
+    auto doc = newCanvas(QStringLiteral("Ink"));
+    const auto write = [&](const QPointF& from, const QPointF& to, const QStringList& words) {
+        const VectorStroke whole = stroke(from, to, Qt::black, 3);
+        addStroke(doc.get(), whole);
+        const auto coord = doc->tileCoordForPoint(from);
+        Page* tile = doc->getTile(coord.first, coord.second);
+        tile->inkText.lines.append(ObjectExportTests::writtenLine(words, from - QPointF(coord.first * kTile, coord.second * kTile), 0,
+                                                                  {tile->vectorLayers[0]->strokes().last().id}));
+    };
+    write({-1900, -600}, {-1700, -600}, {QStringLiteral("first")});
+    write({900, 100}, {1260, 100}, {QStringLiteral("over"), QStringLiteral("the"), QStringLiteral("border"), QStringLiteral("there")});
+    write({4000, 3000}, {4200, 3000}, {QStringLiteral("last"), QStringLiteral("words")});
+    PdfExportOptions options;
+    options.canvasLayout = PdfExportOptions::CanvasLayout::OnePage;
+    {
+        Pdf one(doc.get(), options);
+        const QString text = one.pages == 1 ? one.text(0).simplified() : QString();
+        check(text.contains(QStringLiteral("over the border there")) && text.contains(QStringLiteral("first")) && text.contains(QStringLiteral("last words")),
+              QStringLiteral("handwriting on one page: %1").arg(text));
+        const auto at = ObjectExportTests::placesInPdf(one.bytes, 0, QStringLiteral("last"));
+        const auto from = ObjectExportTests::placesInPdf(one.bytes, 0, QStringLiteral("first"));
+        check(at.size() == 1 && from.size() == 1 && QLineF(at[0][0] - from[0][0], QPointF(5900, 3600)).length() < 3, QStringLiteral("where the ink is"));
+    }
+    options.canvasLayout = PdfExportOptions::CanvasLayout::Sheets;
+    options.sheetSize = 4;
+    Pdf sheets(doc.get(), options);
+    QMap<QString, int> count;
+    bool overview = false;
+    for (int i = 0; i < sheets.pages; ++i) {
+        const QString text = sheets.text(i);
+        for (const char* word : {"first", "over", "the", "border", "there", "last", "words"}) {
+            if (!text.contains(QRegularExpression(QStringLiteral("\\b%1\\b").arg(QLatin1String(word))))) {
+                continue;
+            }
+            ++count[QLatin1String(word)];
+            overview = overview || i == 0;
+        }
+    }
+    check(sheets.pages > 3 && count.size() == 7 && !overview && !sheets.repaired, QStringLiteral("handwriting on %1 sheets").arg(sheets.pages));
+}
+
 inline void testTilesLeaveMemory()
 {
     QTemporaryDir dir;
@@ -793,6 +837,7 @@ inline bool runAllTests()
     testSizes();
     testPaper();
     testMarks();
+    testHandwriting();
     testTilesLeaveMemory();
     testContentsInFile();
     testCancel();

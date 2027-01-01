@@ -15,7 +15,6 @@
 #include "ImageObject.h"
 #include "InsertedObject.h"
 #include "LinkObject.h"
-#include "OcrTextObject.h"
 #include "TextBoxObject.h"
 #include "UnknownObject.h"
 
@@ -77,44 +76,6 @@ public:
         wrapped->size = QSizeF(140, 60);
         wrapped->alignment = TextAlignment::Right;
         add("text box, old, wrapped", std::move(wrapped));
-
-        const auto word = [](const QString& text, const QRectF& rect, bool characters) {
-            OcrTextBlock::WordSegment w;
-            w.text = text;
-            w.boundingRect = rect;
-            for (int i = 0; characters && i < text.size(); ++i) {
-                const qreal width = rect.width() / text.size();
-                w.charBoundingBoxes.append(
-                    QRectF(rect.x() + i * width, rect.y(), width, rect.height()));
-            }
-            return w;
-        };
-        const auto ocr = [&](bool characters) {
-            auto o = std::make_unique<OcrTextObject>();
-            o->visible = true;
-            o->text = QStringLiteral("two words");
-            o->size = QSizeF(200, 32);
-            o->wordSegments = {word(QStringLiteral("two"), QRectF(104, 102, 60, 28), characters),
-                               word(QStringLiteral("words"), QRectF(190, 102, 100, 28), characters)};
-            return o;
-        };
-        add("read text", ocr(false));
-        add("read text, by character", ocr(true));
-        auto unsure = ocr(false);
-        unsure->showConfidence = true;
-        unsure->confidence = 0.1f;
-        add("read text, unsure", std::move(unsure));
-        auto locked = ocr(false);
-        locked->ocrLocked = true;
-        locked->backgroundColor = QColor(40, 40, 40);
-        locked->fontColor = Qt::white;
-        add("read text, locked", std::move(locked));
-        auto snapped = ocr(false);
-        snapped->ocrSnapEnabled = true;
-        add("read text, on a grid", std::move(snapped));
-        auto cells = ocr(false);
-        cells->ocrSnapEnabled = cells->ocrCjkGridMode = true;
-        add("read text, in cells", std::move(cells));
 
         const auto highlight = [](HighlightRegion::Style style, bool badge) {
             auto l = std::make_unique<LinkObject>();
@@ -226,15 +187,13 @@ public:
             p.end();
             check(upright == before && o.rotation == 30, s.name, "renderUpright() turns it");
             o.rotation = 0;
-            if (!dynamic_cast<OcrTextObject*>(&o)) {
-                o.position += QPointF(8, 16);
-                check(o.pictureKey() == key, s.name, "the position is in the key");
-            }
+            o.position += QPointF(8, 16);
+            check(o.pictureKey() == key, s.name, "the position is in the key");
         }
         check(instances.size() == count, "all", "two have the same instance()");
-        printf("  %s %d objects, %d changes that show\n", ok && changed > 60 ? "PASS" : "FAIL", count,
+        printf("  %s %d objects, %d changes that show\n", ok && changed > 50 ? "PASS" : "FAIL", count,
                changed);
-        ok &= changed > 60;
+        ok &= changed > 50;
         printf("%s\n", ok ? "=== Pictures of objects: PASSED ===" : "=== Pictures of objects: FAILED ===");
         return ok;
     }
@@ -267,24 +226,6 @@ private:
             change(out, "alignment", text->alignment, TextAlignment::Center);
             change(out, "border", text->showBorder, !text->showBorder);
             change(out, "layout version", text->textLayoutVersion, 1 - text->textLayoutVersion);
-        }
-        if (auto* ocr = dynamic_cast<OcrTextObject*>(&o)) {
-            auto words = ocr->wordSegments;
-            words.last().boundingRect.translate(10, 6);
-            for (QRectF& r : words.last().charBoundingBoxes) {
-                r.translate(10, 6);
-            }
-            change(out, "word's place", ocr->wordSegments, words);
-            words = ocr->wordSegments;
-            words.first().text = QStringLiteral("one");
-            change(out, "word", ocr->wordSegments, words);
-            change(out, "position", ocr->position, ocr->position + QPointF(5, 3));
-            change(out, "confidence", ocr->confidence, 0.45f);
-            change(out, "lock", ocr->ocrLocked, !ocr->ocrLocked);
-            change(out, "confidence mark", ocr->showConfidence, !ocr->showConfidence);
-            change(out, "snapping", ocr->ocrSnapEnabled, !ocr->ocrSnapEnabled);
-            change(out, "cells", ocr->ocrCjkGridMode, !ocr->ocrCjkGridMode);
-            change(out, "grid", ocr->ocrGridSpacing, 24);
         }
         if (auto* image = dynamic_cast<ImageObject*>(&o); image && image->isLoaded()) {
             // The size stretches it: not another picture

@@ -700,7 +700,7 @@ private:
                          << QPointF(520, 250) << QPointF(430, 200);
 
         PdfSearchMatch ocr;
-        ocr.source = PdfSearchMatch::OcrText;  // page coordinates
+        ocr.source = PdfSearchMatch::Ink;  // page coordinates
         ocr.pageIndex = 0;
         ocr.boundingRect = QRectF(80, 100, 220, 34);
         PdfSearchMatch pdf;
@@ -741,11 +741,12 @@ private:
         view.setCurrentTool(ToolType::Highlighter);
 
         view.m_showTileBoundaries = true;
-        view.m_highlighter->m_textSelection.source = HighlighterController::TextSelection::Source::Ocr;
+        view.m_highlighter->m_textSelection.source = HighlighterController::TextSelection::Source::Ink;
         view.m_highlighter->m_textSelection.highlightRects = {QRectF(tile - 320, 300, 260, 26),
                                                QRectF(tile - 320, 332, 420, 26)};
+        useBands(view);
         PdfSearchMatch match;
-        match.source = PdfSearchMatch::OcrTextTile;  // tile-local
+        match.source = PdfSearchMatch::InkTile;  // tile-local
         match.pageIndex = 0;
         match.tileX = 1;
         match.tileY = 0;
@@ -809,6 +810,13 @@ private:
         return shot(view);
     }
 
+    static void useBands(DocumentViewport& view)
+    {
+        for (const QRectF& rect : std::as_const(view.m_highlighter->m_textSelection.highlightRects)) {
+            view.m_highlighter->m_textSelection.bands.append(QPolygonF(rect));
+        }
+    }
+
     /// Text selection in highlight-adjust mode: carets at both ends.
     static QImage textAdjustScene()
     {
@@ -816,10 +824,11 @@ private:
         DocumentViewport& view = *f.view;
         frame(view, 1.0, QPointF(-20, -20));
         view.setCurrentTool(ToolType::Highlighter);
-        view.m_highlighter->m_textSelection.source = HighlighterController::TextSelection::Source::Ocr;
+        view.m_highlighter->m_textSelection.source = HighlighterController::TextSelection::Source::Ink;
         view.m_highlighter->m_textSelection.pageIndex = 0;
         view.m_highlighter->m_textSelection.highlightRects = {QRectF(80, 100, 300, 24),
                                                QRectF(80, 130, 200, 24)};
+        useBands(view);
         view.m_highlighter->m_adjustSession.active = true;
         const QImage image = shot(view);
         view.m_highlighter->m_adjustSession.active = false;

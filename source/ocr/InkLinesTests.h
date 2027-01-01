@@ -13,7 +13,8 @@
 
 #include "InkLineFinder.h"
 #include "OcrBench.h"
-#include "OcrWorker.h"
+#include "InkReader.h"
+#include "../core/Page.h"
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -381,51 +382,47 @@ private:
     QVector<VectorStroke> m_strokes;
 };
 
-inline bool testWorker()
+inline bool testReader()
 {
     qDebug() << "=== Test: Only changed lines are read again ===";
     bool ok = true;
-    const QByteArray before = qgetenv("SPEEDYNOTE_INK_LINES");
-    qputenv("SPEEDYNOTE_INK_LINES", "1");
     const std::vector<Stroke> ink = scribbles(500, 12);
-    QVector<VectorStroke> page;
+    Page page;
     for (size_t i = 0; i < 480; ++i)
-        page.append(stroke(ink[i], int(i)));
+        page.activeLayer()->addStroke(stroke(ink[i], int(i)));
     int asked = 0;
-    OcrWorker worker;
-    worker.setEngine(std::make_unique<CountingEngine>(&asked));
-    QVector<OcrTextBlock> blocks;
-    QObject::connect(&worker, &OcrWorker::resultsReady, &worker, [&](const QString&, const QVector<OcrTextBlock>& all) { blocks = all; });
-    const auto asks = [&](const auto& run) {
+    InkReader reader;
+    reader.setEngine(std::make_unique<CountingEngine>(&asked));
+    InkText text;
+    const auto read = [&] {
         asked = 0;
-        blocks.clear();
-        run();
+        InkReader::Job job;
+        job.page = page.uuid;
+        job.containers[{0, 0}] = [&] { return InkPieces::Container::of(page); };
+        const InkReader::Result result = reader.readNow(job);
+        if (!result.read.isEmpty())
+            page.inkText = text = result.read.first().text;
         return asked;
     };
-    const auto read = [&] { worker.processPageIncremental(QStringLiteral("p"), page, {}); };
     InkLineFinder finder;
-    const int lines = int(finder.linesOf(page).size());
-    ok &= check(asks(read) == lines && blocks.size() == lines && lines > 8, "each line once");
+    const int lines = int(finder.linesOf(page.activeLayer()->strokes()).size());
+    ok &= check(read() == lines && text.lines.size() == lines && lines > 8, "each line once");
     QSet<QString> seen;
     int strokes = 0;
-    for (const auto& block : std::as_const(blocks)) {
-        strokes += int(block.sourceStrokeIds.size());
-        for (const QString& id : block.sourceStrokeIds)
+    for (const InkLine& line : std::as_const(text.lines)) {
+        strokes += int(line.strokes.size());
+        for (const QString& id : line.strokes)
             seen.insert(id);
     }
     ok &= check(seen.size() == strokes, "a stroke is in two lines");
-    ok &= check(asks(read) == 0 && blocks.size() == lines, "nothing changed, nothing to read");
-    page.append(stroke(ink[480], 480));
-    const int one = asks(read);
-    ok &= check(one >= 1 && one <= 3, "one more stroke: only its line, or one next to it");
-    ok &= check(asks([&] { worker.processPage(QStringLiteral("p"), page, {QStringLiteral("7")}); }) <= 3, "one left out");
-    const int now = int(finder.linesOf(page).size());
-    ok &= check(asks([&] { worker.setLanguage(QStringLiteral("b")); read(); }) == now, "another language: everything again");
-    ok &= check(asks([&] { worker.processBatch({QStringLiteral("p"), QStringLiteral("q")}, {page, page.mid(0, 50)}, {{}, {}}); }) > 0, "several pages");
-    if (before.isNull())
-        qunsetenv("SPEEDYNOTE_INK_LINES");
-    else
-        qputenv("SPEEDYNOTE_INK_LINES", before);
+    ok &= check(read() == 0 && text.lines.size() == lines && !text.isOutdated(page), "nothing changed, nothing to read");
+    page.activeLayer()->addStroke(stroke(ink[480], 480));
+    ok &= check(text.isOutdated(page), "one more stroke: to be read");
+    const int one = read();
+    ok &= check(one >= 1 && one <= 3, "only its line, or one next to it");
+    const int now = int(text.lines.size());
+    reader.setLanguage(QStringLiteral("b"));
+    ok &= check(read() == now, "another language: everything again");
     qDebug() << (ok ? "PASS" : "FAIL") << "- only changed lines";
     return ok;
 }
@@ -480,7 +477,7 @@ inline bool runAllTests()
     ok &= testOddInk();
     ok &= testStepByStep();
     ok &= testFinder();
-    ok &= testWorker();
+    ok &= testReader();
     ok &= testSameBits();
     ok &= testTime();
     qDebug() << (ok ? "ALL TESTS PASSED!" : "SOME TESTS FAILED!");

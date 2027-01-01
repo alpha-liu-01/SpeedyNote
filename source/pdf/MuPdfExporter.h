@@ -103,6 +103,7 @@ struct PdfExportResult {
 // Forward declarations for MuPDF implementation
 class Page;
 class ImageObject;
+class InkTextPdf;
 class InsertedObject;
 class LinkObject;
 class ObjectPdf;
@@ -419,6 +420,7 @@ private:
      * @return true if successful
      */
     bool writeMetadata();
+    bool writeInkFont();
     
     /**
      * @brief Copy and adjust outline/bookmarks for page range.
@@ -462,6 +464,7 @@ private:
     std::unique_ptr<ObjectPdf> m_objectPdf;    ///< made for the first such object
     std::vector<PlacedObject> m_placedObjects;
     std::unique_ptr<PdfStreams> m_streams;
+    std::unique_ptr<InkTextPdf> m_inkText;
     std::unique_ptr<Canvas> m_canvas;
     
     // Export state

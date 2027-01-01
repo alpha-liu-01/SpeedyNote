@@ -23,7 +23,6 @@
 #include "Page.h"
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
-#include "../objects/OcrTextObject.h"
 #include "../pdf/PdfTileCache.h"
 #include "../pdf/PdfTileTests.h"  // writeSyntheticPdf()
 #include "../strokes/VectorStroke.h"
@@ -1913,20 +1912,6 @@ public:
             return false;
         }
 
-        auto ocr = std::make_unique<OcrTextObject>();
-        ocr->position = QPointF(50.0, 50.0);
-        ocr->size = QSizeF(180.0, 80.0);
-        OcrTextObject* ocrRaw = ocr.get();
-        page->addObject(std::move(ocr));
-        viewport.m_objectTool->m_selectedObjects = {ocrRaw};
-        const QRectF ocrBounds = viewport.m_objectTool->objectBoundsInViewport(ocrRaw);
-        if (viewport.m_objectTool->objectHandleAtPoint(
-                QPointF(ocrBounds.center().x(), ocrBounds.bottom()))
-                != DocumentViewport::HandleHit::Bottom) {
-            printf("FAILED: OCR resize handles changed\n");
-            return false;
-        }
-
         auto prepareResize = [&](TextBoxObject* box,
                                  DocumentViewport::HandleHit handle) {
             viewport.m_objectTool->m_selectedObjects = {box};
@@ -2383,14 +2368,6 @@ public:
             return fail("tool change did not commit active edit");
         viewport.setCurrentTool(ToolType::ObjectSelect);
 
-        auto ocr = std::make_unique<OcrTextObject>();
-        ocr->text = QStringLiteral("OCR");
-        OcrTextObject* ocrRaw = ocr.get();
-        page->addObject(std::move(ocr));
-        viewport.startInlineTextEdit(ocrRaw, false);
-        if (viewport.m_textBoxes->hasActiveInlineTextEdit())
-            return fail("OCR object entered user inline editor");
-
         viewport.m_objectTool->m_selectedObjects.clear();
         viewport.startInlineTextEdit(box, false);
         page->removeObject(boxId);
@@ -2461,15 +2438,14 @@ public:
         viewport.selectObject(box, false);
         if (boxes.selectedTextBoxForFormatting() != box)
             return fail("the selected box would not be changed");
-        auto ocr = std::make_unique<OcrTextObject>();
-        ocr->text = QStringLiteral("OCR");
-        OcrTextObject* ocrRaw = ocr.get();
-        page->addObject(std::move(ocr));
-        viewport.selectObject(ocrRaw, false);
+        auto image = std::make_unique<ImageObject>();
+        ImageObject* picture = image.get();
+        page->addObject(std::move(image));
+        viewport.selectObject(picture, false);
         const TextBoxState untouched = box->captureState();
         boxes.changeSelectedTextBox(Change::FontSize, 40.0);
         if (boxes.selectedTextBoxForFormatting() || !viewport.undoStack().isEmpty())
-            return fail("recognized text was taken for a text box");
+            return fail("a picture was taken for a text box");
         viewport.selectObject(box, true);
         boxes.changeSelectedTextBox(Change::FontSize, 40.0);
         if (boxes.selectedTextBoxForFormatting() || !viewport.undoStack().isEmpty()
@@ -2919,15 +2895,14 @@ public:
         if (doc->pageLinkMarkers().size() != 1)
             return fail("annotation with a filled slot produced no marker");
 
-        auto ocr = std::make_unique<OcrTextObject>();
-        ocr->text = QStringLiteral("OCR");
-        OcrTextObject* ocrRaw = ocr.get();
-        page->addObject(std::move(ocr));
-        viewport.selectObject(ocrRaw, false);
+        auto image = std::make_unique<ImageObject>();
+        ImageObject* picture = image.get();
+        page->addObject(std::move(image));
+        viewport.selectObject(picture, false);
         if (viewport.m_links->selectedLinkForBar())
-            return fail("recognized text was taken for an annotation");
+            return fail("a picture was taken for an annotation");
         viewport.selectObject(link, false);
-        viewport.selectObject(ocrRaw, true);
+        viewport.selectObject(picture, true);
         if (viewport.m_links->selectedLinkForBar())
             return fail("one of several selected objects was taken");
         viewport.m_objectTool->deselectAllObjects();
@@ -2950,7 +2925,7 @@ public:
         viewport.m_highlighter->m_autoHighlightStyle = DocumentViewport::HighlightStyle::Cover;
         viewport.m_highlighter->m_textSelection.clear();
         viewport.m_highlighter->m_textSelection.source =
-            HighlighterController::TextSelection::Source::Ocr;
+            HighlighterController::TextSelection::Source::Ink;
         viewport.m_highlighter->m_textSelection.pageIndex = 0;
         viewport.m_highlighter->m_textSelection.startBoxIndex = 0;
         viewport.m_highlighter->m_textSelection.endBoxIndex = 0;
@@ -2982,7 +2957,7 @@ public:
             return fail("region rects are not object-local");
         if (annotation->region.style != HighlightRegion::Style::Cover
             || annotation->region.sourceRange.source
-                   != HighlightRegion::Source::Ocr)
+                   != HighlightRegion::Source::Ink)
             return fail("annotation did not record style and selection source");
         if (annotation->region.sourceRange.pageUuid != page->uuid)
             return fail("annotation did not record its page uuid");
@@ -3017,6 +2992,35 @@ public:
      * cross-notebook page copy remaps or stales the source range without ever
      * dropping the rects.
      */
+    /// A line that was read there, with characters of the same width. On a canvas in the
+    /// tile it is in.
+    static void seedInk(DocumentViewport& viewport, const QString& text, QRectF where)
+    {
+        Document* const doc = viewport.document();
+        Page* page = doc->page(0);
+        if (doc->isEdgeless()) {
+            const auto tile = doc->tileCoordForPoint(where.topLeft());
+            page = doc->getOrCreateTile(tile.first, tile.second);
+            where.translate(-QPointF(tile.first, tile.second) * Document::EDGELESS_TILE_SIZE);
+        }
+        InkLine line;
+        line.at = {where.left(), where.center().y()};
+        line.top = -where.height() / 2;
+        line.bottom = where.height() / 2;
+        const double one = where.width() / text.size();
+        int at = 0;
+        for (const QString& part : text.split(QLatin1Char(' '))) {
+            InkWord word;
+            word.text = part;
+            word.from = at * one;
+            word.to = (at + part.size()) * one;
+            line.words.append(word);
+            at += int(part.size()) + 1;
+        }
+        page->inkText.lines = {line};
+        viewport.m_highlighter->loadInk(0);
+    }
+
     static bool testHighlightAnnotationGeometry() {
         printf("  testHighlightAnnotationGeometry... ");
 
@@ -3025,12 +3029,12 @@ public:
             return false;
         };
 
-        auto commitOcrHighlight = [](DocumentViewport& vp, int pageIndex,
+        auto commitInkHighlight = [](DocumentViewport& vp, int pageIndex,
                                      const QVector<QRectF>& rects,
                                      const QString& text) -> LinkObject* {
             vp.m_highlighter->m_textSelection.clear();
             vp.m_highlighter->m_textSelection.source =
-                HighlighterController::TextSelection::Source::Ocr;
+                HighlighterController::TextSelection::Source::Ink;
             vp.m_highlighter->m_textSelection.pageIndex = pageIndex;
             vp.m_highlighter->m_textSelection.startBoxIndex = 0;
             vp.m_highlighter->m_textSelection.startCharIndex = 0;
@@ -3058,7 +3062,7 @@ public:
             // Text hugging the left edge: the badge would land at x = -26, and
             // clamping the object to the page would shove the whole mark right,
             // off the words it annotates.
-            LinkObject* edgeMark = commitOcrHighlight(
+            LinkObject* edgeMark = commitInkHighlight(
                 viewport, 0, {QRectF(2.0, 40.0, 300.0, 14.0)},
                 QStringLiteral("flush left"));
             if (!edgeMark)
@@ -3070,7 +3074,7 @@ public:
 
             // A page-wide mark is the case clampAxis() would have centred.
             const QSizeF pageSize = doc->pageSizeAt(0);
-            LinkObject* wideMark = commitOcrHighlight(
+            LinkObject* wideMark = commitInkHighlight(
                 viewport, 0,
                 {QRectF(0.0, 100.0, pageSize.width() + 40.0, 14.0)},
                 QStringLiteral("wider than the page"));
@@ -3101,7 +3105,7 @@ public:
             // selection has a gap inside the box that must not respond, which a
             // single-line mark could not distinguish.
             viewport.setCurrentTool(ToolType::Highlighter);
-            LinkObject* twoLine = commitOcrHighlight(
+            LinkObject* twoLine = commitInkHighlight(
                 viewport, 0,
                 {QRectF(60.0, 200.0, 200.0, 14.0),
                  QRectF(60.0, 230.0, 200.0, 14.0)},
@@ -3158,7 +3162,7 @@ public:
             // Starts in tile (0,0) and runs well past its 1024pt right edge.
             const qreal tileSize = Document::EDGELESS_TILE_SIZE;
             const QRectF wide(900.0, 300.0, tileSize, 20.0);
-            LinkObject* mark = commitOcrHighlight(viewport, 0, {wide},
+            LinkObject* mark = commitInkHighlight(viewport, 0, {wide},
                                                  QStringLiteral("two tiles"));
             if (!mark)
                 return fail("edgeless highlight did not commit");
@@ -3344,7 +3348,7 @@ public:
                 DocumentViewport::HighlightStyle::Underline;
             viewport.m_highlighter->m_textSelection.clear();
             viewport.m_highlighter->m_textSelection.source =
-                HighlighterController::TextSelection::Source::Ocr;
+                HighlighterController::TextSelection::Source::Ink;
             viewport.m_highlighter->m_textSelection.pageIndex = 0;
             viewport.m_highlighter->m_textSelection.startBoxIndex = 0;
             viewport.m_highlighter->m_textSelection.startCharIndex = 0;
@@ -3494,35 +3498,12 @@ public:
 
         constexpr qreal pdfToPage = 96.0 / 72.0;
 
-        // Seed a synthetic OCR block whose per-character rects are an even
-        // split, so expected character indices are arithmetic rather than
-        // dependent on a real engine.
-        auto seedOcrBlock = [](DocumentViewport& vp, const QString& text,
-                               const QRectF& blockRect) {
-            HighlighterController::OcrBlockRef ref;
-            ref.text = text;
-            ref.blockRect = blockRect;
-            const qreal charWidth = blockRect.width() / text.length();
-            for (int i = 0; i < text.length(); ++i) {
-                ref.charRects.append(QRectF(blockRect.left() + i * charWidth,
-                                            blockRect.top(), charWidth,
-                                            blockRect.height()));
-            }
-            vp.m_highlighter->m_ocrBlockCache.clear();
-            vp.m_highlighter->m_ocrBlockCache.append(ref);
-            vp.m_highlighter->m_lastOcrHitBlockIndex = -1;
-            // Makes loadOcrBlocksForPage() a no-op so the synthetic cache stands.
-            vp.m_highlighter->m_ocrBlockCachePageIndex = 0;
-            if (vp.m_document && vp.m_document->isEdgeless())
-                vp.m_highlighter->m_ocrBlockCacheTileVersion = vp.m_document->tileLoadVersion();
-        };
-
-        auto commitOcrHighlight = [](DocumentViewport& vp, int pageIndex,
+        auto commitInkHighlight = [](DocumentViewport& vp, int pageIndex,
                                      const QVector<QRectF>& rects,
                                      const QString& text) -> LinkObject* {
             vp.m_highlighter->m_textSelection.clear();
             vp.m_highlighter->m_textSelection.source =
-                HighlighterController::TextSelection::Source::Ocr;
+                HighlighterController::TextSelection::Source::Ink;
             vp.m_highlighter->m_textSelection.pageIndex = pageIndex;
             vp.m_highlighter->m_textSelection.startBoxIndex = 0;
             vp.m_highlighter->m_textSelection.startCharIndex = 0;
@@ -3609,83 +3590,49 @@ public:
             viewport.setDocument(nullptr);
         }
 
-        // ===== Endpoints from rects: OCR paragraph, plus word snapping =====
+        // ===== Endpoints from rects: a line of ink, in whole words =====
         {
-            auto doc = Document::createNew("Adjust OCR endpoints");
+            auto doc = Document::createNew("Adjust ink endpoints");
             TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
             TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             Page* page = doc->page(0);
             if (!page)
-                return fail("missing OCR endpoint page");
+                return fail("missing ink endpoint page");
 
             // 16 characters over 160pt, so one character is exactly 10pt wide.
             const QString text = QStringLiteral("hello world here");
-            seedOcrBlock(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
+            seedInk(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
 
             auto mark = std::make_unique<LinkObject>();
             // Covers "world": characters 6..10, x 110..160.
             mark->setRegionFromPageRects({QRectF(110.0, 200.0, 50.0, 16.0)});
             mark->region.style = HighlightRegion::Style::Cover;
-            mark->region.sourceRange.source = HighlightRegion::Source::Ocr;
-            LinkObject* ocrMark = mark.get();
+            mark->region.sourceRange.source = HighlightRegion::Source::Ink;
+            LinkObject* inkMark = mark.get();
             page->addObject(std::move(mark));
 
             HighlighterController::TextSelection derived;
-            if (!viewport.m_highlighter->deriveRegionEndpoints(ocrMark, derived))
-                return fail("OCR endpoint derivation failed outright");
-            if (derived.source != HighlighterController::TextSelection::Source::Ocr)
-                return fail("derived selection lost its OCR source");
+            if (!viewport.m_highlighter->deriveRegionEndpoints(inkMark, derived))
+                return fail("ink endpoint derivation failed outright");
+            if (derived.source != HighlighterController::TextSelection::Source::Ink)
+                return fail("derived selection lost its source");
             if (derived.startBoxIndex != 0 || derived.startCharIndex != 6)
-                return fail("OCR start endpoint missed the start of the word");
-            if (derived.endBoxIndex != 0 || derived.endCharIndex != 10)
-                return fail("OCR end endpoint missed the end of the word");
+                return fail("the first end missed its word");
+            if (derived.endBoxIndex != 0 || derived.endCharIndex != 6)
+                return fail("the other end missed its word");
 
-            // An OCR block is a paragraph, so snapping has to scan its text.
-            viewport.m_highlighter->m_textSelection = derived;
-            viewport.m_highlighter->m_textSelection.startCharIndex = 7;
-            viewport.m_highlighter->m_textSelection.endCharIndex = 8;
-            viewport.m_highlighter->snapSelectionToWords();
-            if (viewport.m_highlighter->m_textSelection.startCharIndex != 6
-                || viewport.m_highlighter->m_textSelection.endCharIndex != 10)
-                return fail("OCR snapping did not expand to the whole word");
-
-            // A backwards range snaps outward the other way round.
-            viewport.m_highlighter->m_textSelection.startCharIndex = 8;
-            viewport.m_highlighter->m_textSelection.endCharIndex = 7;
-            viewport.m_highlighter->snapSelectionToWords();
-            if (viewport.m_highlighter->m_textSelection.startCharIndex != 10
-                || viewport.m_highlighter->m_textSelection.endCharIndex != 6)
-                return fail("a backwards range snapped the wrong ends outward");
-
-            viewport.setDocument(nullptr);
-        }
-
-        // ===== CJK has no word separators, so snapping leaves it alone =====
-        {
-            auto doc = Document::createNew("Adjust CJK snapping");
-            TestCanvas viewportWidget;
-            DocumentViewport& viewport = viewportWidget.viewport();
-            TestCanvas::of(viewport).resize(1100, 820);
-            viewport.setDocument(doc.get());
-
-            seedOcrBlock(viewport, QString::fromUtf8("中文汉字测试"),
-                         QRectF(40.0, 60.0, 120.0, 20.0));
-
-            int boxIndex = 0;
-            int charIndex = 2;
-            viewport.m_highlighter->snapEndpointToWord(
-                HighlighterController::TextSelection::Source::Ocr, boxIndex,
-                charIndex, true);
-            if (charIndex != 2)
-                return fail("CJK start snap swallowed neighbouring glyphs");
-            charIndex = 3;
-            viewport.m_highlighter->snapEndpointToWord(
-                HighlighterController::TextSelection::Source::Ocr, boxIndex,
-                charIndex, false);
-            if (charIndex != 3)
-                return fail("CJK end snap swallowed neighbouring glyphs");
+            // Anywhere in a word, either way round
+            auto& selection = viewport.m_highlighter->m_textSelection;
+            for (const auto& ends : {std::pair(7, 8), std::pair(10, 6)}) {
+                selection = derived;
+                selection.startCharIndex = ends.first;
+                selection.endCharIndex = ends.second;
+                viewport.m_highlighter->updateSelectedTextAndRects();
+                if (selection.selectedText != QStringLiteral("world") || selection.highlightRects != QVector<QRectF>{QRectF(110.0, 200.0, 50.0, 16.0)})
+                    return fail("ink isn't selected in whole words");
+            }
 
             viewport.setDocument(nullptr);
         }
@@ -3698,21 +3645,20 @@ public:
             TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
             viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
             const QString text = QStringLiteral("hello world here");
-            seedOcrBlock(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
+            seedInk(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
 
-            LinkObject* mark = commitOcrHighlight(
+            LinkObject* mark = commitInkHighlight(
                 viewport, 0, {QRectF(110.0, 200.0, 50.0, 16.0)},
                 QStringLiteral("world"));
             if (!mark)
                 return fail("adjust test highlight did not commit");
             // commitHighlightAnnotation() re-seeded the cache lookup, so restore
             // the synthetic block before deriving from it.
-            seedOcrBlock(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
+            seedInk(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
 
             const HighlightRegion original = mark->region;
             const QPointF originalPosition = mark->position;
@@ -3774,7 +3720,7 @@ public:
 
             // Esc abandons a session without leaving an entry behind.
             const int stackBeforeEsc = viewport.undoStack().size();
-            seedOcrBlock(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
+            seedInk(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
             viewport.selectObject(mark, false);
             if (!viewport.beginHighlightAdjust())
                 return fail("could not re-enter Adjust for the Esc case");
@@ -3803,13 +3749,12 @@ public:
             TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
             viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
             const QString text = QStringLiteral("hello world here");
-            seedOcrBlock(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
-            LinkObject* mark = commitOcrHighlight(
+            seedInk(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
+            LinkObject* mark = commitInkHighlight(
                 viewport, 0, {QRectF(110.0, 200.0, 50.0, 16.0)},
                 QStringLiteral("world"));
             if (!mark)
@@ -3817,7 +3762,7 @@ public:
 
             viewport.setCurrentTool(ToolType::ObjectSelect);
             viewport.selectObject(mark, false);
-            seedOcrBlock(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
+            seedInk(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
 
             if (!viewport.beginHighlightAdjust())
                 return fail("Adjust could not be entered from ObjectSelect");
@@ -3844,7 +3789,6 @@ public:
             TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
             viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
             Page* page = doc->page(0);
@@ -3852,8 +3796,8 @@ public:
                 return fail("missing tap-to-select page");
 
             const QString text = QStringLiteral("hello world here");
-            seedOcrBlock(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
-            LinkObject* mark = commitOcrHighlight(
+            seedInk(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
+            LinkObject* mark = commitInkHighlight(
                 viewport, 0, {QRectF(110.0, 200.0, 50.0, 16.0)},
                 QStringLiteral("world"));
             if (!mark)
@@ -3886,7 +3830,7 @@ public:
             viewport.setDocument(nullptr);
         }
 
-        // ===== Edgeless: tile-local rects probe a document-space OCR cache =====
+        // ===== Edgeless: tile-local rects look for ink in the document =====
         {
             auto doc = Document::createNew("Adjust edgeless",
                                            Document::Mode::Edgeless);
@@ -3895,17 +3839,15 @@ public:
             TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
             viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
-            // A block living in tile (1,0), addressed in document space as the
-            // edgeless cache always is.
+            // In tile (1,0)
             const qreal tileSize = Document::EDGELESS_TILE_SIZE;
             const QString text = QStringLiteral("hello world here");
             const QRectF blockRect(tileSize + 50.0, 200.0, 160.0, 16.0);
 
-            LinkObject* mark = commitOcrHighlight(
+            LinkObject* mark = commitInkHighlight(
                 viewport, 0,
                 {QRectF(blockRect.left() + 60.0, 200.0, 50.0, 16.0)},
                 QStringLiteral("world"));
@@ -3913,12 +3855,12 @@ public:
                 return fail("edgeless adjust highlight did not commit");
             if (mark->position.x() >= tileSize)
                 return fail("edgeless mark was not rebased tile-local");
-            seedOcrBlock(viewport, text, blockRect);
+            seedInk(viewport, text, blockRect);
 
             HighlighterController::TextSelection derived;
             if (!viewport.m_highlighter->deriveRegionEndpoints(mark, derived))
                 return fail("edgeless endpoint derivation failed");
-            if (derived.startCharIndex != 6 || derived.endCharIndex != 10)
+            if (derived.startCharIndex != 6 || derived.endCharIndex != 6)
                 return fail("edgeless derivation ignored the tile origin");
 
             // Extending the mark must widen the object, or edgeless culling
@@ -3950,33 +3892,12 @@ public:
             return false;
         };
 
-        // Same synthetic OCR block the Adjust tests use: an even character
-        // split, so indices are arithmetic rather than engine-dependent.
-        auto seedOcrBlock = [](DocumentViewport& vp, const QString& text,
-                               const QRectF& blockRect) {
-            HighlighterController::OcrBlockRef ref;
-            ref.text = text;
-            ref.blockRect = blockRect;
-            const qreal charWidth = blockRect.width() / text.length();
-            for (int i = 0; i < text.length(); ++i) {
-                ref.charRects.append(QRectF(blockRect.left() + i * charWidth,
-                                            blockRect.top(), charWidth,
-                                            blockRect.height()));
-            }
-            vp.m_highlighter->m_ocrBlockCache.clear();
-            vp.m_highlighter->m_ocrBlockCache.append(ref);
-            vp.m_highlighter->m_lastOcrHitBlockIndex = -1;
-            vp.m_highlighter->m_ocrBlockCachePageIndex = 0;
-            if (vp.m_document && vp.m_document->isEdgeless())
-                vp.m_highlighter->m_ocrBlockCacheTileVersion = vp.m_document->tileLoadVersion();
-        };
-
         auto seedSelection = [](DocumentViewport& vp, int pageIndex,
                                 const QVector<QRectF>& rects,
                                 const QString& text) {
             vp.m_highlighter->m_textSelection.clear();
             vp.m_highlighter->m_textSelection.source =
-                HighlighterController::TextSelection::Source::Ocr;
+                HighlighterController::TextSelection::Source::Ink;
             vp.m_highlighter->m_textSelection.pageIndex = pageIndex;
             vp.m_highlighter->m_textSelection.startBoxIndex = 0;
             vp.m_highlighter->m_textSelection.startCharIndex = 0;
@@ -3986,7 +3907,7 @@ public:
             vp.m_highlighter->m_textSelection.highlightRects = rects;
         };
 
-        auto commitOcrHighlight = [&](DocumentViewport& vp, int pageIndex,
+        auto commitInkHighlight = [&](DocumentViewport& vp, int pageIndex,
                                       const QVector<QRectF>& rects,
                                       const QString& text) -> LinkObject* {
             seedSelection(vp, pageIndex, rects, text);
@@ -4005,12 +3926,11 @@ public:
             TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
             viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
-            seedOcrBlock(viewport, text, blockRect);
-            LinkObject* mark = commitOcrHighlight(viewport, 0, markRects,
+            seedInk(viewport, text, blockRect);
+            LinkObject* mark = commitInkHighlight(viewport, 0, markRects,
                                                   QStringLiteral("world"));
             if (!mark)
                 return fail("recolour test highlight did not commit");
@@ -4123,16 +4043,15 @@ public:
             TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
             viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
-            seedOcrBlock(viewport, text, blockRect);
-            LinkObject* mark = commitOcrHighlight(viewport, 0, markRects,
+            seedInk(viewport, text, blockRect);
+            LinkObject* mark = commitInkHighlight(viewport, 0, markRects,
                                                   QStringLiteral("world"));
             if (!mark)
                 return fail("session recolour highlight did not commit");
-            seedOcrBlock(viewport, text, blockRect);
+            seedInk(viewport, text, blockRect);
 
             const QColor startColor = mark->region.color;
             const QColor startTint = mark->iconColor;
@@ -4165,7 +4084,7 @@ public:
                 return fail("redoing the session did not reapply the colour");
 
             // Esc reverts appearance along with geometry, and leaves no entry.
-            seedOcrBlock(viewport, text, blockRect);
+            seedInk(viewport, text, blockRect);
             viewport.selectObject(mark, false);
             const QColor beforeEsc = mark->region.color;
             const QColor beforeEscTint = mark->iconColor;
@@ -4194,7 +4113,6 @@ public:
             TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
             viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
             Page* page = doc->page(0);
@@ -4216,7 +4134,7 @@ public:
             pe.viewportPos = viewport.documentToViewport(
                 viewport.pagePosition(0) + QPointF(130.0, 208.0));
 
-            seedOcrBlock(viewport, text, blockRect);
+            seedInk(viewport, text, blockRect);
             viewport.setHighlightOnRelease(false);
             seedSelection(viewport, 0, markRects, QStringLiteral("world"));
             viewport.m_highlighter->m_textSelection.isSelecting = true;
@@ -4228,9 +4146,18 @@ public:
                 || viewport.m_highlighter->m_textSelection.selectedText.isEmpty())
                 return fail("select-only mode discarded the text to copy");
 
-            seedOcrBlock(viewport, text, blockRect);
+            seedInk(viewport, text, blockRect);
             viewport.setHighlightOnRelease(true);
             seedSelection(viewport, 0, markRects, QStringLiteral("world"));
+            viewport.m_highlighter->m_textSelection.isSelecting = true;
+            viewport.m_highlighter->release(pe);
+
+            if (countLinks(page) != 0 || !viewport.hasTextSelection())
+                return fail("ink isn't only selected");
+
+            seedSelection(viewport, 0, markRects, QStringLiteral("world"));
+            viewport.m_highlighter->m_textSelection.source =
+                HighlighterController::TextSelection::Source::Pdf;
             viewport.m_highlighter->m_textSelection.isSelecting = true;
             viewport.m_highlighter->release(pe);
 
@@ -4488,7 +4415,7 @@ public:
         viewport.m_objectTool->clearObjectSelection();
         viewport.m_highlighter->m_textSelection.clear();
         viewport.m_highlighter->m_textSelection.source =
-            HighlighterController::TextSelection::Source::Ocr;
+            HighlighterController::TextSelection::Source::Ink;
         viewport.m_highlighter->m_textSelection.pageIndex = 0;
         viewport.m_highlighter->m_textSelection.startBoxIndex = 0;
         viewport.m_highlighter->m_textSelection.startCharIndex = 0;
@@ -4708,7 +4635,7 @@ public:
         viewport.m_objectTool->deselectAllObjects();
         viewport.m_highlighter->m_textSelection.clear();
         viewport.m_highlighter->m_textSelection.source =
-            HighlighterController::TextSelection::Source::Ocr;
+            HighlighterController::TextSelection::Source::Ink;
         viewport.m_highlighter->m_textSelection.pageIndex = 0;
         viewport.m_highlighter->m_textSelection.startBoxIndex = 0;
         viewport.m_highlighter->m_textSelection.startCharIndex = 0;
@@ -4740,314 +4667,6 @@ public:
         if (viewport.m_highlighter->m_textSelection.isValid())
             return fail("selecting an annotation kept the text selection");
 
-        printf("PASSED\n");
-        return true;
-    }
-
-    static bool testOcrTextBoxConversion() {
-        printf("  testOcrTextBoxConversion... ");
-
-        auto fail = [](const char* message) {
-            printf("FAILED: %s\n", message);
-            return false;
-        };
-
-        auto firstTextBox = [](Page* page) -> TextBoxObject* {
-            for (const auto& object : page->objects) {
-                if (object && object->type() == QLatin1String("textbox"))
-                    return static_cast<TextBoxObject*>(object.get());
-            }
-            return nullptr;
-        };
-
-        auto makeBlock = [](const QString& text, const QRectF& rect,
-                            const QVector<QString>& strokeIds) {
-            OcrTextBlock block = OcrTextBlock::create();
-            block.text = text;
-            block.boundingRect = rect;
-            block.confidence = 0.9f;
-            block.engineId = QStringLiteral("test-engine");
-            block.sourceStrokeIds = strokeIds;
-            OcrTextBlock::WordSegment segment;
-            segment.text = text;
-            segment.boundingRect = rect;
-            block.wordSegments = {segment};
-            return block;
-        };
-
-        // The dismissal predicate is shared with the OCR result handler and
-        // with load-time materialization, so check its contract directly.
-        {
-            const QSet<QString> suppressed{QStringLiteral("s1"),
-                                           QStringLiteral("s2")};
-            const QSet<QString> noKeys;
-            OcrTextBlock all = makeBlock(QStringLiteral("all"),
-                                         QRectF(0, 0, 10, 10),
-                                         {QStringLiteral("s1"),
-                                          QStringLiteral("s2")});
-            OcrTextBlock partial = makeBlock(QStringLiteral("partial"),
-                                             QRectF(0, 0, 10, 10),
-                                             {QStringLiteral("s1"),
-                                              QStringLiteral("s3")});
-            OcrTextBlock none = makeBlock(QStringLiteral("none"),
-                                          QRectF(0, 0, 10, 10), {});
-            if (!isOcrBlockDismissed(all, suppressed, noKeys)
-                || isOcrBlockDismissed(partial, suppressed, noKeys)
-                || isOcrBlockDismissed(none, suppressed, noKeys)
-                || isOcrBlockDismissed(all, QSet<QString>(), noKeys)) {
-                return fail("dismissed-block predicate was wrong");
-            }
-
-            // A stroke-less block has no suppression to key off, so only the
-            // geometry fingerprint can keep a rescan from resurrecting it. A
-            // rescan mints a new block id, so the key must ignore ids.
-            const QSet<QString> dismissedKeys{ocrBlockDismissalKey(none)};
-            OcrTextBlock rescanned = makeBlock(QStringLiteral("none"),
-                                               QRectF(0, 0, 10, 10), {});
-            OcrTextBlock elsewhere = makeBlock(QStringLiteral("none"),
-                                               QRectF(400, 0, 10, 10), {});
-            if (!isOcrBlockDismissed(rescanned, suppressed, dismissedKeys)
-                || isOcrBlockDismissed(elsewhere, suppressed, dismissedKeys)
-                || isOcrBlockDismissed(all, QSet<QString>(), dismissedKeys)) {
-                return fail("stroke-less dismissal key was wrong");
-            }
-        }
-
-        QTemporaryDir bundle;
-        if (!bundle.isValid())
-            return fail("could not create temporary bundle");
-
-        auto doc = Document::createNew("OCR conversion");
-        doc->setBundlePath(bundle.path());
-        TestCanvas viewportWidget;
-        DocumentViewport& viewport = viewportWidget.viewport();
-        TestCanvas::of(viewport).resize(900, 700);
-        viewport.setDocument(doc.get());
-        viewport.setCurrentTool(ToolType::ObjectSelect);
-        Page* page = doc->page(0);
-        if (!page)
-            return fail("missing conversion test page");
-
-        const OcrTextBlock neighbour = makeBlock(
-            QStringLiteral("Neighbour"), QRectF(60.0, 320.0, 120.0, 30.0),
-            {QStringLiteral("s9")});
-        const OcrTextBlock block = makeBlock(
-            QStringLiteral("Recognized ink"), QRectF(60.0, 90.0, 200.0, 40.0),
-            {QStringLiteral("s1"), QStringLiteral("s2")});
-        page->ocrTextBlocks = {neighbour, block};
-        // Pretend an earlier deletion already suppressed one of the strokes.
-        page->suppressedStrokeIds.insert(QStringLiteral("s1"));
-
-        auto ocrObject = OcrTextObject::createFromBlock(
-            block, QColor(20, 40, 60), false);
-        ocrObject->visible = true;
-        ocrObject->ocrLocked = true;
-        ocrObject->showConfidence = true;
-        ocrObject->ocrGridSpacing = 48;
-        OcrTextObject* ocr = ocrObject.get();
-        const QString ocrId = ocr->id;
-        const QColor ocrColor = ocr->fontColor;
-        const qreal expectedFontSize = ocr->estimateBaseFontSize();
-        if (expectedFontSize <= 0.0 || expectedFontSize > 96.0)
-            return fail("estimated OCR base font size was out of range");
-        page->addObject(std::move(ocrObject));
-        viewport.selectObject(ocr, false);
-
-        if (!viewport.convertOcrTextToTextBox(ocr, false))
-            return fail("locked OCR conversion was rejected");
-
-        TextBoxObject* converted = firstTextBox(page);
-        if (!converted)
-            return fail("conversion produced no text box");
-        const QString textBoxId = converted->id;
-        if (textBoxId == ocrId)
-            return fail("converted box reused the OCR block id");
-        if (page->objectById(ocrId))
-            return fail("source OCR object survived conversion");
-        if (converted->text != block.text
-            || converted->fontColor != ocrColor
-            || !converted->visible
-            || converted->fontSize != expectedFontSize
-            || converted->textLayoutVersion
-                != TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION)
-            return fail("converted box lost text or base style");
-        if (qAbs(converted->size.height()
-                 - converted->normalizedSizeForWidth(
-                       converted->size.width()).height()) > 0.01)
-            return fail("converted box height was not normalized");
-        if (!page->suppressedStrokeIds.contains(QStringLiteral("s1"))
-            || !page->suppressedStrokeIds.contains(QStringLiteral("s2")))
-            return fail("conversion did not suppress the source strokes");
-        if (page->ocrTextBlocks.size() != 1
-            || page->ocrTextBlocks.first().id != neighbour.id)
-            return fail("conversion removed the wrong OCR block");
-        if (viewport.undoStack().isEmpty()
-            || viewport.undoStack().top().type
-                != UndoAction::OcrConvertToTextBox)
-            return fail("conversion did not push one atomic undo action");
-        if (viewport.m_objectTool->m_selectedObjects.size() != 1
-            || viewport.m_objectTool->m_selectedObjects.first() != converted)
-            return fail("conversion did not select the new text box");
-
-        {
-            QFile sidecar(bundle.path() + "/pages/" + page->uuid
-                          + ".ocr.json");
-            if (!sidecar.open(QIODevice::ReadOnly))
-                return fail("conversion did not write the OCR sidecar");
-            const QJsonObject root =
-                QJsonDocument::fromJson(sidecar.readAll()).object();
-            const QJsonArray savedBlocks =
-                root.value(QStringLiteral("blocks")).toArray();
-            QStringList savedSuppressed;
-            for (const auto& value :
-                 root.value(QStringLiteral("suppressedStrokeIds")).toArray()) {
-                savedSuppressed.append(value.toString());
-            }
-            if (savedBlocks.size() != 1
-                || !savedSuppressed.contains(QStringLiteral("s1"))
-                || !savedSuppressed.contains(QStringLiteral("s2")))
-                return fail("sidecar did not record the conversion");
-        }
-
-        viewport.undo();
-        auto* restored = dynamic_cast<OcrTextObject*>(page->objectById(ocrId));
-        if (!restored)
-            return fail("undo did not restore the OCR object");
-        if (!restored->ocrLocked || !restored->showConfidence
-            || restored->ocrGridSpacing != 48
-            || restored->wordSegments.size() != 1
-            || restored->sourceStrokeIds.size() != 2)
-            return fail("undo lost OCR object state");
-        if (page->objectById(textBoxId))
-            return fail("undo left the converted text box behind");
-        if (!page->suppressedStrokeIds.contains(QStringLiteral("s1")))
-            return fail("undo un-suppressed a previously suppressed stroke");
-        if (page->suppressedStrokeIds.contains(QStringLiteral("s2")))
-            return fail("undo kept the conversion's suppression");
-        if (page->ocrTextBlocks.size() != 2
-            || page->ocrTextBlocks[1].id != block.id
-            || page->ocrTextBlocks[1].text != block.text)
-            return fail("undo did not restore the block at its index");
-
-        viewport.redo();
-        TextBoxObject* redone = firstTextBox(page);
-        if (!redone || redone->id != textBoxId)
-            return fail("redo did not reproduce the same text box id");
-        if (page->objectById(ocrId)
-            || page->ocrTextBlocks.size() != 1
-            || !page->suppressedStrokeIds.contains(QStringLiteral("s2")))
-            return fail("redo left stale OCR state behind");
-        page->removeObject(textBoxId);
-        viewport.m_objectTool->m_selectedObjects.clear();
-        viewport.undoStack().clear();
-        viewport.redoStack().clear();
-
-        // A block with no source strokes can still be converted; there is
-        // simply nothing to suppress.
-        auto orphanObject = OcrTextObject::createFromBlock(
-            makeBlock(QStringLiteral("Orphan"),
-                      QRectF(60.0, 400.0, 140.0, 30.0), {}),
-            QColor(10, 10, 10), false);
-        orphanObject->visible = true;
-        OcrTextObject* orphan = orphanObject.get();
-        const QString orphanId = orphan->id;
-        const int suppressedBefore = page->suppressedStrokeIds.size();
-        page->addObject(std::move(orphanObject));
-        if (!viewport.convertOcrTextToTextBox(orphan, false))
-            return fail("conversion without stroke ids was rejected");
-        if (page->objectById(orphanId)
-            || page->suppressedStrokeIds.size() != suppressedBefore)
-            return fail("stroke-less conversion changed suppression");
-        viewport.undo();
-        if (!page->objectById(orphanId))
-            return fail("undo did not restore the stroke-less OCR object");
-        page->removeObject(orphanId);
-        viewport.undoStack().clear();
-        viewport.redoStack().clear();
-
-        // A block whose reflow cannot fit the page is rejected outright.
-        QString longText = QStringLiteral("overflow");
-        for (int i = 0; i < 60; ++i)
-            longText += QStringLiteral(" overflow");
-        const OcrTextBlock tallBlock = makeBlock(
-            longText, QRectF(40.0, page->size.height() - 60.0, 60.0, 60.0),
-            {QStringLiteral("s5")});
-        page->ocrTextBlocks.append(tallBlock);
-        auto tallObject = OcrTextObject::createFromBlock(
-            tallBlock, QColor(0, 0, 0), false);
-        OcrTextObject* tall = tallObject.get();
-        const QString tallId = tall->id;
-        const int blocksBefore = page->ocrTextBlocks.size();
-        page->addObject(std::move(tallObject));
-        if (viewport.convertOcrTextToTextBox(tall, false))
-            return fail("overflowing conversion was accepted");
-        if (!page->objectById(tallId)
-            || page->ocrTextBlocks.size() != blocksBefore
-            || page->suppressedStrokeIds.contains(QStringLiteral("s5"))
-            || !viewport.undoStack().isEmpty())
-            return fail("rejected conversion still mutated the page");
-        page->removeObject(tallId);
-        page->ocrTextBlocks.removeLast();
-
-        // Conversion started from a double-click also opens the editor.
-        auto editObject = OcrTextObject::createFromBlock(
-            makeBlock(QStringLiteral("Editable"),
-                      QRectF(60.0, 200.0, 160.0, 32.0),
-                      {QStringLiteral("s7")}),
-            QColor(0, 0, 0), false);
-        editObject->visible = true;
-        OcrTextObject* editable = editObject.get();
-        page->addObject(std::move(editObject));
-        if (!viewport.convertOcrTextToTextBox(editable, true))
-            return fail("conversion with editing was rejected");
-        TextBoxObject* editedBox = viewport.m_textBoxes->resolveInlineTextBox();
-        if (!viewport.m_textBoxes->hasActiveInlineTextEdit() || !editedBox
-            || editedBox->text != QStringLiteral("Editable"))
-            return fail("conversion did not start inline editing");
-        if (viewport.m_textBoxes->selectedTextBoxForFormatting() != editedBox)
-            return fail("the converted box could not be formatted");
-        viewport.m_textBoxes->cancelInlineTextEdit();
-
-        // Edgeless conversion keeps the object on its owning tile.
-        auto edgeless = Document::createNew(
-            "OCR edgeless", Document::Mode::Edgeless);
-        TestCanvas edgeViewportWidget;
-        DocumentViewport& edgeViewport = edgeViewportWidget.viewport();
-        TestCanvas::of(edgeViewport).resize(900, 700);
-        edgeViewport.setDocument(edgeless.get());
-        edgeViewport.setCurrentTool(ToolType::ObjectSelect);
-        Page* tile = edgeless->getOrCreateTile(1, 2);
-        if (!tile)
-            return fail("could not create conversion tile");
-        const OcrTextBlock tileBlock = makeBlock(
-            QStringLiteral("Tile ink"), QRectF(30.0, 40.0, 150.0, 30.0),
-            {QStringLiteral("t1")});
-        tile->ocrTextBlocks = {tileBlock};
-        auto tileObject = OcrTextObject::createFromBlock(
-            tileBlock, QColor(0, 0, 0), false);
-        tileObject->visible = true;
-        OcrTextObject* tileOcr = tileObject.get();
-        const QString tileOcrId = tileOcr->id;
-        tile->addObject(std::move(tileObject));
-        if (!edgeViewport.convertOcrTextToTextBox(tileOcr, false))
-            return fail("edgeless conversion was rejected");
-        TextBoxObject* tileBox = firstTextBox(tile);
-        if (!tileBox || tile->objectById(tileOcrId)
-            || !tile->ocrTextBlocks.isEmpty()
-            || !tile->suppressedStrokeIds.contains(QStringLiteral("t1")))
-            return fail("edgeless conversion left stale tile state");
-        if (edgeViewport.undoStack().isEmpty()
-            || edgeViewport.undoStack().top().objectTileCoord
-                != Document::TileCoord(1, 2))
-            return fail("edgeless conversion recorded the wrong tile");
-        edgeViewport.undo();
-        if (!tile->objectById(tileOcrId)
-            || tile->ocrTextBlocks.size() != 1
-            || tile->suppressedStrokeIds.contains(QStringLiteral("t1")))
-            return fail("edgeless undo did not restore the OCR block");
-
-        viewport.setDocument(nullptr);
-        edgeViewport.setDocument(nullptr);
         printf("PASSED\n");
         return true;
     }
@@ -7046,8 +6665,6 @@ public:
                 "testAnnotationCopyDelete");
         runTest(testAnnotationContextMenu,
                 "testAnnotationContextMenu");
-        runTest(testOcrTextBoxConversion,
-                "testOcrTextBoxConversion");
         runTest(testOverlayChildInputRouting,
                 "testOverlayChildInputRouting");
         runTest(testGestureSnapshotExcludesChildren,

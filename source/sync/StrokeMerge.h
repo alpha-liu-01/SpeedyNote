@@ -4,7 +4,8 @@
 // StrokeMerge - which strokes are left of two versions of a page or tile
 // ============================================================================
 // The points of a stroke never change: moving or cutting it makes new strokes with
-// new ids, and only the colour changes in place. So strokes are merged by id.
+// new ids, and only the colour and what was typed for it (Says) change in place. So
+// strokes are merged by id.
 //
 // Except for parts. If one device erased the start of a stroke and the other its
 // end, each has other pieces, and none has what is left when both are erased. Pieces
@@ -13,6 +14,7 @@
 // ============================================================================
 
 #include "MergeRules.h"
+#include "../strokes/Says.h"
 
 #include <QHash>
 #include <QMap>
@@ -59,6 +61,10 @@ private:
     };
     static Side read(const QJsonObject& json);
     static QString color(const Item& item) { return item.json.value(QLatin1String("color")).toString(); }
+    static QJsonObject says(const Item& item) { return item.json.value(Says::field()).toObject(); }
+    /// What is noted if something changes in place
+    static QStringList keys(const QString& id) { return {id, saysKey(id)}; }
+    static QString saysKey(const QString& id) { return id + QLatin1Char('/') + Says::field(); }
 
     void mergeFamily(const QString& root);
     void mergeOneByOne(const QStringList& ids);

@@ -58,7 +58,7 @@ What the rules don't cover:
 - **Points of a stroke** have `x`, `y`, `p` and `t`, and nothing else is kept. More data per point goes
   into a field of the stroke. It has to cope with a stroke that was cut, moved, scaled or recoloured
   by an app that doesn't know the field.
-- `.ocr.json` files can be made again. Nothing unknown is kept there.
+- `.ocr.json` files can be made again. Nothing unknown is kept there. See [Recognized handwriting](#recognized-handwriting).
 
 ## The main file
 
@@ -177,7 +177,7 @@ file may be older than the tile.
 
 `p` is the pressure from 0 to 1, and `t` a time in milliseconds, which may be missing. `thickness` is
 the width at full pressure. Moving a stroke, or erasing a part of it, replaces it with new strokes: the
-points that belong to an `id` never change. Only the colour does.
+points that belong to an `id` never change. Only the colour and [`says`](#what-was-typed-for-a-stroke) do.
 
 **What is left after erasing a part** has `part_of`, the id of the original stroke, and `part`:
 `[2.25, 7]` is from a quarter of the way between points 2 and 3 to point 7, counted from 0 along the points
@@ -197,6 +197,28 @@ tells what both still have. A copy or a stroke that was moved doesn't have these
 It is only a shape as long as the points say so: the last one in `at` is the last of the stroke (not for `ellipse`), and those in between lie on the
 straight line from one to the next. A stroke that was cut keeps the field, or loses it, and is ink either way. One that was moved, turned
 or stretched is still a shape. In an edgeless notebook, every piece has the field, and it is about the joined stroke.
+
+### What was typed for a stroke
+
+SpeedyNote reads handwriting. Where it read something wrong, the user can type what it says. That is kept with
+the ink itself, in every stroke of the word:
+
+`"says": {"text": "Größe", "line": "<id>", "word": "<id>.0002", "strokes": 4}`
+
+- `word` is the same in the 4 strokes that make up the word. What counts is a whole word: if there are fewer or more
+  strokes with this `word`, they are read like all others. The field stays nevertheless: undo, or another device, may
+  bring the rest back. Without `strokes`, it is as many as there are.
+- `line` is the same in all words that were typed together. They stay in one line, whatever is written around them, and in
+  the order in which they were typed: that of `word`, which is the `line` with a number of four digits. Without `line`,
+  `word` is any id, and the place of the ink says where the word belongs.
+- Ink that is written into the middle of such a word later, like a forgotten dot, belongs to it. The text stays.
+- It goes wherever the stroke goes: a stroke that was moved, turned, stretched, recoloured or copied still has it. Whoever
+  moves or pastes strokes gives them a new `line` and `word`, the same ones for all that had the same. So what is left
+  behind doesn't belong to them any more.
+- What is left after erasing a part of the stroke doesn't have it.
+- An empty `text` means that the ink isn't writing. A space at the end of `text` was typed there; between two words that
+  aren't Chinese or Japanese there is one in any case.
+- In an edgeless notebook, every piece has the field, and `strokes` counts joined strokes.
 
 ### Dark mode
 
@@ -226,7 +248,7 @@ piece, and of every other piece those from the third on.
 
 | Field | |
 |---|---|
-| `type` | `image`, `textbox`, `link`, `ocr_text`. Others are kept, and shown as a frame. |
+| `type` | `image`, `textbox`, `link`. Others are kept, and shown as a frame. |
 | `id` | |
 | `x`, `y`, `width`, `height` | Before the rotation |
 | `rotation` | Degrees, clockwise, around the middle |
@@ -247,8 +269,8 @@ What the types add:
   `alignment` (`center` or `right`), `showBorder`, `textLayoutVersion` (missing: an older layout),
   `lineStep`, see [Text on lines](#text-on-the-lines-of-the-paper), and `styled`, see
   [Text with a look](#text-with-a-look).
-- **`ocr_text`:** like `textbox`, with `sourceStrokeIds`, `words`, `engineId`, `confidence`, `ocrDirty`,
-  `ocrLocked`. Only locked ones are in a page's file; the others are made from its `.ocr.json`.
+- **`ocr_text`** (until beta1) was recognized text that the user had locked. Its `text` becomes `says` of the strokes in
+  `sourceStrokeIds`, as far as they are there. If there are none any more, it becomes a `textbox`.
 - **`link`:** `description`, `descriptionUserEdited`, `iconColor`, and
   - `slots`: what is attached, a list of any length. SpeedyNote 1.x had exactly three, so there are never
     fewer than three; what is taken away leaves an `empty` one, unless it was the last of more than
@@ -318,6 +340,33 @@ Missing or `0`: lines are as high as the font wants.
 
 It stays as it is on other paper. An app that doesn't know it shows the text with lines of its own.
 
+## Recognized handwriting
+
+`pages/<page id>.ocr.json` and `tiles/<x>,<y>.ocr.json` say what was read. They can be made again at any time, so they
+aren't merged, and nothing unknown in them is kept. What a person typed isn't in there alone, but
+[in the strokes](#what-was-typed-for-a-stroke).
+
+```json
+{"version": 2, "engine": "1 …", "ink": "12-5f0e…", "with": ["1,0"],
+ "lines": [{"at": [40.5, 112], "slope": 0.02, "high": [-14, 11], "strokes": ["…", "…"], "beside": ["…"],
+            "words": [{"text": "Für", "x": [0, 31.5], "cuts": [0, 12, 22, 31.5], "sure": 0.93, "others": ["Fur"]},
+                      {"text": "Übung", "x": [40, 96], "typed": true}]}]}
+```
+
+- A line begins at `at`, in the middle of its height, and goes down by `slope` for each step to the right. `high` is how far
+  it reaches above and below that, `x` from where to where a word goes **along the line**, and `cuts` where its characters
+  begin and end. `cuts`, `sure` (0 to 1) and `others` (what else it could be) may be missing. `"math": true`: it looks like a formula.
+- `strokes` are those in this file. In an edgeless notebook, a line belongs to the tile it begins in and may go on in others;
+  `beside` has the strokes there. `with` lists the tiles that have to be looked at again if something in this one changes.
+- `"wide": true`: the writing goes on over so many tiles that it was read in parts.
+- A line of which a stroke is gone is out of date.
+- `engine` begins with a number that grows with what SpeedyNote can read, then has a name. What has a smaller number is
+  read again when somebody looks at it.
+- `ink` tells whether the strokes are still the ones that were read, in the same order and with the same `says`. How it is
+  made may change: if it is another one than expected, or missing, the page is read again.
+- Version 1 (until beta1) has `blocks` with `text`, `rect` and `words`. They are used until the page is read again. Its `suppressedStrokeIds` aren't
+  writing: these strokes get `says` with an empty `text`.
+
 ## Changes
 
 Made for merging the changes of several devices. How that is done is in
@@ -350,7 +399,7 @@ Older files don't have these fields until they are written again.
 **What was changed** is listed in the same way, `"changed": [{"at": …, "by": …, "ids": […]}]`, if it isn't new.
 The last change of each counts. The names are
 
-- `<stroke>`: its colour. `<object>`: its content, `<object>/place` (`x`, `y`, `rotation`, `zOrder`, `layer`,
+- `<stroke>`: its colour. `<stroke>/says`: what was typed for it. `<object>`: its content, `<object>/place` (`x`, `y`, `rotation`, `zOrder`, `layer`,
   `visible`, `locked`) and `<object>/size`. An object that comes from another page has `/place` there.
 - `<layer>/<field>`, and `layers` for their order
 - on a page: `background`, `size`, `bookmark`

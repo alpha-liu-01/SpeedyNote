@@ -652,12 +652,10 @@ void EraserController::finishCuts(const QVector<Target>& cutTargets)
     for (const Target& target : cutTargets) {
         if (target.edgeless) {
             document()->markTileDirty(target.tile, true);
-            m_services.markOcrDirtyTile(target.tile);
             // The cut may have emptied the tile; this frees it.
             document()->removeTileIfEmpty(target.tile.first, target.tile.second);
         } else {
             document()->markPageDirty(target.pageIndex, true);
-            m_services.markOcrDirtyPage(target.pageIndex);
         }
     }
 }
@@ -756,7 +754,6 @@ QVector<StrokeTiles::StrokePiece> EraserController::eraseWholeStrokes(
         UndoAction action;
         action.layerIndex = layerIndex;
         addSegments(action, pieces);
-        m_services.markOcrDirtyTiles(action);
         recordUndo(action);
         if (m_gestureActive && (stroke.openStart || stroke.openEnd)) {
             m_openStrokes.append({m_gestureActions.size() - 1, stroke});
@@ -784,7 +781,6 @@ void EraserController::finishOpenStrokes(QVector<UndoAction>& actions)
             continue;
         }
         addSegments(action, rest);
-        m_services.markOcrDirtyTiles(action);
         removePieces(document(), action.layerIndex, rest);
         freeEmptyTiles(document(), rest);
     }
@@ -896,7 +892,6 @@ void EraserController::finalizeLasso()
     }
 
     if (!undoAction.segments.isEmpty()) {
-        m_services.markOcrDirtyTiles(undoAction);
         // A lasso is one entry per release by construction; it is not part of
         // the pointer-move eraser buffer.
         m_services.undoSink().push(undoAction);
@@ -997,7 +992,6 @@ void EraserController::recordRemoval(int pageIndex, const QVector<VectorStroke>&
     recordUndo(action);
     if (!document()->isEdgeless()) {
         m_services.notify(ViewportEvent::PageModified, pageIndex);
-        m_services.markOcrDirtyPage(pageIndex);
     }
     m_services.notify(ViewportEvent::StrokesChanged);
 }

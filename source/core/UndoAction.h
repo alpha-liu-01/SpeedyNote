@@ -6,6 +6,7 @@
 #include "Document.h"
 #include "../objects/HighlightRegion.h"
 #include "../objects/TextBoxObject.h"  // TextBoxState
+#include "../strokes/Says.h"
 #include "../strokes/VectorStroke.h"
 
 #include <QByteArray>
@@ -52,8 +53,7 @@ struct UndoAction {
         ObjectTextEdit,
         ObjectRegionChange,     ///< A LinkObject's highlight region was re-ranged by Adjust
         LinkChange,             ///< What is attached to one or more LinkObjects, or text of a note
-        OcrLockChange,
-        OcrConvertToTextBox,    ///< One OCR block replaced by an editable text box
+        CorrectInk,             ///< Somebody typed what handwriting says, see Says
 
         // ===== Page-structure types (Plan A2) =====
         PageDelete,             ///< One or more whole pages removed; undo restores them
@@ -77,7 +77,6 @@ struct UndoAction {
         case ObjectMove:
         case ObjectResize:
         case ObjectTextEdit:
-        case OcrConvertToTextBox:
         case PageDelete:
         case PageInsert:
         case PageMove:
@@ -90,7 +89,7 @@ struct UndoAction {
     /// Whether the text that is recognized may be another one after it.
     static bool affectsInk(Type type) {
         return type == AddStroke || type == RemoveStroke || type == RemoveMultiple
-            || type == TransformSelection || type == ErasePartial;
+            || type == TransformSelection || type == ErasePartial || type == CorrectInk;
     }
 
     Type type = AddStroke;
@@ -152,6 +151,9 @@ struct UndoAction {
     // TransformSelection compound actions
     QVector<StrokeSegment> removedSegments;
     QVector<StrokeSegment> addedSegments;
+
+    /// CorrectInk: for each of `segments`, whose strokes only have an id
+    QVector<Says> saysBefore, saysAfter;
 
     // RecolorStrokes: target color. Each per-segment stroke snapshot in
     // `segments` carries the OLD color; redo applies `recolorNewColor` while
@@ -240,21 +242,4 @@ struct UndoAction {
         QByteArray after;
     };
     QVector<ChangedNote> notes;
-
-    // OcrLockChange fields
-    QVector<QString> ocrLockObjectIds;
-    bool ocrLockNewState = false;
-
-    // ===== OcrConvertToTextBox fields =====
-    // objectData holds the produced text box, objectId its (fresh) id, and the
-    // container fields locate both objects. Everything below restores the OCR
-    // side of the conversion, including the derived-cache state that lives in
-    // the .ocr.json sidecar rather than in page JSON.
-    QJsonObject ocrSourceObjectData;                 ///< OcrTextObject::toJson snapshot
-    QJsonObject ocrSourceBlock;                      ///< Removed OcrTextBlock, when one existed
-    bool ocrSourceBlockValid = false;
-    int ocrSourceBlockIndex = -1;                    ///< Position the block occupied
-    QVector<QString> ocrSuppressedStrokeIdsAdded;    ///< Only the newly suppressed ids
-    /// Fingerprint recorded for a block with no source strokes; empty otherwise.
-    QString ocrDismissedBlockKeyAdded;
 };

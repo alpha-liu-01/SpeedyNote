@@ -35,6 +35,7 @@ bool isCliMode(int argc, char* argv[])
         std::strcmp(arg1, "export-snbx") == 0 ||
         std::strcmp(arg1, "import") == 0 ||
         std::strcmp(arg1, "history") == 0 ||
+        std::strcmp(arg1, "text") == 0 ||
         std::strcmp(arg1, "sync") == 0) {
         return true;
     }
@@ -72,6 +73,9 @@ Command parseCommand(int argc, char* argv[])
     if (std::strcmp(arg1, "history") == 0) {
         return Command::History;
     }
+    if (std::strcmp(arg1, "text") == 0) {
+        return Command::Text;
+    }
     if (std::strcmp(arg1, "sync") == 0) {
         return Command::Sync;
     }
@@ -94,6 +98,7 @@ QString commandName(Command cmd)
         case Command::ExportSnbx: return QStringLiteral("export-snbx");
         case Command::Import:     return QStringLiteral("import");
         case Command::History:    return QStringLiteral("history");
+        case Command::Text:       return QStringLiteral("text");
         case Command::Sync:       return QStringLiteral("sync");
         case Command::Help:       return QStringLiteral("help");
         case Command::Version:    return QStringLiteral("version");
@@ -248,6 +253,26 @@ void setupParser(QCommandLineParser& parser, Command cmd)
                 QCoreApplication::translate("CLI", "Preview without creating files")));
             break;
             
+        case Command::Text:
+            parser.addPositionalArgument(
+                QStringLiteral("notebook"),
+                QCoreApplication::translate("CLI", "The notebook (.snb folder)"),
+                QStringLiteral("<notebook>"));
+            
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("page"),
+                QCoreApplication::translate("CLI", "Only the page with this number"),
+                QStringLiteral("number")));
+            
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("known"),
+                QCoreApplication::translate("CLI", "Only what has been read already")));
+            
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("json"),
+                QCoreApplication::translate("CLI", "Output results as JSON")));
+            break;
+            
         case Command::History:
             parser.addPositionalArgument(
                 QStringLiteral("notebook"),
@@ -385,6 +410,7 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "  export-snbx     Export notebooks to .snbx packages (portable backup)\n"
             "  import          Import .snbx packages as notebooks\n"
             "  history         List or restore earlier versions of a notebook\n"
+            "  text            Print what the handwriting in a notebook says\n"
             "  sync            Merge conflict files, and sync with a WebDAV server\n"
             "  (no command)    Launch GUI application\n"
             "\n"
@@ -586,6 +612,25 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "\n"
             "NOTE: Close SpeedyNote before you restore something. What the notebook has now\n"
             "      stays in the history.\n");
+    } else if (cmd == Command::Text) {
+        out << QCoreApplication::translate("CLI",
+            "Usage: speedynote text [OPTIONS] <notebook>\n"
+            "\n"
+            "Print what the handwriting in a notebook says. Pages that haven't been read yet are\n"
+            "read for this, which takes a while. The notebook isn't changed.\n"
+            "\n"
+            "ARGUMENTS:\n"
+            "  <notebook>              The notebook (.snb folder), or its name in the notes folder\n"
+            "\n"
+            "OPTIONS:\n"
+            "  --page <number>         Only this page\n"
+            "  --known                 Only what has been read already\n"
+            "  --json                  Output results as JSON, with the place of each line\n"
+            "  -h, --help              Show this help\n"
+            "\n"
+            "EXAMPLES:\n"
+            "  speedynote text Physics > physics.txt\n"
+            "  speedynote text ~/Notes/Physics.snb --page 3\n");
     } else if (cmd == Command::Sync) {
         out << QCoreApplication::translate("CLI",
             "Usage: speedynote sync [OPTIONS] [folder...]\n"
@@ -711,6 +756,8 @@ int run(QCoreApplication& app, int argc, char* argv[])
             return handleImport(parser);
         case Command::History:
             return handleHistory(parser);
+        case Command::Text:
+            return handleText(parser);
         case Command::Sync:
             return handleSync(parser);
         default:

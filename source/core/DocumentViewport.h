@@ -45,6 +45,7 @@
 #include "../viewport/tools/ToolController.h"
 #include "../viewport/UndoSink.h"
 #include "../viewport/ViewportServices.h"
+#include "../ocr/InkOnCanvas.h"
 #include <memory>
 #include <functional>
 #include <optional>
@@ -55,7 +56,6 @@
 
 class QContextMenuEvent;
 class ImageObject;
-class OcrTextObject;
 class PanController;
 class PenController;
 class EraserController;
@@ -112,6 +112,7 @@ class DocumentViewport : public QObject, private ViewportServices, private UndoS
     friend class InputRouterTests;     // R1 Phase 2 router tests (test-only)
     friend class InputStage;           // Recorder and player of input
     friend class RandomEdits;          // alpha3 1.4 (test-only)
+    friend class InkTextTests;         // OCR 2 (test-only)
     friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
     friend class ToolControllerTests;  // R1 Phase 4 controller tests (test-only)
     friend class EdgelessBorderTests;
@@ -611,32 +612,6 @@ public:
      */
     void setHighlightOnRelease(bool enabled);
 
-    // ===== Highlighter Selection Source (PDF vs OCR) =====
-
-    using HighlighterMode = ::HighlighterMode;
-
-    /**
-     * @brief Get the current highlighter selection source.
-     */
-    HighlighterMode highlighterMode() const;
-
-    /**
-     * @brief Set the highlighter selection source.
-     *
-     * Any in-flight text selection is cleared when the mode changes.
-     * Emits highlighterModeChanged() only if the value actually changed.
-     */
-    void setHighlighterMode(HighlighterMode mode);
-
-    /**
-     * @brief Invalidate cached OCR text blocks for (optionally) one page.
-     *
-     * Called by external code (e.g. The window after an OCR rescan rewrites
-     * Page::ocrTextBlocks) to make sure the next highlighter drag sees the
-     * fresh data. @p pageIndex < 0 means "invalidate unconditionally".
-     */
-    void invalidateOcrBlockCache(int pageIndex = -1) override;
-
     /**
      * @brief Set the highlighter color (used for text highlight strokes).
      * @param color The new highlighter color (alpha controls opacity).
@@ -688,7 +663,6 @@ public:
     
     void pushObjectInsertUndo(InsertedObject* obj, int pageIndex = -1,
                               Document::TileCoord tileCoord = {0, 0}) override;
-    void pushOcrLockUndo(const QVector<QString>& objectIds, bool newState);
 
     // ===== Affinity Helpers (Phase O3.5.3) =====
     
@@ -1041,6 +1015,8 @@ public:
      * Action Bar: Used to sync state on tab switch.
      */
     bool hasTextSelection() const;
+    /// Its words, with a line break for each line
+    QString selectedText() const;
     
     // ===== PDF Search Highlighting =====
     
@@ -1339,6 +1315,26 @@ public:
     QRectF selectedObjectsBounds() const;
     /// Around the selected text of a page, as far as it is known
     QRectF textSelectionBounds() const;
+    /// Below its first and its last character, where handles for it belong. May be empty
+    QVector<QPointF> textSelectionEnds() const;
+    /// One of them is somewhere else now.
+    void pullTextSelection(bool last, const QPointF& to);
+
+    // ===== Words in handwriting =====
+
+    struct InkPlace {
+        int page = -1;             ///< Of a notebook with pages
+        InkOnCanvas::Line line;    ///< On that page, or in the document
+    };
+    /// The first line that words are selected in, if they are handwriting
+    std::optional<InkPlace> selectedInk() const;
+    void selectInkLine(const InkPlace& ink);
+    /// The selected words as strokes, like with the lasso. False: they are on another layer
+    bool selectInkStrokes();
+    /// Around a line, on the canvas
+    QRectF boundsOf(const InkPlace& ink) const;
+    /// A person says what a line says. False: that is what it said, or its ink has changed.
+    bool correctInk(const InkPlace& ink, const QString& text);
     /// Asks for a file. The picture comes into the middle of the view, and is selected.
     void insertPicture();
     /// What was copied, whatever tool is in hand. It is selected afterwards.
@@ -1372,23 +1368,6 @@ public:
      * Does NOT fall back to lasso paste.
      */
     void pasteForObjectSelect();
-    
-    /**
-     * @brief Replace a recognized OCR block with an editable user text box.
-     *
-     * OCR objects are derived from ink and cannot be edited. Conversion hands
-     * the recognized text to a normal current-version TextBoxObject, removes
-     * the OCR object and its sidecar block, and suppresses the source strokes
-     * so a later scan does not recreate a duplicate block. The whole exchange
-     * is one undo action.
-     *
-     * @param ocr The OCR object to convert; may be locked or unlocked.
-     * @param startEditing Start an inline edit session on the new text box.
-     * @return True when the conversion happened. A paged conversion that
-     *         cannot fit its reflowed height on the page is rejected and
-     *         leaves the OCR object untouched.
-     */
-    bool convertOcrTextToTextBox(OcrTextObject* ocr, bool startEditing = true);
     
     /**
      * @brief Activate a link slot on the selected LinkObject.
@@ -1473,12 +1452,10 @@ public:
     /**
      * @brief Find the page/tile holding @p objectId in the current document.
      *
-     * Object ids are stable while raw pointers are not, so conversion, undo,
-     * and redo each re-resolve their container instead of caching one.
+     * Object ids are stable while raw pointers are not, so undo and redo re-resolve their container instead of caching one.
      */
     Page* locateObjectContainer(const QString& objectId, int& pageIndex,
                                 Document::TileCoord& tileCoord) const override;
-    void applyOcrConversion(const UndoAction& action) override;
 
     void startInlineTextEdit(TextBoxObject* textBox, bool newBox) override;
     /**
@@ -1571,6 +1548,10 @@ public:
      * @return Vector of page indices that intersect the viewport.
      */
     QVector<int> visiblePages() const;
+    /// Tiles of a canvas that are shown, if they are loaded
+    QVector<Document::TileCoord> visibleTiles() const;
+    /// From a press to its release
+    bool isInUse() const;
 
     /// Scroll-bar positions and handles, each in [0, 1].
     ScrollFractions scrollFractions() const { return m_camera.scrollFractions(); }
@@ -1713,7 +1694,7 @@ public slots:
      *         (invalid page, edgeless/tile source, or degenerate page height).
      *
      * Uses the same per-source rect conversion as addSearchMatchOverlays
-     * (PdfText scaled by PDF_TO_PAGE_SCALE; OcrText/TextBoxObj already page
+     * (PdfText scaled by PDF_TO_PAGE_SCALE; Ink/TextBoxObj already page
      * coords). Reused by the scroll-bar search markers (SBS3).
      */
     qreal searchMatchPageYFraction(const PdfSearchMatch& match) const;
@@ -2089,6 +2070,9 @@ signals:
      */
     void textBoxLayoutCommitted();
 
+    /// What handwriting says is known now, or is different. @p page: -1 on a canvas
+    void inkWasRead(int page);
+
     /**
      * @brief Emitted when the list of LinkObjects may have changed.
      * 
@@ -2261,14 +2245,6 @@ signals:
     void highlightOnReleaseChanged(bool enabled);
 
     /**
-     * @brief Emitted when the highlighter selection source (PDF vs OCR) changes.
-     *
-     * The window routes this back to HighlighterSubToolbar so the per-viewport
-     * mode toggle stays in sync on tab switches.
-     */
-    void highlighterModeChanged(HighlighterMode mode);
-    
-    /**
      * @brief Emitted when a markdown note should be opened in sidebar.
      * @param noteId The note UUID.
      * @param linkObjectId The parent LinkObject ID (for navigation).
@@ -2284,19 +2260,12 @@ signals:
      */
     void userWarning(const QString& message);
 
-    /**
-     * @brief Emitted when stroke data changes (add/remove/move/undo/redo).
-     * Used by the OCR debounce timer to trigger re-analysis.
-     */
+    /// Strokes were added, removed or moved, also by undo.
     void strokesChanged();
-
-    /**
-     * @brief A recognized OCR block was double-clicked to be made editable.
-     *
-     * The viewport does not own dialogs, so the window confirms the exchange
-     * before calling convertOcrTextToTextBox().
-     */
-    void convertOcrTextRequested(InsertedObject* obj);
+    /// What was typed for handwriting is different: it is to be read at once.
+    void inkCorrected();
+    /// The pen, a finger or the mouse begins to use a tool. See isInUse()
+    void useBegins();
     
 private:
     // ===== What the host says (see hostEvent()) =====
@@ -2388,14 +2357,6 @@ private:
     // Eraser settings and state: EraserController (R1 Phase 4)
     // Lasso selection, transform and stroke clipboard: LassoController (R1 Phase 5)
     
-    // ============================================================================
-    // Text Selection State (Highlighter Tool) - Phase A
-    // ============================================================================
-    
-    // ============================================================================
-    // OCR Highlighter Cache (parallel to PDF text-box cache)
-    // ============================================================================
-
     // ===== PDF Search Highlighting =====
     QVector<PdfSearchMatch> m_searchMatches;       ///< All matches on current page
     int m_currentSearchMatchIndex = -1;            ///< Which match is "current" (orange)
@@ -2484,7 +2445,7 @@ private:
     void documentChanged(const DocumentChange& change) override;
     void historyChanged() override;
     void stayOnPage(int index, QPointF pan, qreal startBefore);
-    void recognizedTextChanged(int pageIndex) override;
+    void inkTextChanged(int pageIndex) override;
     void indexRead() override;
     void finishEditing() override;
     void objectGoingAway(const QString& objectId) override;
@@ -2881,8 +2842,6 @@ private:
     int edgelessActiveLayer() const override;
     UndoSink& undoSink() override;
     void notify(ViewportEvent event, int pageIndex = -1) override;
-    void markOcrDirtyPage(int pageIndex) override;
-    void markOcrDirtyTile(Document::TileCoord tile) override;
     void removeObject(Page* container, const QString& objectId) override;
     /// The document was changed in this view.
     void selectObjectsIn(const QPolygonF& path);
@@ -2908,7 +2867,6 @@ private:
     // ObjectHost (the facade's own methods are marked override where declared)
     bool inlineEditActive() const override;
     QString inlineEditObjectId() const override;
-    void requestOcrConversion(InsertedObject* obj) override;
     bool positionPairingActive() const override;
     QString positionPairingOriginId() const override;
     bool enteringAdjustMode() const override;

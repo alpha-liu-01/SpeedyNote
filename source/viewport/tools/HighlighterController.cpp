@@ -2,7 +2,7 @@
 // HighlighterController - Implementation
 // ============================================================================
 // R1 Task 6.4. Moved out of DocumentViewport (the Highlighter pointer
-// handlers, text selection over PDF and OCR text with its caches, word and
+// handlers, text selection over PDF and ink with its caches, word and
 // line selection, highlight annotations and Adjust, the link cursor, and the
 // Highlighter branches of the command, escape, off-page, cursor and deactivate
 // paths) unchanged, with the viewport reached through ViewportServices and
@@ -22,7 +22,7 @@
 #include "../../core/Document.h"
 #include "../../core/Page.h"
 #include "../../objects/LinkObject.h"
-#include "../../objects/OcrTextObject.h"
+#include "../../ocr/CjkText.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -86,7 +86,6 @@ void HighlighterController::press(const PointerEvent& pe)
         return;
     }
 
-    const bool ocrMode = (m_highlighterMode == HighlighterMode::Ocr);
     const bool edgeless = document()->isEdgeless();
 
     // Shared bail-out: drop any in-flight selection, notify listeners once,
@@ -98,45 +97,24 @@ void HighlighterController::press(const PointerEvent& pe)
         m_services.input().setPointerActive(false);
     };
 
-    // Compute a PageHit in a way that works uniformly for paged and edgeless:
-    // - Paged: camera().viewportToPage() gives a real page index + page-local point.
-    // - Edgeless: there are no PDF pages, so synthesize pageIndex = 0 with
-    //   the document-space coordinate as "page point". (camera().pagePosition(0) is
-    //   always (0,0) in edgeless, so this is the natural equivalent.)
+    // A canvas is like one page with places in the document (camera().pagePosition(0) is
+    // always (0,0) there).
     PageHit hit;
+    Page* page = nullptr;
     if (edgeless) {
-        if (!ocrMode) {
-            // PDF text selection is not applicable to edgeless documents.
-            bailOut();
-            return;
-        }
         hit.pageIndex = 0;
         hit.pagePoint = camera().viewportToDocument(pe.viewportPos);
     } else {
         hit = camera().viewportToPage(pe.viewportPos);
-        if (!hit.valid()) {
-            bailOut();
-            return;
-        }
-
-        Page* page = document()->page(hit.pageIndex);
+        page = hit.valid() ? document()->page(hit.pageIndex) : nullptr;
         if (!page) {
             bailOut();
             return;
         }
-
-        // PDF mode requires a PDF background page; OCR mode works on any
-        // page (the underlying OCR blocks are attached to the page
-        // regardless of background type, and don't require the "show
-        // recognized text" overlay).
-        if (!ocrMode && page->backgroundType != Page::BackgroundType::PDF) {
-            bailOut();
-            return;
-        }
     }
+    const bool hasPdf = page && page->backgroundType == Page::BackgroundType::PDF;
 
-    // PDF links are a PDF-only concept; skip the lookup when selecting OCR text.
-    if (!ocrMode) {
+    if (hasPdf) {
         const PdfLink* link = m_links.findLinkAtPoint(hit.pagePoint, hit.pageIndex);
         if (link && link->type != PdfLinkType::None) {
             m_links.activatePdfLink(*link, hit.pageIndex);
@@ -177,12 +155,9 @@ void HighlighterController::press(const PointerEvent& pe)
         }
     }
 
-    // Load the appropriate cache for this page.
-    if (ocrMode) {
-        loadOcrBlocksForPage(hit.pageIndex);
-    } else {
-        loadTextBoxesForPage(hit.pageIndex);
-    }
+    // The text of the PDF, and what the ink says
+    loadTextBoxesForPage(hasPdf ? hit.pageIndex : -1);
+    loadInk(hit.pageIndex);
 
     if (adjusting) {
         // Inside Adjust a tap is the trim gesture, so the multi-click paths below
@@ -227,36 +202,21 @@ void HighlighterController::press(const PointerEvent& pe)
         return;
     }
 
-    // Single click: start text-flow selection at character position.
-    CharacterPosition charPos;
-    if (ocrMode) {
-        charPos = findOcrCharAtPoint(hit.pagePoint);
-    } else {
-        QPointF pdfPos(hit.pagePoint.x() * PAGE_TO_PDF_SCALE,
-                       hit.pagePoint.y() * PAGE_TO_PDF_SCALE);
-        charPos = findCharacterAtPoint(pdfPos);
-    }
-
+    // Single click: start text-flow selection at character position. If there is no text,
+    // it begins where the pointer finds some.
+    const bool had = m_textSelection.isValid();
+    const Place place = placeAt(hit.pagePoint);
     m_textSelection.clear();
-    m_textSelection.source = ocrMode ? TextSelection::Source::Ocr
-                                     : TextSelection::Source::Pdf;
+    m_textSelection.source = place.source;
     m_textSelection.pageIndex = hit.pageIndex;
-    
-    if (charPos.isValid()) {
-        // Start selection at this character
-        m_textSelection.startBoxIndex = charPos.boxIndex;
-        m_textSelection.startCharIndex = charPos.charIndex;
-        m_textSelection.endBoxIndex = charPos.boxIndex;
-        m_textSelection.endCharIndex = charPos.charIndex;
-    } else {
-        // Clicked outside text - try to find nearest character
-        // For now, just mark selection as started but without valid position
-        m_textSelection.startBoxIndex = -1;
-        m_textSelection.startCharIndex = -1;
-        m_textSelection.endBoxIndex = -1;
-        m_textSelection.endCharIndex = -1;
+    m_textSelection.startBoxIndex = m_textSelection.endBoxIndex = place.at.boxIndex;
+    m_textSelection.startCharIndex = m_textSelection.endCharIndex = place.at.charIndex;
+    if (place.source == TextSelection::Source::Ink) {
+        updateSelectedTextAndRects();  // a tap is enough for a word
     }
-    
+    if (had) {
+        m_services.notify(ViewportEvent::TextSelectionChanged);
+    }
     m_textSelection.isSelecting = true;
     m_services.requestRepaint();
 }
@@ -294,8 +254,9 @@ void HighlighterController::release(const PointerEvent& pe)
         
         // Commit as a highlight annotation, unless the tool is in select-only
         // mode, where the finalized selection is deliberately left up so the
-        // action bar's Copy button stays reachable.
-        if (m_highlightOnRelease) {
+        // action bar's Copy button stays reachable. Ink is always selected first: it
+        // can be copied, searched and corrected, and highlighted from the same menu.
+        if (m_highlightOnRelease && m_textSelection.source == TextSelection::Source::Pdf) {
             commitHighlightAnnotation();
             // Note: commitHighlightAnnotation() already clears m_textSelection
         }
@@ -337,15 +298,76 @@ QRectF HighlighterController::selectionBounds() const
     if (!hasTextSelection() || !document()) {
         return {};
     }
-    const bool ofOcr = m_textSelection.source == TextSelection::Source::Ocr;
     QRectF bounds;
-    for (const QRectF& rect : m_textSelection.highlightRects) {
-        bounds = bounds.united(ofOcr ? rect : QRectF(rect.topLeft() * PDF_TO_PAGE_SCALE, rect.size() * PDF_TO_PAGE_SCALE));
-    }
-    if (!document()->isEdgeless()) {
-        bounds.translate(camera().pagePosition(m_textSelection.pageIndex));
+    for (const QPolygonF& band : selectionBands()) {
+        bounds = bounds.united(band.boundingRect());
     }
     return QRectF(camera().documentToViewport(bounds.topLeft()), camera().documentToViewport(bounds.bottomRight()));
+}
+
+QVector<QPolygonF> HighlighterController::selectionBands() const
+{
+    QVector<QPolygonF> bands;
+    const QPointF origin = document() && !document()->isEdgeless() ? camera().pagePosition(m_textSelection.pageIndex) : QPointF();
+    if (m_textSelection.source == TextSelection::Source::Ink) {
+        bands = m_textSelection.bands;
+    } else {
+        for (const QRectF& rect : m_textSelection.highlightRects) {
+            const QRectF r(rect.topLeft() * PDF_TO_PAGE_SCALE, rect.size() * PDF_TO_PAGE_SCALE);
+            bands.append(QPolygonF({r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()}));
+        }
+    }
+    for (QPolygonF& band : bands) {
+        band.translate(origin);
+    }
+    return bands;
+}
+
+QVector<QPointF> HighlighterController::selectionEnds() const
+{
+    if (!hasCopyableTextSelection()) {
+        return {};
+    }
+    const QVector<QPolygonF> bands = selectionBands();
+    return bands.isEmpty() ? QVector<QPointF>()
+                           : QVector<QPointF>{camera().documentToViewport(bands.first().at(3)), camera().documentToViewport(bands.last().at(2))};
+}
+
+void HighlighterController::pullEnd(bool last, const QPointF& viewportPos)
+{
+    if (!m_textSelection.isValid() || m_adjustSession.active || !document()) {
+        return;
+    }
+    PageHit hit;
+    if (document()->isEdgeless()) {
+        hit.pageIndex = 0;
+        hit.pagePoint = camera().viewportToDocument(viewportPos);
+    } else {
+        hit = camera().viewportToPage(viewportPos);
+        if (!hit.valid() || hit.pageIndex != m_textSelection.pageIndex) {
+            return;
+        }
+    }
+    const bool isInk = m_textSelection.source == TextSelection::Source::Ink;
+    const CharacterPosition at = isInk ? findInk(hit.pagePoint, true) : findCharacterAtPoint(hit.pagePoint * PAGE_TO_PDF_SCALE);
+    if (!at.isValid()) {
+        return;
+    }
+    // One end stays, whichever way the selection was made
+    TextSelection& own = m_textSelection;
+    const bool turned = std::pair(own.startBoxIndex, own.startCharIndex) > std::pair(own.endBoxIndex, own.endCharIndex);
+    if (turned == last) {
+        std::swap(own.startBoxIndex, own.endBoxIndex);
+        std::swap(own.startCharIndex, own.endCharIndex);
+    }
+    if (own.endBoxIndex == at.boxIndex && own.endCharIndex == at.charIndex) {
+        return;
+    }
+    own.endBoxIndex = at.boxIndex;
+    own.endCharIndex = at.charIndex;
+    updateSelectedTextAndRects();
+    m_services.notify(ViewportEvent::TextSelectionChanged);
+    m_services.requestRepaint();
 }
 
 void HighlighterController::copy()
@@ -461,12 +483,14 @@ void HighlighterController::handlePointerMove_Highlighter(const PointerEvent& pe
     }
 
     CharacterPosition charPos;
-    if (m_textSelection.source == TextSelection::Source::Ocr) {
-        charPos = findOcrCharAtPoint(hit.pagePoint);
+    if (m_textSelection.startBoxIndex < 0) {
+        const Place place = placeAt(hit.pagePoint);
+        m_textSelection.source = place.source;
+        charPos = place.at;
+    } else if (m_textSelection.source == TextSelection::Source::Ink) {
+        charPos = findInk(hit.pagePoint, true);
     } else {
-        QPointF pdfPos(hit.pagePoint.x() * PAGE_TO_PDF_SCALE,
-                       hit.pagePoint.y() * PAGE_TO_PDF_SCALE);
-        charPos = findCharacterAtPoint(pdfPos);
+        charPos = findCharacterAtPoint(hit.pagePoint * PAGE_TO_PDF_SCALE);
     }
 
     if (m_adjustSession.active && m_adjustGestureIsTap) {
@@ -482,12 +506,12 @@ void HighlighterController::handlePointerMove_Highlighter(const PointerEvent& pe
 
         CharacterPosition anchor;
         if (document()->isEdgeless()) {
-            anchor = findOcrCharAtPoint(camera().viewportToDocument(m_adjustGestureStart));
+            anchor = findInk(camera().viewportToDocument(m_adjustGestureStart), false);
         } else {
             const PageHit start = camera().viewportToPage(m_adjustGestureStart);
             if (start.valid()) {
-                if (m_textSelection.source == TextSelection::Source::Ocr) {
-                    anchor = findOcrCharAtPoint(start.pagePoint);
+                if (m_textSelection.source == TextSelection::Source::Ink) {
+                    anchor = findInk(start.pagePoint, false);
                 } else {
                     anchor = findCharacterAtPoint(
                         QPointF(start.pagePoint.x() * PAGE_TO_PDF_SCALE,
@@ -540,17 +564,17 @@ void HighlighterController::finishAdjustGesture(const QPointF& viewportPos)
         return;
     }
 
-    const bool ocr = (m_textSelection.source == TextSelection::Source::Ocr);
+    const bool isInk = (m_textSelection.source == TextSelection::Source::Ink);
 
     // Resolve the release point into the same cache the session is selecting in.
     CharacterPosition hitPos;
     if (document()->isEdgeless()) {
-        hitPos = findOcrCharAtPoint(camera().viewportToDocument(viewportPos));
+        hitPos = findInk(camera().viewportToDocument(viewportPos), false);
     } else {
         const PageHit hit = camera().viewportToPage(viewportPos);
         if (hit.valid() && hit.pageIndex == m_textSelection.pageIndex) {
-            if (ocr) {
-                hitPos = findOcrCharAtPoint(hit.pagePoint);
+            if (isInk) {
+                hitPos = findInk(hit.pagePoint, false);
             } else {
                 hitPos = findCharacterAtPoint(
                     QPointF(hit.pagePoint.x() * PAGE_TO_PDF_SCALE,
@@ -668,47 +692,9 @@ void HighlighterController::setHighlightOnRelease(bool enabled)
     #endif
 }
 
-void HighlighterController::setHighlighterMode(HighlighterMode mode)
-{
-    if (m_highlighterMode == mode) {
-        return;
-    }
-
-    m_highlighterMode = mode;
-
-    // Clear any in-flight selection because its cache reference is about to
-    // point at the "wrong" cache. Signal listeners so action bar / UI updates.
-    bool hadSelection = m_textSelection.isValid();
-    m_textSelection.clear();
-    m_lastHitBoxIndex = -1;
-    m_lastOcrHitBlockIndex = -1;
-    if (hadSelection) {
-        m_services.notify(ViewportEvent::TextSelectionChanged);
-    }
-
-    m_services.notify(ViewportEvent::HighlighterModeChanged);
-    m_services.requestRepaint();
-
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "Highlighter selection source:"
-             << (mode == HighlighterMode::Pdf ? "PDF" : "OCR");
-    #endif
-}
-
 bool HighlighterController::isHighlighterEnabled() const
 {
-    if (!document()) return false;
-    // In OCR mode the highlighter is always enabled (OCR blocks can exist on
-    // any background type / tile). In PDF mode it only applies to PDF pages,
-    // which don't exist in edgeless documents.
-    if (m_highlighterMode == HighlighterMode::Ocr) {
-        return true;
-    }
-    if (document()->isEdgeless()) {
-        return false;  // No PDF background in edgeless mode
-    }
-    Page* page = document()->page(m_services.currentPage());
-    return page && page->backgroundType == Page::BackgroundType::PDF;
+    return document();  // there can be ink everywhere
 }
 
 void HighlighterController::updateLinkCursor(const QPointF& viewportPos)
@@ -719,13 +705,8 @@ void HighlighterController::updateLinkCursor(const QPointF& viewportPos)
         return;
     }
 
-    const bool ocrMode = (m_highlighterMode == HighlighterMode::Ocr);
-
-    // Edgeless: no PDF pages, and hit testing is done against tiles.
-    // OCR mode is always available (blocks may live on any tile), PDF mode
-    // is not applicable.
     if (document()->isEdgeless()) {
-        m_services.setToolCursor(ocrMode ? Qt::IBeamCursor : Qt::ForbiddenCursor);
+        m_services.setToolCursor(Qt::IBeamCursor);
         return;
     }
 
@@ -741,14 +722,7 @@ void HighlighterController::updateLinkCursor(const QPointF& viewportPos)
         return;
     }
 
-    // OCR mode works on any page; PDF mode needs a PDF background.
-    if (!ocrMode && page->backgroundType != Page::BackgroundType::PDF) {
-        m_services.setToolCursor(Qt::ForbiddenCursor);
-        return;
-    }
-
-    // PDF links are only relevant in PDF mode.
-    if (!ocrMode) {
+    if (page->backgroundType == Page::BackgroundType::PDF) {
         const PdfLink* link = m_links.findLinkAtPoint(hit.pagePoint, hit.pageIndex);
         if (link && link->type != PdfLinkType::None) {
             m_services.setToolCursor(Qt::PointingHandCursor);
@@ -756,7 +730,9 @@ void HighlighterController::updateLinkCursor(const QPointF& viewportPos)
         }
     }
 
-    m_services.setToolCursor(Qt::IBeamCursor);  // Text selection cursor
+    // Without a PDF there is only text where something was read
+    const bool hasText = page->backgroundType == Page::BackgroundType::PDF || !page->inkText.lines.isEmpty();
+    m_services.setToolCursor(hasText ? Qt::IBeamCursor : Qt::ForbiddenCursor);
 }
 
 // ============================================================================
@@ -850,8 +826,8 @@ HighlighterController::CharacterPosition HighlighterController::findCharacterAtP
 
 void HighlighterController::updateSelectedTextAndRects()
 {
-    if (m_textSelection.source == TextSelection::Source::Ocr) {
-        updateSelectedTextAndRects_Ocr();
+    if (m_textSelection.source == TextSelection::Source::Ink) {
+        updateSelectedTextAndRects_Ink();
     } else {
         updateSelectedTextAndRects_Pdf();
     }
@@ -921,7 +897,7 @@ void HighlighterController::updateSelectedTextAndRects_Pdf()
             // CJK-aware separator: MuPdfProvider emits one PdfTextBox per
             // CJK glyph, so a hard-coded space would turn copied "中文"
             // into "中 文" in the clipboard. Mirrors the same predicate used
-            // by PdfSearchEngine::searchPage and the OCR text-join below.
+            // by PdfSearchEngine::searchPage and InkText::isApart.
             QChar prevTrailing = selectedText.at(selectedText.length() - 1);
             QChar nextLeading  = boxText.at(0);
             if (!isCjkLikeChar(prevTrailing) && !isCjkLikeChar(nextLeading)) {
@@ -972,104 +948,48 @@ void HighlighterController::updateSelectedTextAndRects_Pdf()
     m_textSelection.selectedText = selectedText;
 }
 
-void HighlighterController::updateSelectedTextAndRects_Ocr()
+void HighlighterController::updateSelectedTextAndRects_Ink()
 {
-    m_textSelection.selectedText.clear();
-    m_textSelection.highlightRects.clear();
-
-    if (m_ocrBlockCache.isEmpty() ||
-        m_textSelection.startBoxIndex < 0 ||
-        m_textSelection.endBoxIndex < 0) {
+    TextSelection& own = m_textSelection;
+    own.selectedText.clear();
+    own.highlightRects.clear();
+    own.bands.clear();
+    std::pair<int, int> from(own.startBoxIndex, own.startCharIndex), to(own.endBoxIndex, own.endCharIndex);
+    if (from > to) {
+        std::swap(from, to);
+    }
+    if (from.first < 0 || to.first >= m_ink.size()) {
         return;
     }
-
-    // Normalize selection direction.
-    int fromBlock, fromChar, toBlock, toChar;
-    if (m_textSelection.startBoxIndex < m_textSelection.endBoxIndex ||
-        (m_textSelection.startBoxIndex == m_textSelection.endBoxIndex &&
-         m_textSelection.startCharIndex <= m_textSelection.endCharIndex)) {
-        fromBlock = m_textSelection.startBoxIndex;
-        fromChar  = m_textSelection.startCharIndex;
-        toBlock   = m_textSelection.endBoxIndex;
-        toChar    = m_textSelection.endCharIndex;
-    } else {
-        fromBlock = m_textSelection.endBoxIndex;
-        fromChar  = m_textSelection.endCharIndex;
-        toBlock   = m_textSelection.startBoxIndex;
-        toChar    = m_textSelection.startCharIndex;
-    }
-
-    // Line-grouping threshold in PAGE coordinates (px). OCR blocks are usually
-    // short (single word / phrase), so we regroup consecutive blocks within
-    // the same horizontal band into one highlight rect.
-    const qreal lineThreshold = 8.0;
-
-    QString selectedText;
-    qreal currentLineY = -1;
-    QRectF currentLineRect;
-    QChar prevTrailingChar;
-    bool hasPrevChar = false;
-
-    for (int bIdx = fromBlock; bIdx <= toBlock && bIdx < m_ocrBlockCache.size(); ++bIdx) {
-        const OcrBlockRef& ref = m_ocrBlockCache[bIdx];
-        if (ref.text.isEmpty()) {
+    for (int i = from.first; i <= to.first; ++i) {
+        const InkLine& line = m_ink[i].line;
+        // Whole words
+        const QVector<int> starts = line.starts();
+        int first = 0, last = int(line.words.size()) - 1;
+        if (i == from.first) {
+            while (first < last && starts[first + 1] <= from.second) ++first;
+        }
+        if (i == to.first) {
+            while (last > first && starts[last] > to.second) --last;
+        }
+        if (last < first) {
             continue;
         }
-
-        const int maxCharIdx = ref.text.length() - 1;
-        int startChar = (bIdx == fromBlock) ? fromChar : 0;
-        int endChar   = (bIdx == toBlock)   ? toChar   : maxCharIdx;
-        startChar = qBound(0, startChar, maxCharIdx);
-        endChar   = qBound(0, endChar,   maxCharIdx);
-        if (startChar > endChar) {
-            continue;
-        }
-
-        // Text joining with CJK-aware spacing between blocks.
-        QString blockText = ref.text.mid(startChar, endChar - startChar + 1);
-        if (!blockText.isEmpty()) {
-            if (hasPrevChar) {
-                QChar leadChar = blockText.at(0);
-                if (!isCjkLikeChar(prevTrailingChar) && !isCjkLikeChar(leadChar)) {
-                    selectedText += QLatin1Char(' ');
-                }
-            }
-            selectedText += blockText;
-            prevTrailingChar = blockText.at(blockText.length() - 1);
-            hasPrevChar = true;
-        }
-
-        // Build the per-character rect for this block's selection range.
-        QRectF charRect;
-        if (!ref.charRects.isEmpty()) {
-            for (int c = startChar; c <= endChar && c < ref.charRects.size(); ++c) {
-                if (charRect.isNull()) charRect = ref.charRects[c];
-                else                   charRect = charRect.united(ref.charRects[c]);
-            }
+        QString text = line.text();
+        const int end = last + 1 < starts.size() ? starts[last + 1] : int(text.size());
+        own.selectedText += own.selectedText.isEmpty() ? QString() : QStringLiteral("\n");
+        own.selectedText += text.mid(starts[first], end - starts[first]).trimmed();
+        constexpr double kBeside = 5;
+        own.bands.append(line.band(line.words[first].from - kBeside, line.words[last].to + kBeside));
+        // A highlight has upright boxes. On a slanted line, one for each word
+        if (std::abs(line.slope) < 0.02) {
+            own.highlightRects.append(line.box(line.words[first].from, line.words[last].to));
         } else {
-            charRect = ref.blockRect;
-        }
-        if (charRect.isNull()) {
-            continue;
-        }
-
-        qreal boxCenterY = charRect.center().y();
-        if (currentLineY < 0 || qAbs(boxCenterY - currentLineY) > lineThreshold) {
-            if (!currentLineRect.isNull()) {
-                m_textSelection.highlightRects.append(currentLineRect);
+            for (int k = first; k <= last; ++k) {
+                own.highlightRects.append(line.box(line.words[k].from, line.words[k].to));
             }
-            currentLineRect = charRect;
-            currentLineY = boxCenterY;
-        } else {
-            currentLineRect = currentLineRect.united(charRect);
         }
     }
-
-    if (!currentLineRect.isNull()) {
-        m_textSelection.highlightRects.append(currentLineRect);
-    }
-
-    m_textSelection.selectedText = selectedText;
 }
 
 void HighlighterController::finalizeTextSelection()
@@ -1090,33 +1010,12 @@ void HighlighterController::finalizeTextSelection()
 
 void HighlighterController::selectWordAtPoint(const QPointF& pagePos, int pageIndex)
 {
-    const bool ocrMode = (m_highlighterMode == HighlighterMode::Ocr);
-
-    if (ocrMode) {
-        loadOcrBlocksForPage(pageIndex);
-        for (int bIdx = 0; bIdx < m_ocrBlockCache.size(); ++bIdx) {
-            const OcrBlockRef& ref = m_ocrBlockCache[bIdx];
-            if (ref.text.isEmpty()) continue;
-            if (!ref.blockRect.contains(pagePos)) continue;
-
-            m_textSelection.clear();
-            m_textSelection.source = TextSelection::Source::Ocr;
-            m_textSelection.pageIndex = pageIndex;
-            m_textSelection.startBoxIndex = bIdx;
-            m_textSelection.startCharIndex = 0;
-            m_textSelection.endBoxIndex = bIdx;
-            m_textSelection.endCharIndex = ref.text.length() - 1;
-
-            updateSelectedTextAndRects();
-            finalizeTextSelection();
-            m_services.requestRepaint();
-            return;
-        }
+    const Place place = placeAt(pagePos);
+    if (place.source == TextSelection::Source::Ink) {
+        selectInk(place.at, pageIndex, false);
         return;
     }
 
-    // PDF mode (original implementation)
-    loadTextBoxesForPage(pageIndex);
     QPointF pdfPos(pagePos.x() * PAGE_TO_PDF_SCALE, pagePos.y() * PAGE_TO_PDF_SCALE);
     
     for (int boxIdx = 0; boxIdx < m_textBoxCache.size(); ++boxIdx) {
@@ -1145,54 +1044,12 @@ void HighlighterController::selectWordAtPoint(const QPointF& pagePos, int pageIn
 
 void HighlighterController::selectLineAtPoint(const QPointF& pagePos, int pageIndex)
 {
-    const bool ocrMode = (m_highlighterMode == HighlighterMode::Ocr);
-
-    if (ocrMode) {
-        loadOcrBlocksForPage(pageIndex);
-        int clickedIdx = -1;
-        for (int i = 0; i < m_ocrBlockCache.size(); ++i) {
-            if (m_ocrBlockCache[i].blockRect.contains(pagePos)) {
-                clickedIdx = i;
-                break;
-            }
-        }
-        if (clickedIdx < 0) {
-            return;
-        }
-
-        // Page-coord threshold ≈ slightly larger than PDF one because OCR
-        // block Y-centers can be noisier than embedded PDF text.
-        const qreal lineThreshold = 10.0;
-        qreal targetY = m_ocrBlockCache[clickedIdx].blockRect.center().y();
-
-        int firstOnLine = clickedIdx;
-        int lastOnLine  = clickedIdx;
-        for (int i = 0; i < m_ocrBlockCache.size(); ++i) {
-            qreal y = m_ocrBlockCache[i].blockRect.center().y();
-            if (qAbs(y - targetY) <= lineThreshold) {
-                if (i < firstOnLine) firstOnLine = i;
-                if (i > lastOnLine)  lastOnLine  = i;
-            }
-        }
-
-        m_textSelection.clear();
-        m_textSelection.source = TextSelection::Source::Ocr;
-        m_textSelection.pageIndex = pageIndex;
-        m_textSelection.startBoxIndex = firstOnLine;
-        m_textSelection.startCharIndex = 0;
-        m_textSelection.endBoxIndex = lastOnLine;
-
-        const OcrBlockRef& lastRef = m_ocrBlockCache[lastOnLine];
-        m_textSelection.endCharIndex = lastRef.text.isEmpty() ? 0 : lastRef.text.length() - 1;
-
-        updateSelectedTextAndRects();
-        finalizeTextSelection();
-        m_services.requestRepaint();
+    const Place place = placeAt(pagePos);
+    if (place.source == TextSelection::Source::Ink) {
+        selectInk(place.at, pageIndex, true);
         return;
     }
 
-    // PDF mode (original implementation)
-    loadTextBoxesForPage(pageIndex);
     QPointF pdfPos(pagePos.x() * PAGE_TO_PDF_SCALE, pagePos.y() * PAGE_TO_PDF_SCALE);
     
     int clickedBoxIdx = -1;
@@ -1236,6 +1093,19 @@ void HighlighterController::selectLineAtPoint(const QPointF& pagePos, int pageIn
     m_services.requestRepaint();
 }
 
+void HighlighterController::selectInk(const CharacterPosition& at, int pageIndex, bool wholeLine)
+{
+    m_textSelection.clear();
+    m_textSelection.source = TextSelection::Source::Ink;
+    m_textSelection.pageIndex = pageIndex;
+    m_textSelection.startBoxIndex = m_textSelection.endBoxIndex = at.boxIndex;
+    m_textSelection.startCharIndex = wholeLine ? 0 : at.charIndex;
+    m_textSelection.endCharIndex = wholeLine ? int(m_ink[at.boxIndex].line.text().size()) : at.charIndex;
+    updateSelectedTextAndRects();
+    finalizeTextSelection();
+    m_services.requestRepaint();
+}
+
 void HighlighterController::copySelectedTextToClipboard()
 {
     if (!m_textSelection.isValid() || m_textSelection.selectedText.isEmpty()) {
@@ -1272,41 +1142,15 @@ void HighlighterController::snapEndpointToWord(TextSelection::Source source,
         return;
     }
 
-    // An OCR block is a whole paragraph, so word boundaries have to be found
-    // inside its text.
-    if (boxIndex < 0 || boxIndex >= m_ocrBlockCache.size()) {
-        return;
-    }
-    const QString& text = m_ocrBlockCache[boxIndex].text;
-    if (text.isEmpty()) {
-        return;
-    }
-
-    int i = qBound(0, charIndex, text.length() - 1);
-    // CJK is not space-separated: every glyph is its own word, so snapping
-    // outward would swallow the rest of the sentence.
-    if (isCjkLikeChar(text.at(i))) {
-        charIndex = i;
-        return;
-    }
-
-    auto isBoundary = [](QChar c) { return c.isSpace() || isCjkLikeChar(c); };
-    if (toStart) {
-        while (i > 0 && !isBoundary(text.at(i - 1))) --i;
-    } else {
-        while (i + 1 < text.length() && !isBoundary(text.at(i + 1))) ++i;
-    }
-    charIndex = i;
+    // Of ink, whole words are selected anyway
 }
 
 QVector<QRectF> HighlighterController::selectionRectsInContainerSpace() const
 {
     // The space the annotation stores its region in: page coordinates when
     // paged, document coordinates when edgeless. PDF text rects are 72 DPI and
-    // need scaling; OCR rects already match their container (see
-    // loadOcrBlocksForPage).
-    const bool ocrSelection =
-        (m_textSelection.source == TextSelection::Source::Ocr);
+    // need scaling; those of ink already match their container (see loadInk).
+    const bool isInk = (m_textSelection.source == TextSelection::Source::Ink);
 
     QVector<QRectF> out;
     out.reserve(m_textSelection.highlightRects.size());
@@ -1314,7 +1158,7 @@ QVector<QRectF> HighlighterController::selectionRectsInContainerSpace() const
         if (srcRect.width() < 0.1 || srcRect.height() < 0.1) {
             continue;
         }
-        if (ocrSelection) {
+        if (isInk) {
             out.append(srcRect);
         } else {
             out.append(QRectF(srcRect.x() * PDF_TO_PAGE_SCALE,
@@ -1347,11 +1191,10 @@ void HighlighterController::addTextSelectionOverlays(OverlayList& out, int pageI
     // Windows selection blue with transparency
     const QColor selectionColor(0, 120, 215, 100);
 
-    // PDF-source rects are in PDF coordinates (scaled), OCR-source rects in
-    // page coordinates (as they are)
-    const bool ocrSelection = (m_textSelection.source == TextSelection::Source::Ocr);
-    auto toPageRect = [ocrSelection](const QRectF& rect) {
-        if (ocrSelection) {
+    // PDF-source rects are in PDF coordinates (scaled), those of ink in page coordinates
+    const bool isInk = (m_textSelection.source == TextSelection::Source::Ink);
+    auto toPageRect = [isInk](const QRectF& rect) {
+        if (isInk) {
             return rect;
         }
         return QRectF(rect.x() * PDF_TO_PAGE_SCALE, rect.y() * PDF_TO_PAGE_SCALE,
@@ -1359,8 +1202,19 @@ void HighlighterController::addTextSelectionOverlays(OverlayList& out, int pageI
                       rect.height() * PDF_TO_PAGE_SCALE);
     };
 
-    for (const QRectF& rect : m_textSelection.highlightRects) {
-        out << Overlay::rect(toPageRect(rect), Qt::NoPen, selectionColor);
+    if (isInk) {
+        for (const QPolygonF& band : m_textSelection.bands) {
+            // Along the writing
+            const QLineF top(band.at(0), band.at(1));
+            OverlayItem item = Overlay::roundedRect(QRectF(0, 0, top.length(), QLineF(band.at(0), band.at(3)).length()), 7, 7, Qt::NoPen, selectionColor);
+            item.transform.translate(band.at(0).x(), band.at(0).y());
+            item.transform.rotate(std::atan2(top.dy(), top.dx()) * 180 / M_PI);
+            out << item;
+        }
+    } else {
+        for (const QRectF& rect : m_textSelection.highlightRects) {
+            out << Overlay::rect(toPageRect(rect), Qt::NoPen, selectionColor);
+        }
     }
 
     // Adjust mode: carets at both ends, so it is obvious which edges a tap can
@@ -1380,7 +1234,7 @@ void HighlighterController::addTextSelectionOverlays(OverlayList& out, int pageI
 }
 
 // ============================================================================
-// PDF text and OCR caches
+// PDF text and ink
 // ============================================================================
 
 void HighlighterController::loadTextBoxesForPage(int pageIndex)
@@ -1429,239 +1283,129 @@ void HighlighterController::clearTextBoxCache()
     m_lastHitBoxIndex = -1;  // Reset locality hint
 }
 
-void HighlighterController::loadOcrBlocksForPage(int pageIndex)
+void HighlighterController::loadInk(int pageIndex)
 {
+    m_ink.clear();
     if (!document()) {
-        m_ocrBlockCache.clear();
-        m_ocrBlockCachePageIndex = -1;
-        m_lastOcrHitBlockIndex = -1;
         return;
     }
-
-    // Shared block-to-OcrBlockRef builder. Fills per-character rects from the
-    // engine's real per-character geometry (wordSegments[].charBoundingBoxes,
-    // flattened to block.text length); when that geometry is unavailable it
-    // falls back to a proportional split of the block's bounding rect. The same
-    // source/fallback policy is used by PdfSearchEngine::searchOcrBlocks so that
-    // text-selection highlights line up with search highlights. Returns false if
-    // the block is empty or has an invalid bounding rect (caller should skip).
-    auto buildRef = [](const OcrTextBlock& block, QPointF originOffset,
-                       OcrBlockRef& outRef) -> bool {
-        if (block.text.isEmpty() || !block.boundingRect.isValid()) return false;
-        outRef.text = block.text;
-        outRef.blockRect = originOffset.isNull()
-            ? block.boundingRect
-            : block.boundingRect.translated(originOffset);
-
-        const int n = outRef.text.length();
-        if (n > 0) {
-            outRef.charRects.resize(n);
-            const QVector<QRectF> flat = flattenOcrBlockCharRects(block);
-            if (flat.size() == n) {
-                // Real per-character boxes (canvas space); shift into document
-                // space for edgeless tiles via originOffset.
-                for (int i = 0; i < n; ++i) {
-                    outRef.charRects[i] = originOffset.isNull()
-                        ? flat[i]
-                        : flat[i].translated(originOffset);
-                }
-            } else {
-                // Fallback: proportional split of the block bounding rect.
-                const qreal charW = outRef.blockRect.width() / n;
-                const qreal top = outRef.blockRect.top();
-                const qreal left = outRef.blockRect.left();
-                const qreal height = outRef.blockRect.height();
-                for (int i = 0; i < n; ++i) {
-                    outRef.charRects[i] = QRectF(left + i * charW, top, charW, height);
-                }
-            }
-        }
-        return true;
-    };
-
-    // Edgeless mode: tiles can be loaded/unloaded as the user pans, so we
-    // cache against Document::tileLoadVersion() rather than a page index.
-    // All block rects are converted to DOCUMENT-space coordinates (by adding
-    // each tile's origin) so hit testing & rendering line up with the
-    // edgeless view transform. Callers pass pageIndex == 0 in edgeless mode
-    // (since camera().pagePosition(0) == (0,0) in edgeless).
     if (document()->isEdgeless()) {
-        const quint64 currentVersion = document()->tileLoadVersion();
-        if (m_ocrBlockCachePageIndex == 0 &&
-            m_ocrBlockCacheTileVersion == currentVersion) {
-            return;  // Cache still valid: loaded tile set unchanged since last build.
-        }
-
-        m_ocrBlockCache.clear();
-        m_lastOcrHitBlockIndex = -1;
-
-        const int tileSize = Document::EDGELESS_TILE_SIZE;
-        const QVector<Document::TileCoord> loadedTiles = document()->allLoadedTileCoords();
-
-        // Stage blocks from every loaded tile in a single pass, remembering
-        // each tile's document-space origin. This lets us pre-size
-        // m_ocrBlockCache exactly while calling ocrBlocksForSearch() at most
-        // once per tile (it can be O(n) to copy when a page is ocrDirty).
-        struct StagedTile {
-            QPointF origin;
-            QVector<OcrTextBlock> blocks;
-        };
-        QVector<StagedTile> staged;
-        staged.reserve(loadedTiles.size());
-        int estimated = 0;
-        for (const auto& coord : loadedTiles) {
-            Page* tile = document()->getTile(coord.first, coord.second);
-            if (!tile) continue;
-            QVector<OcrTextBlock> blocks = tile->ocrBlocksForSearch();
-            if (blocks.isEmpty()) continue;
-            estimated += blocks.size();
-            staged.append({QPointF(coord.first * tileSize,
-                                   coord.second * tileSize),
-                           std::move(blocks)});
-        }
-        m_ocrBlockCache.reserve(estimated);
-
-        for (const StagedTile& s : staged) {
-            for (const OcrTextBlock& block : s.blocks) {
-                OcrBlockRef ref;
-                if (buildRef(block, s.origin, ref)) {
-                    m_ocrBlockCache.append(std::move(ref));
-                }
-            }
-        }
-
-        // Sort in reading order (top-to-bottom, then left-to-right) so
-        // drag-selection across tile boundaries produces sensible ranges.
-        std::sort(m_ocrBlockCache.begin(), m_ocrBlockCache.end(),
-                  [](const OcrBlockRef& a, const OcrBlockRef& b) {
-                      constexpr qreal lineThreshold = 8.0;
-                      const qreal ay = a.blockRect.center().y();
-                      const qreal by = b.blockRect.center().y();
-                      if (qAbs(ay - by) > lineThreshold) return ay < by;
-                      return a.blockRect.left() < b.blockRect.left();
-                  });
-
-        // pageIndex == 0 in edgeless means "loaded"; a negative index (as
-        // sent by invalidateOcrBlockCache) will clear the cache normally.
-        m_ocrBlockCachePageIndex = 0;
-        m_ocrBlockCacheTileVersion = currentVersion;
+        // What can be seen, and where that goes on
+        QVector<Document::TileCoord> tiles = document()->tilesInRect(camera().visibleRect());
+        tiles.erase(std::remove_if(tiles.begin(), tiles.end(), [this](const Document::TileCoord& tile) { return !document()->isTileLoaded(tile); }), tiles.end());
+        m_ink = InkOnCanvas::linesOf(*document(), tiles);
         return;
     }
-
-    // --- Paged mode ---
-    if (pageIndex == m_ocrBlockCachePageIndex) {
-        return;  // Already cached (may legitimately be empty)
-    }
-
-    m_ocrBlockCache.clear();
-    m_ocrBlockCachePageIndex = -1;
-    m_lastOcrHitBlockIndex = -1;
-
-    if (pageIndex < 0 || pageIndex >= document()->pageCount()) {
-        return;
-    }
-
-    Page* page = document()->page(pageIndex);
-    if (!page) {
-        return;
-    }
-
-    // Use "search"-quality blocks (excludes dirty / stale ones). Unlike the
-    // PDF text cache, OCR data is available on any background type.
-    const QVector<OcrTextBlock> blocks = page->ocrBlocksForSearch();
-    m_ocrBlockCache.reserve(blocks.size());
-
-    for (const OcrTextBlock& block : blocks) {
-        OcrBlockRef ref;
-        if (buildRef(block, QPointF(), ref)) {
-            m_ocrBlockCache.append(std::move(ref));
+    if (const Page* page = document()->page(pageIndex)) {
+        const QVector<InkLine> lines = page->inkText.linesOn(*page);
+        for (const InkLine& line : lines) {
+            m_ink.append({line, {}});
         }
-    }
-
-    m_ocrBlockCachePageIndex = pageIndex;
-}
-
-void HighlighterController::invalidateOcrBlockCache(int pageIndex)
-{
-    // pageIndex < 0 means "invalidate unconditionally"; otherwise only if the
-    // cache currently refers to that page.
-    if (pageIndex < 0 || pageIndex == m_ocrBlockCachePageIndex) {
-        m_ocrBlockCache.clear();
-        m_ocrBlockCachePageIndex = -1;
-        // Force edgeless rebuilds on the next press even if the loaded tile
-        // set happens to be unchanged (OCR content itself was invalidated).
-        m_ocrBlockCacheTileVersion = 0;
-        m_lastOcrHitBlockIndex = -1;
     }
 }
 
-HighlighterController::CharacterPosition HighlighterController::findOcrCharAtPoint(const QPointF& pagePoint) const
+void HighlighterController::inkTextChanged(int pageIndex)
 {
-    CharacterPosition result;
-
-    if (m_ocrBlockCache.isEmpty()) {
-        return result;
+    if (m_textSelection.source != TextSelection::Source::Ink || !m_textSelection.isValid()
+        || (pageIndex >= 0 && pageIndex != m_textSelection.pageIndex)) {
+        return;
     }
-
-    auto checkBlock = [&](int blockIdx) -> bool {
-        const OcrBlockRef& ref = m_ocrBlockCache[blockIdx];
-        if (!ref.blockRect.contains(pagePoint)) {
-            return false;
-        }
-        if (ref.charRects.isEmpty()) {
-            result.boxIndex = blockIdx;
-            result.charIndex = 0;
-            m_lastOcrHitBlockIndex = blockIdx;
-            return true;
-        }
-
-        // Exact hit first.
-        for (int c = 0; c < ref.charRects.size(); ++c) {
-            if (ref.charRects[c].contains(pagePoint)) {
-                result.boxIndex = blockIdx;
-                result.charIndex = c;
-                m_lastOcrHitBlockIndex = blockIdx;
-                return true;
-            }
-        }
-
-        // In block but between chars: pick the char whose horizontal center
-        // is closest to the pointer (matches PDF behavior).
-        qreal bestDist = std::numeric_limits<qreal>::max();
-        int bestIdx = 0;
-        for (int c = 0; c < ref.charRects.size(); ++c) {
-            qreal d = qAbs(pagePoint.x() - ref.charRects[c].center().x());
-            if (d < bestDist) {
-                bestDist = d;
-                bestIdx = c;
-            }
-        }
-        result.boxIndex = blockIdx;
-        result.charIndex = bestIdx;
-        m_lastOcrHitBlockIndex = blockIdx;
-        return true;
+    // The same ink stays selected
+    const int last = qMax(m_textSelection.startBoxIndex, m_textSelection.endBoxIndex);
+    const auto asBefore = m_ink;
+    loadInk(m_textSelection.pageIndex);
+    const auto isSame = [&](int i) {
+        return i < m_ink.size() && i < asBefore.size() && m_ink[i].line.strokes == asBefore[i].line.strokes && m_ink[i].line.words.size() == asBefore[i].line.words.size();
     };
-
-    // Locality hint: last hit block first, then its neighbors.
-    if (m_lastOcrHitBlockIndex >= 0 && m_lastOcrHitBlockIndex < m_ocrBlockCache.size()) {
-        if (checkBlock(m_lastOcrHitBlockIndex)) return result;
-        if (m_lastOcrHitBlockIndex + 1 < m_ocrBlockCache.size() &&
-            checkBlock(m_lastOcrHitBlockIndex + 1)) return result;
-        if (m_lastOcrHitBlockIndex > 0 &&
-            checkBlock(m_lastOcrHitBlockIndex - 1)) return result;
+    for (int i = qMin(m_textSelection.startBoxIndex, m_textSelection.endBoxIndex); i <= last; ++i) {
+        if (!isSame(i)) {
+            m_textSelection.clear();
+            m_services.notify(ViewportEvent::TextSelectionChanged);
+            m_services.requestRepaint();
+            return;
+        }
     }
+    updateSelectedTextAndRects();
+    m_services.notify(ViewportEvent::TextSelectionChanged);
+    m_services.requestRepaint();
+}
 
-    for (int i = 0; i < m_ocrBlockCache.size(); ++i) {
-        if (m_lastOcrHitBlockIndex >= 0 &&
-            (i == m_lastOcrHitBlockIndex ||
-             i == m_lastOcrHitBlockIndex + 1 ||
-             i == m_lastOcrHitBlockIndex - 1)) {
+HighlighterController::CharacterPosition HighlighterController::findInk(const QPointF& point, bool anywhere) const
+{
+    CharacterPosition best;
+    double away = std::numeric_limits<double>::max();
+    for (int i = 0; i < m_ink.size(); ++i) {
+        const InkLine& line = m_ink[i].line;
+        if (line.words.isEmpty()) {
             continue;
         }
-        if (checkBlock(i)) return result;
+        const QPointF p = line.place(point);
+        const double dx = std::max({0.0, line.words.first().from - p.x(), p.x() - line.words.last().to});
+        const double dy = std::max({0.0, line.top - p.y(), p.y() - line.bottom});
+        // A little beside it is as good. Between two lines, the one whose middle is closer
+        constexpr double kSlack = 8;
+        if (!anywhere && (dx > kSlack || dy > kSlack)) {
+            continue;
+        }
+        const double d = dx * dx + 4 * dy * dy + std::abs(p.y()) * 0.01;
+        if (d >= away) {
+            continue;
+        }
+        away = d;
+        best.boxIndex = i;
+        const QVector<int> starts = line.starts();
+        int word = 0;
+        while (word + 1 < line.words.size() && p.x() > (line.words[word].to + line.words[word + 1].from) / 2) {
+            ++word;
+        }
+        best.charIndex = starts[word];
     }
+    return best;
+}
 
-    return result;
+HighlighterController::Place HighlighterController::placeAt(const QPointF& point) const
+{
+    const CharacterPosition pdf = findCharacterAtPoint(point * PAGE_TO_PDF_SCALE);
+    const CharacterPosition ink = findInk(point, false);
+    if (!ink.isValid()) {
+        return {TextSelection::Source::Pdf, pdf};
+    }
+    if (pdf.isValid()) {
+        // Written over the text of the PDF: then only if the pointer is right on it
+        const InkLine& line = m_ink[ink.boxIndex].line;
+        if (std::abs(line.place(point).y()) > (line.bottom - line.top) * 0.3) {
+            return {TextSelection::Source::Pdf, pdf};
+        }
+    }
+    return {TextSelection::Source::Ink, ink};
+}
+
+void HighlighterController::selectLine(const InkOnCanvas::Line& line, int pageIndex)
+{
+    loadInk(qMax(0, pageIndex));
+    for (int i = 0; i < m_ink.size(); ++i) {
+        if (m_ink[i].tile == line.tile && m_ink[i].line.strokes == line.line.strokes) {
+            CharacterPosition at;
+            at.boxIndex = i;
+            at.charIndex = 0;
+            selectInk(at, qMax(0, pageIndex), true);
+            m_services.notify(ViewportEvent::TextSelectionChanged);
+            return;
+        }
+    }
+}
+
+const InkOnCanvas::Line* HighlighterController::selectedLine() const
+{
+    const int i = qMin(m_textSelection.startBoxIndex, m_textSelection.endBoxIndex);
+    return m_textSelection.source == TextSelection::Source::Ink && m_textSelection.isValid() && i < m_ink.size() ? &m_ink[i] : nullptr;
+}
+
+QVector<InkOnCanvas::Line> HighlighterController::selectedLines() const
+{
+    const int first = qMin(m_textSelection.startBoxIndex, m_textSelection.endBoxIndex);
+    const int last = qMax(m_textSelection.startBoxIndex, m_textSelection.endBoxIndex);
+    return selectedLine() ? m_ink.mid(first, last - first + 1) : QVector<InkOnCanvas::Line>();
 }
 
 // ============================================================================
@@ -1679,7 +1423,7 @@ HighlighterController::buildHighlightSourceRange(int pageIndex) const
     range.endCharIndex = m_textSelection.endCharIndex;
 
     // Paged only: the page is identified by UUID, never by index, so the range
-    // survives page reordering. Edgeless addresses its OCR cache by tile and
+    // survives page reordering. A canvas finds its lines by tile and
     // has no page UUID to record.
     if (document() && !document()->isEdgeless()) {
         if (const Page* page = document()->page(pageIndex)) {
@@ -1827,12 +1571,12 @@ LinkObject* HighlighterController::commitHighlightAnnotation(bool always)
         return nullptr;
     }
 
-    const bool ocrSelection = (m_textSelection.source == TextSelection::Source::Ocr);
+    const bool isInk        = (m_textSelection.source == TextSelection::Source::Ink);
     const bool edgeless     = document()->isEdgeless();
     const int pageIndex     = m_textSelection.pageIndex;
 
-    // Only OCR selections reach here in edgeless (PDF mode is disabled).
-    if (edgeless && !ocrSelection) {
+    // There is no PDF on a canvas.
+    if (edgeless && !isInk) {
         m_textSelection.clear();
         return nullptr;
     }
@@ -1960,7 +1704,7 @@ bool HighlighterController::resolveRegionContainer(LinkObject* link, int* pageIn
     if (tileCoordOut) *tileCoordOut = tileCoord;
 
     if (document()->isEdgeless()) {
-        // The OCR cache is built in document space, but the annotation's rects
+        // Lines of ink are in document space here, but the annotation's rects
         // are tile-local, so callers need the tile origin to bridge them.
         if (pageIndex) *pageIndex = 0;
         if (containerOrigin) {
@@ -2049,26 +1793,24 @@ bool HighlighterController::deriveRegionEndpoints(LinkObject* link,
         return false;
     }
 
-    // Edgeless never had a PDF text layer to select from, so an edgeless region
-    // is OCR-sourced regardless of what an imported range claims.
-    const bool ocr = document()->isEdgeless()
+    // A canvas has no PDF text, whatever an imported range claims.
+    const bool isInk = document()->isEdgeless()
                      || link->region.sourceRange.source
-                            == HighlightRegion::Source::Ocr;
+                            == HighlightRegion::Source::Ink;
 
     out.clear();
-    out.source = ocr ? TextSelection::Source::Ocr : TextSelection::Source::Pdf;
+    out.source = isInk ? TextSelection::Source::Ink : TextSelection::Source::Pdf;
     out.pageIndex = pageIndex;
 
-    if (ocr) {
-        loadOcrBlocksForPage(pageIndex);
+    if (isInk) {
+        loadInk(pageIndex);
     } else {
         loadTextBoxesForPage(pageIndex);
     }
 
     // Probe the region's own geometry rather than trusting the stored indices.
-    // Box indices address a lazily rebuilt cache, and in edgeless the OCR cache
-    // is re-sorted across whichever tiles happen to be loaded, so a stored
-    // index can silently mean a different block than it did at commit time.
+    // Box indices address a lazily rebuilt cache, and lines of ink are found again after
+    // every change, so a stored index can mean another one than it did at commit time.
     const QVector<QRectF> pageRects = link->regionRectsInPageSpace();
     if (!pageRects.isEmpty()) {
         auto probe = [&](const QRectF& rect, bool leftEdge) -> CharacterPosition {
@@ -2078,8 +1820,8 @@ bool HighlighterController::deriveRegionEndpoints(LinkObject* link,
             const qreal inset = qMin(2.0, r.width() * 0.25);
             const QPointF pt(leftEdge ? r.left() + inset : r.right() - inset,
                              r.center().y());
-            if (ocr) {
-                return findOcrCharAtPoint(pt);
+            if (isInk) {
+                return findInk(pt, false);
             }
             return findCharacterAtPoint(QPointF(pt.x() * PAGE_TO_PDF_SCALE,
                                                 pt.y() * PAGE_TO_PDF_SCALE));
@@ -2096,7 +1838,7 @@ bool HighlighterController::deriveRegionEndpoints(LinkObject* link,
         }
     }
 
-    // Geometry could not be resolved (missing PDF, OCR not run on this page,
+    // Geometry could not be resolved (missing PDF, ink that wasn't read,
     // tiles not loaded). The stored range is the only remaining lead.
     const HighlightRegion::SourceRange& stored = link->region.sourceRange;
     if (stored.isUsable()) {

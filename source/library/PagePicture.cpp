@@ -21,7 +21,7 @@ namespace {
 QReadWriteLock s_reading;
 
 /// Text that was recognized lies over the writing, and is only noise in a small picture.
-bool isSeen(const InsertedObject& object) { return object.visible && object.type() != QLatin1String("ocr_text"); }
+bool isSeen(const InsertedObject& object) { return object.visible; }
 
 qreal scaleFor(QSize pixels, QSizeF page)
 {

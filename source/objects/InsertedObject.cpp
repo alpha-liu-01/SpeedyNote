@@ -9,7 +9,6 @@
 #include "ImageObject.h"
 #include "LinkObject.h"
 #include "TextBoxObject.h"
-#include "OcrTextObject.h"
 #include "UnknownObject.h"
 
 #include "../core/BundleAssets.h"
@@ -177,9 +176,6 @@ std::unique_ptr<InsertedObject> InsertedObject::fromJson(const QJsonObject& obj)
     }
     else if (objectType == "textbox") {
         result = std::make_unique<TextBoxObject>();
-    }
-    else if (objectType == "ocr_text") {
-        result = std::make_unique<OcrTextObject>();
     }
     else {
         if (objectType.isEmpty()) {

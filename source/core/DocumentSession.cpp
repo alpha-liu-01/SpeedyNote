@@ -58,8 +58,8 @@ void DocumentSession::documentGoingAway()
     m_document = nullptr;
     m_undoStack.clear();
     m_redoStack.clear();
-    m_ocrDirtyPages.clear();
-    m_ocrDirtyTiles.clear();
+    m_pagesToRead.clear();
+    m_tilesToRead.clear();
 }
 
 // ===== Views =====
@@ -205,7 +205,7 @@ void DocumentSession::forgetObject(const QString& objectId)
 
 void DocumentSession::noteRecognizedText(int pageIndex)
 {
-    tellViews([pageIndex](SessionView* view) { view->recognizedTextChanged(pageIndex); });
+    tellViews([pageIndex](SessionView* view) { view->inkTextChanged(pageIndex); });
 }
 
 bool DocumentSession::appendPage()
@@ -491,29 +491,32 @@ bool DocumentSession::changePaper(PaperChange& change)
     return change.next < change.total;
 }
 
-// ===== Waiting for text recognition =====
+// ===== Ink that is to be read =====
 
-void DocumentSession::markOcrDirtyPage(int pageIndex)
+void DocumentSession::noteInk(const UndoAction& action)
 {
-    if (const QString uuid = m_document ? m_document->pageUuidAt(pageIndex) : QString();
-        !uuid.isEmpty()) {
-        m_ocrDirtyPages.insert(uuid);
+    if (!UndoAction::affectsInk(action.type)) {
+        return;
     }
-}
-
-std::set<int> DocumentSession::takeOcrDirtyPages()
-{
-    std::set<int> result;
-    for (const QString& uuid : std::as_const(m_ocrDirtyPages)) {
-        if (const int index = m_document ? m_document->pageIndexByUuid(uuid) : -1; index >= 0) {
-            result.insert(index);
+    for (const auto* segments : {&action.segments, &action.removedSegments, &action.addedSegments}) {
+        for (const UndoAction::StrokeSegment& segment : *segments) {
+            if (m_document->isEdgeless()) {
+                m_tilesToRead.insert(segment.tileCoord);
+            } else if (const QString uuid = m_document->pageUuidAt(segment.pageIndex); !uuid.isEmpty()) {
+                m_pagesToRead.insert(uuid);
+            }
         }
     }
-    m_ocrDirtyPages.clear();
-    return result;
 }
 
-std::set<Document::TileCoord> DocumentSession::takeOcrDirtyTiles()
+QStringList DocumentSession::takePagesToRead()
 {
-    return std::exchange(m_ocrDirtyTiles, {});
+    const std::set<QString> pages = std::exchange(m_pagesToRead, {});
+    return QStringList(pages.cbegin(), pages.cend());
+}
+
+QVector<Document::TileCoord> DocumentSession::takeTilesToRead()
+{
+    const std::set<Document::TileCoord> tiles = std::exchange(m_tilesToRead, {});
+    return QVector<Document::TileCoord>(tiles.cbegin(), tiles.cend());
 }

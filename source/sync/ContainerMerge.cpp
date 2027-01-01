@@ -183,7 +183,7 @@ std::optional<QJsonObject> conflictCopy(const QJsonObject& loser, const QJsonObj
         matters = matters || (differ("text") && !loser.value(QLatin1String("text")).toString().trimmed().isEmpty());
     } else if (type == QLatin1String("link")) {
         matters = matters || differ("description") || differ("slots") || differ("region");
-    } else if (type != QLatin1String("image") && type != QLatin1String("ocr_text")) {
+    } else if (type != QLatin1String("image") && type != QLatin1String("ocr_text")) {  // (older versions)
         matters = matters || objectPart(loser, QString()) != objectPart(winner, QString());
     }
     if (!matters) {

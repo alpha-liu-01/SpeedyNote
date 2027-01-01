@@ -17,7 +17,7 @@
 #include "../layers/VectorLayer.h"
 #include "../objects/InsertedObject.h"
 #include "../objects/ImageObject.h"
-#include "../ocr/OcrTextBlock.h"
+#include "../ocr/InkText.h"
 #include "Revision.h"
 
 #include <QSizeF>
@@ -112,18 +112,15 @@ public:
      */
     std::map<int, std::vector<InsertedObject*>> objectsByAffinity;
     
-    // ===== OCR Data (Phase 1A - derived cache) =====
-    QVector<OcrTextBlock> ocrTextBlocks;    ///< Recognized text blocks (derived from strokes)
-    QSet<QString> suppressedStrokeIds;      ///< Strokes user explicitly excluded from OCR
-    /**
-     * @brief Fingerprints of dismissed blocks that carry no source stroke ids.
-     *
-     * Stroke suppression is how a deleted or converted block normally stays
-     * gone, but a block with no stroke ids cannot be described that way. See
-     * ocrBlockDismissalKey().
-     */
-    QSet<QString> dismissedOcrBlockKeys;
-    bool ocrDirty = false;                  ///< True if strokes changed since last OCR pass
+    /// What the handwriting says. Made by reading it, and kept in the .ocr.json beside the
+    /// page. What a person typed is in the strokes, see Says.
+    InkText inkText;
+    /// Objects of older versions that were in the file and became something else. The next
+    /// save notes that they are gone.
+    QStringList replacedObjects;
+    /// An older version had noted in the .ocr.json what isn't to be read. That is in the
+    /// strokes now, so the page has to be saved before its .ocr.json is written again.
+    bool saysFromSidecar = false;
     
     // ===== Constructors & Rule of Five =====
     
@@ -404,32 +401,6 @@ public:
                                         QString(),
                                     bool turned = false) const;
     
-    // ===== OCR Invalidation =====
-    
-    /**
-     * @brief Invalidate OCR blocks that were produced from a specific stroke.
-     * @param strokeId The stroke ID that was removed or changed.
-     * Marks matching blocks as dirty for re-analysis on the next OCR cycle.
-     */
-    void invalidateOcrForStroke(const QString& strokeId);
-    
-    /**
-     * @brief Invalidate OCR blocks overlapping a region (for newly added strokes).
-     * @param region The bounding rect of the new/changed content.
-     */
-    void invalidateOcrInRegion(const QRectF& region);
-    
-    /**
-     * @brief Remove all OCR data and reset dirty state.
-     */
-    void clearOcrData();
-    
-    /**
-     * @brief Get non-dirty OCR blocks suitable for search.
-     * @return Blocks where dirty == false.
-     */
-    QVector<OcrTextBlock> ocrBlocksForSearch() const;
-    
     // ===== Serialization =====
     
     /**
@@ -443,12 +414,8 @@ public:
     /**
      * @brief The objects as they are in the page's file.
      * @param withNumbers Also the number of the layer, for SpeedyNote 1.x.
-     *
-     * Without OCR texts that aren't locked, which are made from the OCR results.
      */
     QJsonArray objectsToJson(bool withNumbers = false) const;
-    /// OCR texts that aren't locked: made from the OCR results, and not saved
-    static bool isDerived(const InsertedObject& object);
     
     /**
      * @brief The id of the layer an object belongs to; empty if it is above all.
@@ -465,6 +432,7 @@ public:
     struct FileContent {
         QStringList ids;       ///< Layers, strokes, objects
         QList<QRgb> colors;    ///< Of the strokes, 0 for the rest. Their points never change.
+        QHash<QString, QJsonObject> says;  ///< What was typed for strokes, of those that have it
         QJsonObject fields;    ///< The page as in the file, with its layers but no strokes
         QHash<QString, QString> partOf;  ///< Pieces of strokes: which one, see StrokePart
         /// Objects that came from another page or tile: as they were there
@@ -472,6 +440,7 @@ public:
         // What was deleted since it was read, for undo
         QHash<QString, QRgb> goneStrokes;
         QHash<QString, QJsonObject> goneObjects;
+        QSet<QString> goneSays;
 
         void addStroke(const VectorStroke& stroke);
         /// Empty if there is none
@@ -483,6 +452,7 @@ public:
          * What is different, of what was there @p before and still is:
          *
          *     "<id>"              the colour of a stroke, the content of an object
+         *     "<id>/says"         what was typed for a stroke
          *     "<id>/place"        where an object is, in which layer, whether it is shown
          *     "<id>/size"
          *     "<layer id>/name"   and so on

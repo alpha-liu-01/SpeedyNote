@@ -279,7 +279,7 @@ QJsonObject ContainerFile::withoutStrokes(const QByteArray& data, bool& ok)
     return json.object();
 }
 
-ContainerFile ContainerFile::read(const ContainerRequest& request)
+ContainerFile ContainerFile::read(const ContainerRequest& request, bool withImages)
 {
     ContainerFile out;
     const QString stem = request.pathStem().mid(request.bundlePath.size() + 1);
@@ -311,7 +311,7 @@ ContainerFile ContainerFile::read(const ContainerRequest& request)
     }
     out.json.remove(QStringLiteral("layers"));
 
-    const QJsonArray objects = out.json.value(QStringLiteral("objects")).toArray();
+    const QJsonArray objects = withImages ? out.json.value(QStringLiteral("objects")).toArray() : QJsonArray();
     for (const auto& value : objects) {
         const QJsonObject object = value.toObject();
         QString path;

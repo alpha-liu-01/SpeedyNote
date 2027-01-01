@@ -4,8 +4,8 @@
 // HighlighterController - the Highlighter tool: select text, make highlights
 // ============================================================================
 // Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md,
-// Task 6.4). Selects text on a page - the PDF's own text, or OCR text on any
-// page or tile - by drag, double tap (word) or triple tap (line), turns a
+// Task 6.4). Selects text on a page - the PDF's own text, or what the
+// handwriting says, whichever is under the pointer - by drag, double tap (word) or triple tap (line), turns a
 // released selection into a highlight annotation (a LinkObject with a region),
 // lets an existing highlight's range be adjusted, and follows PDF links. The
 // annotations themselves are objects: ObjectSelectController holds their
@@ -14,8 +14,9 @@
 
 #include "ToolController.h"
 #include "ObjectHost.h"
-#include "../../core/DocumentViewport.h"  // HighlightStyle, HighlighterMode
+#include "../../core/DocumentViewport.h"  // HighlightStyle
 #include "../../objects/HighlightRegion.h"
+#include "../../ocr/InkOnCanvas.h"
 #include "../../pdf/PdfProvider.h"  // PdfTextBox
 
 #include <QColor>
@@ -29,7 +30,6 @@ class ObjectSelectController;
 class HighlighterController final : public ToolController {
 public:
     using HighlightStyle = DocumentViewport::HighlightStyle;
-    using HighlighterMode = DocumentViewport::HighlighterMode;
 
     /**
      * @brief Temporary state for text selection from PDF.
@@ -55,30 +55,30 @@ public:
      */
     struct TextSelection {
         /**
-         * @brief Which cache the box indices below reference.
+         * @brief Where the text is from, and so what the indices below mean.
          *
-         * - Pdf: indices refer to m_textBoxCache (PDF text boxes).
-         *        highlightRects are in PDF coordinates and must be scaled by
-         *        PDF_TO_PAGE_SCALE when rendering or creating strokes.
-         * - Ocr: indices refer to m_ocrBlockCache (OCR blocks). highlightRects
-         *        are already in page coordinates.
+         * - Pdf: m_textBoxCache. highlightRects are in PDF coordinates and must be scaled
+         *        by PDF_TO_PAGE_SCALE when rendering.
+         * - Ink: m_ink, a line of handwriting. All is in page coordinates, or in those of the
+         *        document on a canvas. There are always whole words selected.
          */
-        enum class Source { Pdf = 0, Ocr = 1 };
+        enum class Source { Pdf = 0, Ink = 1 };
         Source source = Source::Pdf;
 
         int pageIndex = -1;                     ///< Page being selected from (-1 = none)
         
         // Start position (anchor) - where selection began
-        int startBoxIndex = -1;                 ///< Index into m_textBoxCache / m_ocrBlockCache
+        int startBoxIndex = -1;                 ///< Index into m_textBoxCache / m_ink
         int startCharIndex = -1;                ///< Character index within that box (-1 = end of box)
         
         // End position (cursor) - current selection endpoint
-        int endBoxIndex = -1;                   ///< Index into m_textBoxCache / m_ocrBlockCache
+        int endBoxIndex = -1;                   ///< Index into m_textBoxCache / m_ink
         int endCharIndex = -1;                  ///< Character index within that box
         
         // Computed from start/end positions
         QString selectedText;                   ///< All characters from start to end
         QVector<QRectF> highlightRects;         ///< Per-line highlight rectangles (PDF or page coords, see `source`)
+        QVector<QPolygonF> bands;               ///< Of ink: along the writing, one for each line
         
         bool isSelecting = false;               ///< Currently dragging?
         
@@ -98,29 +98,9 @@ public:
             endBoxIndex = endCharIndex = -1;
             selectedText.clear();
             highlightRects.clear();
+            bands.clear();
             isSelecting = false;
         }
-    };
-
-    /**
-     * @brief Cached per-character bounding boxes for one OCR block.
-     *
-     * OCR blocks (OcrTextBlock) expose either per-word segments with per-character
-     * geometry or a single bounding rect for the whole block. To mirror the PDF
-     * selection experience we precompute a per-character bounding rect for every
-     * character in the block's logical text: when the engine provides real
-     * per-character boxes we flatten those (via flattenOcrBlockCharRects), and we
-     * fall back to proportional splitting of the block rect otherwise (the same
-     * source/fallback policy as PdfSearchEngine::searchOcrBlocks).
-     *
-     * All rectangles are in **page-local (page) coordinates**, which is what
-     * OcrTextBlock exposes directly - no PDF_TO_PAGE_SCALE conversion needed.
-     */
-    struct OcrBlockRef {
-        QString text;                   ///< Concatenated reading-order text of the block
-        QRectF blockRect;               ///< Block bounding rect (page coords)
-        QVector<QRectF> charRects;      ///< Per-character rects, size == text.size() (page coords)
-        QVector<int> lineBreaks;        ///< Indices (into text) where a new visual line begins (sorted)
     };
 
     /**
@@ -196,7 +176,16 @@ public:
     // ----- State the viewport reads -----
     /// On the canvas. Empty: nothing is selected
     QRectF selectionBounds() const;
+    /// Where the two handles are, on the canvas: below the first and the last character
+    QVector<QPointF> selectionEnds() const;
+    /// One of them is pulled to another place.
+    void pullEnd(bool last, const QPointF& viewportPos);
+    /// The first line of what is selected, if that is ink
+    const InkOnCanvas::Line* selectedLine() const;
+    void selectLine(const InkOnCanvas::Line& line, int pageIndex);
+    QVector<InkOnCanvas::Line> selectedLines() const;
     bool hasTextSelection() const { return m_textSelection.isValid(); }
+    const TextSelection& textSelection() const { return m_textSelection; }
     /// A selection with text in it (a bare tap leaves a valid empty one).
     bool hasCopyableTextSelection() const
     {
@@ -210,7 +199,6 @@ public:
     QColor highlighterColor() const { return m_highlighterColor; }
     HighlightStyle autoHighlightStyle() const { return m_autoHighlightStyle; }
     bool highlightOnRelease() const { return m_highlightOnRelease; }
-    HighlighterMode highlighterMode() const { return m_highlighterMode; }
 
     // ----- Highlighter -----
 
@@ -236,14 +224,6 @@ public:
      * Emits highlightOnReleaseChanged() only if the value actually changed.
      */
     void setHighlightOnRelease(bool enabled);
-
-    /**
-     * @brief Set the highlighter selection source.
-     *
-     * Any in-flight text selection is cleared when the mode changes.
-     * Emits highlighterModeChanged() only if the value actually changed.
-     */
-    void setHighlighterMode(HighlighterMode mode);
 
     /**
      * @brief Check if highlighter tool is enabled for current page.
@@ -280,7 +260,7 @@ public:
     /**
      * @brief Update selected text and highlight rects from start/end positions.
      * Called after changing startBoxIndex/endBoxIndex etc. Dispatches to the
-     * PDF or OCR variant based on m_textSelection.source.
+     * PDF or ink variant based on m_textSelection.source.
      */
     void updateSelectedTextAndRects();
 
@@ -298,17 +278,10 @@ public:
      */
     void clearTextBoxCache();
 
-    /// Rebuild m_ocrBlockCache for the given page if not already cached.
-    void loadOcrBlocksForPage(int pageIndex);
-
-    /**
-     * @brief Invalidate cached OCR text blocks for (optionally) one page.
-     *
-     * Called by external code (e.g. the window after an OCR rescan rewrites
-     * Page::ocrTextBlocks) to make sure the next highlighter drag sees the
-     * fresh data. @p pageIndex < 0 means "invalidate unconditionally".
-     */
-    void invalidateOcrBlockCache(int pageIndex = -1);
+    /// What the ink says that can be seen, as it is now
+    void loadInk(int pageIndex);
+    /// It was read again, on this page or (-1) anywhere.
+    void inkTextChanged(int pageIndex = -1);
 
     /// Text selection rects (and adjust-mode carets) for @p pageIndex, in
     /// page coordinates; -1 for edgeless, in document coordinates.
@@ -395,7 +368,7 @@ public:
      * @brief Current selection's rects in the space an annotation stores.
      *
      * Page coordinates when paged, document coordinates when edgeless. PDF text
-     * rects arrive at 72 DPI and are scaled; OCR rects already match their
+     * rects arrive at 72 DPI and are scaled; those of ink already match their
      * container. Degenerate rects are dropped.
      */
     QVector<QRectF> selectionRectsInContainerSpace() const;
@@ -439,8 +412,11 @@ private:
     /// PDF-mode body of updateSelectedTextAndRects (reads m_textBoxCache, PDF coords).
     void updateSelectedTextAndRects_Pdf();
 
-    /// OCR-mode body of updateSelectedTextAndRects (reads m_ocrBlockCache, page coords).
-    void updateSelectedTextAndRects_Ocr();
+    /// The same for m_ink
+    void updateSelectedTextAndRects_Ink();
+    void selectInk(const CharacterPosition& at, int pageIndex, bool wholeLine);
+    /// On the canvas, in the document
+    QVector<QPolygonF> selectionBands() const;
 
     /**
      * @brief Finalize the current text selection.
@@ -459,8 +435,14 @@ private:
     void snapEndpointToWord(TextSelection::Source source, int boxIndex,
                             int& charIndex, bool toStart) const;
 
-    /// Find which OCR block/char (if any) is under the given page-local point.
-    CharacterPosition findOcrCharAtPoint(const QPointF& pagePoint) const;
+    /// The word of ink that is there, or @p anywhere: the closest one
+    CharacterPosition findInk(const QPointF& point, bool anywhere) const;
+    struct Place {
+        TextSelection::Source source = TextSelection::Source::Pdf;
+        CharacterPosition at;
+    };
+    /// What is there, of the PDF or the ink
+    Place placeAt(const QPointF& point) const;
 
     /**
      * @brief Build the source range describing the current text selection.
@@ -504,7 +486,7 @@ private:
      * @param pageIndex Receives the notebook page index (0 in edgeless).
      * @param containerOrigin Receives the tile origin in edgeless, null when
      *        paged. Region rects are container-local, so this bridges them to
-     *        the document-space OCR cache.
+     *        the lines of ink, which are in the document.
      * @param tileCoordOut Receives the owning tile coordinate (edgeless).
      * @return false when the object is not in any loaded container.
      */
@@ -517,9 +499,7 @@ private:
      *
      * Probes the region's own rects through the character caches instead of
      * trusting region.sourceRange, whose box indices address a lazily rebuilt
-     * cache: in edgeless the OCR cache is re-sorted across whichever tiles are
-     * loaded, so a stored index can mean a different block than it did at
-     * commit time. The stored range is only a fallback for when the geometry
+     * cache: a stored index can mean another place than it did at commit time. The stored range is only a fallback for when the geometry
      * cannot be resolved at all.
      *
      * Fills only the indices; the caller populates text and rects by assigning
@@ -569,16 +549,7 @@ private:
 
     mutable int m_lastHitBoxIndex = -1;  ///< PERF: Spatial locality hint for findCharacterAtPoint
 
-    QVector<OcrBlockRef> m_ocrBlockCache;
-
-    int m_ocrBlockCachePageIndex = -1;
-
-    /// In edgeless mode, records Document::tileLoadVersion() at cache-build
-    /// time so subsequent presses can skip the rebuild when the loaded tile
-    /// set is unchanged. Unused by paged mode.
-    quint64 m_ocrBlockCacheTileVersion = 0;
-
-    mutable int m_lastOcrHitBlockIndex = -1;  ///< PERF: spatial locality hint for findOcrCharAtPoint
+    QVector<InkOnCanvas::Line> m_ink;  ///< Of a page as well
 
     // Highlighter tool settings
     QColor m_highlighterColor = QColor(255, 255, 0, 128);  ///< Yellow, 50% alpha
@@ -587,8 +558,6 @@ private:
     HighlightStyle m_autoHighlightStyle = HighlightStyle::Cover;  ///< What a committed highlight looks like
 
     bool m_highlightOnRelease = true;  ///< Whether a released selection becomes a highlight at all
-
-    HighlighterMode m_highlighterMode = HighlighterMode::Pdf;  ///< PDF vs OCR text selection source
 
     AdjustSession m_adjustSession;
 

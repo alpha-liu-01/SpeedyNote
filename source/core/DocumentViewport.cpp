@@ -31,8 +31,8 @@
 #include "../layers/VectorLayer.h"
 #include "../pdf/PdfProvider.h"     // Use abstract interface, not concrete impl
 #include "../objects/ImageObject.h"
+#include "../ocr/InkCorrection.h"
 #include "../objects/LinkObject.h"
-#include "../objects/OcrTextObject.h"  // Phase 1D: OCR text object deletion
 #include "../objects/TextBoxObject.h"
 
 #include <QPainter>
@@ -326,11 +326,7 @@ void DocumentViewport::setDocument(Document* doc)
     }
     m_highlighter->clearTextBoxCache();
     m_links->clearLinkCache();  // Phase D.1
-    // Drop OCR block cache so hit-testing doesn't reuse stale rects from the
-    // previous document (also resets the edgeless cache version so the next
-    // edgeless press forces a fresh rebuild against the new document's
-    // tileLoadVersion stream).
-    m_highlighter->invalidateOcrBlockCache();
+    m_highlighter->inkTextChanged();
     
     // Reset view state
     m_camera.setCenterLocked(false);
@@ -848,7 +844,6 @@ void DocumentViewport::followTools()
         m_highlighter->setHighlighterColors(highlighterOnLight, highlighterOnDark);
         setAutoHighlightStyle(tools.highlightStyle());
         setHighlightOnRelease(tools.highlightOnRelease());
-        setHighlighterMode(tools.highlighterMode());
         setEraserMode(tools.eraserMode());
         if (const auto eraser = ToolState::kitFor(ToolType::Eraser, tools.eraserMode())) {
             setEraserSize(m_toolChoice->width(*eraser).width);
@@ -3855,6 +3850,21 @@ void DocumentViewport::releaseFocusCachesBelowThreshold()
         m_camera.zoom(), devicePixelRatioF());
 }
 
+bool DocumentViewport::isInUse() const
+{
+    return m_input.pointerActive();
+}
+
+QVector<Document::TileCoord> DocumentViewport::visibleTiles() const
+{
+    QVector<Document::TileCoord> tiles;
+    if (m_document && m_document->isEdgeless() && !isMap()) {
+        const QVector<Document::TileCoord> all = m_document->tilesInRect(m_camera.visibleRect());
+        std::copy_if(all.cbegin(), all.cend(), std::back_inserter(tiles), [this](const Document::TileCoord& tile) { return m_document->isTileLoaded(tile); });
+    }
+    return tiles;
+}
+
 // ===== Input Routing (Task 1.3.8) =====
 
 void DocumentViewport::handlePointerEvent(const PointerEvent& pe)
@@ -3884,6 +3894,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     
     // Start the pointer sequence (active, source, position, eraser end)
     m_input.beginPointer(pe);
+    emit useBegins();
     
     // Determine which page to draw on
     if (pe.pageHit.valid()) {
@@ -4071,9 +4082,6 @@ void DocumentViewport::notify(ViewportEvent event, int pageIndex)
     case ViewportEvent::HighlightOnReleaseChanged:
         emit highlightOnReleaseChanged(m_highlighter->highlightOnRelease());
         break;
-    case ViewportEvent::HighlighterModeChanged:
-        emit highlighterModeChanged(m_highlighter->highlighterMode());
-        break;
     }
 }
 
@@ -4085,14 +4093,6 @@ void DocumentViewport::noteModified()
     emit documentModified();
 }
 
-void DocumentViewport::markOcrDirtyPage(int pageIndex)
-{
-    if (m_session) m_session->markOcrDirtyPage(pageIndex);
-}
-void DocumentViewport::markOcrDirtyTile(Document::TileCoord tile)
-{
-    if (m_session) m_session->markOcrDirtyTile(tile);
-}
 void DocumentViewport::removeObject(Page* container, const QString& objectId)
 {
     m_session->removeObject(container, objectId);
@@ -4265,7 +4265,6 @@ bool DocumentViewport::inlineEditorClaimsContextMenu() const
 void DocumentViewport::commitHighlightAdjust() { m_highlighter->commitHighlightAdjust(); }
 void DocumentViewport::discardHighlightAdjust() { m_highlighter->discardHighlightAdjust(); }
 bool DocumentViewport::beginHighlightAdjust() { return m_highlighter->beginHighlightAdjust(); }
-void DocumentViewport::invalidateOcrBlockCache(int pageIndex) { m_highlighter->invalidateOcrBlockCache(pageIndex); }
 LinkObject* DocumentViewport::selectedHighlightForAppearance() const
 {
     return m_highlighter->selectedHighlightForAppearance();
@@ -4278,15 +4277,13 @@ void DocumentViewport::finishRegionAppearanceChange(LinkObject* link, const High
 void DocumentViewport::setHighlighterColor(const QColor& color) { m_highlighter->setHighlighterColor(color); }
 void DocumentViewport::setAutoHighlightStyle(HighlightStyle style) { m_highlighter->setAutoHighlightStyle(style); }
 void DocumentViewport::setHighlightOnRelease(bool enabled) { m_highlighter->setHighlightOnRelease(enabled); }
-void DocumentViewport::setHighlighterMode(HighlighterMode mode) { m_highlighter->setHighlighterMode(mode); }
 QColor DocumentViewport::highlighterColor() const { return m_highlighter->highlighterColor(); }
 DocumentViewport::HighlightStyle DocumentViewport::autoHighlightStyle() const { return m_highlighter->autoHighlightStyle(); }
 bool DocumentViewport::highlightOnRelease() const { return m_highlighter->highlightOnRelease(); }
-DocumentViewport::HighlighterMode DocumentViewport::highlighterMode() const { return m_highlighter->highlighterMode(); }
 bool DocumentViewport::hasTextSelection() const { return m_highlighter->hasTextSelection(); }
+QString DocumentViewport::selectedText() const { return m_highlighter->textSelection().selectedText; }
 bool DocumentViewport::isAdjustingHighlight() const { return m_highlighter->adjustActive(); }
 // Objects: still the viewport's own
-void DocumentViewport::requestOcrConversion(InsertedObject* obj) { emit convertOcrTextRequested(obj); }
 bool DocumentViewport::pointerInViewport() const { return m_pointerInViewport; }
 
 void DocumentViewport::finishPointerSequence()
@@ -4323,7 +4320,6 @@ void DocumentViewport::pushPageStroke(int pageIndex, UndoAction::Type type,
     push(action);
     if (!m_document->isEdgeless()) {
         emit pageModified(pageIndex);
-        markOcrDirtyPage(pageIndex);
     }
     emit strokesChanged();
 }
@@ -4343,8 +4339,6 @@ int DocumentViewport::pageIndexForObject(InsertedObject* obj) const
     // against the page, and never loads one.
     return m_objectLocator.locate(obj->id, m_currentPageIndex).pageIndex;
 }
-
-// ===== OCR to text box conversion =====
 
 Page* DocumentViewport::locateObjectContainer(
     const QString& objectId, int& pageIndex,
@@ -4367,13 +4361,6 @@ InsertedObject* DocumentViewport::objectById(const QString& objectId) const
     Document::TileCoord tileCoord = {0, 0};
     Page* container = locateObjectContainer(objectId, pageIndex, tileCoord);
     return container ? container->objectById(objectId) : nullptr;
-}
-
-void DocumentViewport::applyOcrConversion(const UndoAction& action)
-{
-    if (m_session) {
-        m_session->applyOcrConversion(action);
-    }
 }
 
 // ===== Paper =====
@@ -4522,10 +4509,6 @@ void DocumentViewport::increaseSelectedAffinity() { m_objectTool->increaseSelect
 void DocumentViewport::decreaseSelectedAffinity() { m_objectTool->decreaseSelectedAffinity(); }
 void DocumentViewport::toggleImageAspectRatioLock() { m_objectTool->toggleImageAspectRatioLock(); }
 void DocumentViewport::sendSelectedToBackground() { m_objectTool->sendSelectedToBackground(); }
-bool DocumentViewport::convertOcrTextToTextBox(OcrTextObject* ocr, bool startEditing)
-{
-    return m_objectTool->convertOcrTextToTextBox(ocr, startEditing);
-}
 
 void DocumentViewport::putDownSelection()
 {
@@ -4548,6 +4531,58 @@ qreal DocumentViewport::newTextSize() const
 
 QRectF DocumentViewport::selectedObjectsBounds() const { return m_objectTool->selectionBounds(); }
 QRectF DocumentViewport::textSelectionBounds() const { return m_highlighter->selectionBounds(); }
+QVector<QPointF> DocumentViewport::textSelectionEnds() const { return m_highlighter->selectionEnds(); }
+void DocumentViewport::pullTextSelection(bool last, const QPointF& to) { m_highlighter->pullEnd(last, to); }
+
+// ===== Words in handwriting =====
+
+std::optional<DocumentViewport::InkPlace> DocumentViewport::selectedInk() const
+{
+    const InkOnCanvas::Line* line = m_highlighter->selectedLine();
+    return line ? std::optional(InkPlace{m_document->isEdgeless() ? -1 : m_highlighter->textSelection().pageIndex, *line}) : std::nullopt;
+}
+
+void DocumentViewport::selectInkLine(const InkPlace& ink) { m_highlighter->selectLine(ink.line, ink.page); }
+
+bool DocumentViewport::selectInkStrokes()
+{
+    const QVector<InkOnCanvas::Line> lines = m_highlighter->selectedLines();
+    const int page = m_highlighter->textSelection().pageIndex;
+    if (lines.isEmpty()) {
+        return false;
+    }
+    const ToolType before = m_currentTool;
+    setCurrentTool(ToolType::Lasso);
+    if (!m_lassoTool->selectLines(lines, page)) {
+        setCurrentTool(before);
+        return false;
+    }
+    return true;
+}
+
+QRectF DocumentViewport::boundsOf(const InkPlace& ink) const
+{
+    const QPointF origin = ink.page >= 0 ? pagePosition(ink.page) : QPointF();
+    const QRectF box = ink.line.line.box().translated(origin);
+    return QRectF(documentToViewport(box.topLeft()), documentToViewport(box.bottomRight()));
+}
+
+bool DocumentViewport::correctInk(const InkPlace& ink, const QString& text)
+{
+    if (!m_document || !m_session || isReadOnly() || (ink.page >= 0) == m_document->isEdgeless()) {
+        return false;
+    }
+    std::optional<UndoAction> step = InkCorrection::correct(*m_document, ink.page, ink.line, text);
+    if (!step) {
+        return false;
+    }
+    push(*step);
+    m_session->noteRecognizedText(ink.page);
+    emit documentModified();
+    emit inkCorrected();
+    update();
+    return true;
+}
 
 void DocumentViewport::insertPicture()
 {
@@ -4848,6 +4883,9 @@ void DocumentViewport::documentChanged(const DocumentChange& change)
             lasso.clearSelection();
         }
     }
+    if (change.kind == DocumentChange::Kind::Content) {
+        m_highlighter->inkTextChanged(m_document->isEdgeless() ? -1 : change.page);  // some of it may be gone
+    }
     if (!mine) {
         update();
     }
@@ -4885,10 +4923,11 @@ void DocumentViewport::historyChanged()
     emit redoAvailableChanged(canRedo());
 }
 
-void DocumentViewport::recognizedTextChanged(int pageIndex)
+void DocumentViewport::inkTextChanged(int pageIndex)
 {
-    m_highlighter->invalidateOcrBlockCache(pageIndex);
+    m_highlighter->inkTextChanged(pageIndex);
     update();
+    emit inkWasRead(pageIndex);
 }
 
 void DocumentViewport::indexRead()
@@ -5033,7 +5072,21 @@ void DocumentViewport::showStep(const std::optional<DocumentSession::Step>& step
         || action.type == UndoAction::LinkChange) {
         emit linkObjectListMayHaveChanged();
     }
-    if (UndoAction::affectsInk(action.type) || action.type == UndoAction::RecolorStrokes) {
+    if (action.type == UndoAction::CorrectInk) {
+        if (m_lassoTool->hasSelection()) {  // it has copies of them
+            QHash<QString, Says> now;
+            for (qsizetype i = 0; i < action.segments.size(); ++i) {
+                now.insert(action.segments[i].stroke.id, (back ? action.saysBefore : action.saysAfter).value(i));
+            }
+            m_lassoTool->patchSelectedStrokes([&](VectorStroke& stroke) {
+                const auto it = now.constFind(stroke.id);
+                if (it == now.constEnd()) return false;
+                it->writeTo(stroke);
+                return true;
+            });
+        }
+        emit inkCorrected();
+    } else if (UndoAction::affectsInk(action.type) || action.type == UndoAction::RecolorStrokes) {
         emit strokesChanged();
     }
     if (!m_document->isEdgeless()) {
@@ -5083,26 +5136,6 @@ void DocumentViewport::pushObjectInsertUndo(InsertedObject* obj, int pageIndex,
         action.objectPageIndex = (pageIndex >= 0) ? pageIndex : m_currentPageIndex;
     }
     push(action);
-}
-
-void DocumentViewport::pushOcrLockUndo(const QVector<QString>& objectIds, bool newState)
-{
-    if (objectIds.isEmpty()) return;
-
-    UndoAction action;
-    action.type = UndoAction::OcrLockChange;
-    action.ocrLockObjectIds = objectIds;
-    action.ocrLockNewState = newState;
-    if (m_document && m_document->isEdgeless()) {
-        if (const ObjectLocator::Location located = m_objectLocator.locate(objectIds.first())) {
-            action.objectTileCoord = located.tile;
-        }
-    } else {
-        const int page = m_objectLocator.locate(objectIds.first(), m_currentPageIndex).pageIndex;
-        action.objectPageIndex = page >= 0 ? page : m_currentPageIndex;
-    }
-    push(action);
-    noteModified();
 }
 
 // -----------------------------------------------------------------------------

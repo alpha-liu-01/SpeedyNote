@@ -5,10 +5,10 @@
 #include "../core/Document.h"
 #include "../core/MarkdownNote.h"
 #include "../core/Page.h"
-#include "../ocr/OcrTextBlock.h"
+#include "../ocr/CjkText.h"
+#include "../ocr/InkOnCanvas.h"
 #include "../objects/TextBoxObject.h"
 #include "../objects/LinkObject.h"
-#include "../objects/OcrTextObject.h"
 
 #include <QDebug>
 #include <QSet>
@@ -127,6 +127,17 @@ void PdfSearchEngine::clearCache()
     }
 }
 
+void PdfSearchEngine::forgetPage(int pageIndex)
+{
+    m_snapshot.reset();
+    QMutexLocker lock(&m_cacheMutex);
+    if (m_document && m_document->isEdgeless()) {
+        m_cache.clear();
+    } else {
+        m_cache.remove(pageIndex);
+    }
+}
+
 int PdfSearchEngine::cacheSize() const
 {
     QMutexLocker lock(&m_cacheMutex);
@@ -207,7 +218,7 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchItem(const SearchSnapshot& snap, 
                 // between every adjacent box pair would break multi-char
                 // CJK searches (e.g. searching "中文" against a pageText
                 // that became "中 文"). Mirrors the same predicate used by
-                // searchOcrBlocks() below.
+                // InkText::isApart().
                 if (i < textBoxes.size() - 1 && !pageText.endsWith(' ')) {
                     QChar prevTrailing = textBoxes[i].text.isEmpty()
                         ? QChar() : textBoxes[i].text.back();
@@ -294,17 +305,13 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchItem(const SearchSnapshot& snap, 
         }
     }
     
-    // --- OCR text + TextBox / locked OCR object search ---
+    // --- Handwriting, text boxes, notes ---
     const SearchInputs inputs = inputsFor(item, snap.legacyLayoutZoom);
-    const PdfSearchMatch::Source ocrSource =
-        snap.edgeless ? PdfSearchMatch::OcrTextTile : PdfSearchMatch::OcrText;
     const PdfSearchMatch::Source objSource =
         snap.edgeless ? PdfSearchMatch::TextBoxObjTile : PdfSearchMatch::TextBoxObj;
-    if (!inputs.ocrBlocks.isEmpty()) {
-        matches.append(searchOcrBlocks(pageIndex, inputs.ocrBlocks, text, caseSensitive,
-                                       wholeWord, ocrSource, item.tileX, item.tileY,
-                                       matches.size()));
-    }
+    matches.append(searchInk(pageIndex, inputs.ink, text, caseSensitive, wholeWord,
+                             snap.edgeless ? PdfSearchMatch::InkTile : PdfSearchMatch::Ink,
+                             item.tileX, item.tileY, int(matches.size())));
     matches.append(searchTextInputs(pageIndex, inputs.texts, text, caseSensitive, wholeWord,
                                     objSource, item.tileX, item.tileY, matches.size()));
     matches.append(searchNotes(snap, index, inputs.notes, text, caseSensitive, wholeWord, matches.size()));
@@ -312,173 +319,80 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchItem(const SearchSnapshot& snap, 
 }
 
 // ============================================================================
-// OCR Block Search
+// Handwriting
 // ============================================================================
 
-QVector<PdfSearchMatch> PdfSearchEngine::searchOcrBlocks(
+QVector<PdfSearchMatch> PdfSearchEngine::searchInk(
     int pageIndex,
-    const QVector<OcrTextBlock>& blocks,
+    const QVector<InkLine>& lines,
     const QString& text,
     bool caseSensitive,
     bool wholeWord,
     PdfSearchMatch::Source source,
     int tileX, int tileY,
-    int matchIndexOffset) const
+    int matchIndexOffset)
 {
     QVector<PdfSearchMatch> matches;
-    if (blocks.isEmpty() || text.isEmpty()) {
+    if (lines.isEmpty() || text.isEmpty()) {
         return matches;
     }
-
-    const Qt::CaseSensitivity cs =
-        caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
-    int matchIndex = matchIndexOffset;
-
-    // Build concatenated text with character-to-block mapping.
-    // CJK scripts don't use inter-word spaces, so we only insert a space
-    // separator when the trailing char of the previous block AND the leading
-    // char of the current block are both non-CJK. Range definitions are
-    // shared via isCjkLikeChar() in OcrTextBlock.h.
-
-    QString fullText;
-    QVector<int> charToBlockIndex;
-    QVector<int> charToBlockOffset;   // position of each char within its block's text
-    QChar prevTrailingChar;
-    bool hasPrev = false;
-
-    for (int b = 0; b < blocks.size(); ++b) {
-        const OcrTextBlock& block = blocks[b];
-        if (block.dirty || block.text.isEmpty()) continue;
-
-        if (hasPrev) {
-            QChar leadChar = block.text.at(0);
-            bool needsSpace = !isCjkLikeChar(prevTrailingChar) && !isCjkLikeChar(leadChar);
-            if (needsSpace) {
-                fullText += ' ';
-                charToBlockIndex.append(-1);
-                charToBlockOffset.append(-1);
-            }
+    QString all;
+    QVector<int> starts, ends;  // of each line
+    for (const InkLine& line : lines) {
+        const QString says = line.text();
+        if (!all.isEmpty() && InkText::isApart(all, says)) {
+            all += QLatin1Char(' ');
         }
-
-        fullText += block.text;
-        for (int c = 0; c < block.text.length(); ++c) {
-            charToBlockIndex.append(b);
-            charToBlockOffset.append(c);
-        }
-        prevTrailingChar = block.text.at(block.text.length() - 1);
-        hasPrev = true;
+        starts.append(int(all.size()));
+        all += says;
+        ends.append(int(all.size()));
     }
 
-    // Lazily-built per-block flattened char-rect cache (block index -> rects of
-    // size block.text.length(), or empty when the block lacks per-char geometry).
-    QHash<int, QVector<QRectF>> flatCharRectsCache;
-
-    int searchPos = 0;
-    while (searchPos < fullText.length()) {
-        int foundPos = static_cast<int>(fullText.indexOf(text, searchPos, cs));
-        if (foundPos < 0) break;
-
-        if (wholeWord) {
-            if (foundPos > 0) {
-                QChar before = fullText[foundPos - 1];
-                if (before.isLetterOrNumber() || before == '_') {
-                    searchPos = foundPos + 1;
-                    continue;
-                }
+    const auto isLetter = [&](qsizetype at) {
+        return at >= 0 && at < all.size() && (all.at(at).isLetterOrNumber() || all.at(at) == QLatin1Char('_'));
+    };
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    int line = 0;
+    for (qsizetype at = all.indexOf(text, 0, cs); at >= 0; at = all.indexOf(text, at + 1, cs)) {
+        const qsizetype end = at + text.size();
+        if (wholeWord && (isLetter(at - 1) || isLetter(end))) {
+            continue;
+        }
+        while (line + 1 < lines.size() && starts.at(line + 1) <= at) {
+            ++line;
+        }
+        PdfSearchMatch match;
+        for (int i = line; i < lines.size() && starts.at(i) < end; ++i) {
+            const int first = int(qMax<qsizetype>(0, at - starts.at(i)));
+            const int last = int(qMin<qsizetype>(end, ends.at(i)) - starts.at(i)) - 1;
+            if (last < first) {
+                continue;  // only the space between two lines
             }
-            int endPos = foundPos + static_cast<int>(text.length());
-            if (endPos < fullText.length()) {
-                QChar after = fullText[endPos];
-                if (after.isLetterOrNumber() || after == '_') {
-                    searchPos = foundPos + 1;
-                    continue;
-                }
+            const auto from = lines.at(i).reach(first);
+            const auto to = lines.at(i).reach(last);
+            if (to.second > from.first) {
+                match.bands.append(lines.at(i).band(from.first, to.second));
+                match.boundingRect |= match.bands.last().boundingRect();
             }
         }
-
-        // Compute a tight highlight rect. Prefer the engine's real per-character
-        // boxes (flattened from wordSegments); fall back to proportional sub-rects
-        // of the block bounding rect when char geometry is unavailable. This
-        // mirrors the PDF text path (box.charBoundingBoxes -> boundingBox).
-        QRectF matchRect;
-        int matchEnd = foundPos + static_cast<int>(text.length());
-        int prevBlockIdx = -1;
-        int blockCharStart = -1;
-        int blockCharEnd = -1;
-
-        auto flushBlock = [&]() {
-            if (prevBlockIdx < 0 || prevBlockIdx >= blocks.size()) return;
-            const OcrTextBlock& b = blocks[prevBlockIdx];
-
-            auto it = flatCharRectsCache.find(prevBlockIdx);
-            if (it == flatCharRectsCache.end())
-                it = flatCharRectsCache.insert(prevBlockIdx, flattenOcrBlockCharRects(b));
-            const QVector<QRectF>& flat = it.value();
-
-            QRectF subRect;
-            if (!flat.isEmpty()) {
-                for (int c = blockCharStart; c <= blockCharEnd && c < flat.size(); ++c) {
-                    const QRectF& cr = flat[c];
-                    if (cr.isNull()) continue;  // whitespace edge with no span
-                    subRect = subRect.isNull() ? cr : subRect.united(cr);
-                }
-            }
-            if (subRect.isNull()) {
-                // Fallback: proportional split of the block bounding rect.
-                int blockLen = b.text.length();
-                subRect = b.boundingRect;
-                if (blockLen > 1) {
-                    qreal charW = subRect.width() / blockLen;
-                    subRect.setLeft(subRect.left() + charW * blockCharStart);
-                    subRect.setWidth(charW * (blockCharEnd - blockCharStart + 1));
-                }
-            }
-            if (matchRect.isNull())
-                matchRect = subRect;
-            else
-                matchRect = matchRect.united(subRect);
-        };
-
-        for (int i = foundPos; i < matchEnd; ++i) {
-            if (i >= charToBlockIndex.size()) break;
-            int bIdx = charToBlockIndex[i];
-            int bOff = charToBlockOffset[i];
-            if (bIdx < 0) continue;
-
-            if (bIdx != prevBlockIdx) {
-                flushBlock();
-                prevBlockIdx = bIdx;
-                blockCharStart = bOff;
-                blockCharEnd = bOff;
-            } else {
-                if (bOff > blockCharEnd) blockCharEnd = bOff;
-                if (bOff < blockCharStart) blockCharStart = bOff;
-            }
+        if (match.bands.isEmpty()) {
+            continue;
         }
-        flushBlock();
-
-        if (!matchRect.isNull()) {
-            PdfSearchMatch match;
-            match.source = source;
-            match.pageIndex = pageIndex;
-            match.matchIndex = matchIndex++;
-            match.boundingRect = matchRect;
-            match.tileX = tileX;
-            match.tileY = tileY;
-            if (matches.isEmpty()) {
-                match.around = textAround(fullText, foundPos, int(text.length()));
-            }
-            matches.append(match);
+        match.source = source;
+        match.pageIndex = pageIndex;
+        match.matchIndex = matchIndexOffset + int(matches.size());
+        match.tileX = tileX;
+        match.tileY = tileY;
+        if (matches.isEmpty()) {
+            match.around = textAround(all, int(at), int(text.size()));
         }
-
-        searchPos = foundPos + 1;
+        matches.append(match);
     }
-
     return matches;
 }
 
 // ============================================================================
-// TextBox / Locked OCR Object Search
+// Text boxes
 // ============================================================================
 
 QVector<PdfSearchMatch> PdfSearchEngine::searchTextInputs(
@@ -940,9 +854,7 @@ PdfSearchEngine::SearchInputs PdfSearchEngine::captureInputs(const Page* page, q
     if (!page) {
         return inputs;
     }
-    if (!page->ocrTextBlocks.isEmpty()) {
-        inputs.ocrBlocks = page->ocrBlocksForSearch();
-    }
+    inputs.ink = page->inkText.linesOn(*page);
     for (const auto& objPtr : page->objects) {
         appendInput(objPtr.get(), legacyZoom, inputs);
     }
@@ -957,10 +869,6 @@ void PdfSearchEngine::appendInput(const InsertedObject* obj, qreal legacyZoom, S
     const TextBoxObject* textBox = nullptr;
     if (obj->type() == QLatin1String("textbox")) {
         textBox = static_cast<const TextBoxObject*>(obj);
-    } else if (obj->type() == QLatin1String("ocr_text")) {
-        auto* ocrObj = static_cast<const OcrTextObject*>(obj);
-        if (ocrObj->ocrLocked)
-            textBox = ocrObj;
     }
     if (const auto* link = dynamic_cast<const LinkObject*>(obj)) {
         NoteInput note;
@@ -985,34 +893,38 @@ PdfSearchEngine::SearchInputs PdfSearchEngine::inputsFor(const SnapshotItem& ite
                                                          qreal legacyZoom)
 {
     if (item.inMemory) {
-        SearchInputs inputs = item.inputs;
-        if (inputs.ocrBlocks.isEmpty() && item.ocrFromDiskIfEmpty) {
-            inputs.ocrBlocks = Document::loadOcrBlocksFromFile(item.ocrPath);
-        }
-        return inputs;
+        return item.inputs;
     }
 
     // Not in memory when captured: read the saved files directly. Only the
-    // objects array matters (text boxes, locked OCR objects); nothing here
+    // objects array matters (text boxes); nothing here
     // touches the Document or creates pixmaps.
     SearchInputs inputs;
-    if (!item.ocrPath.isEmpty()) {
-        inputs.ocrBlocks = Document::loadOcrBlocksFromFile(item.ocrPath);
+    if (QFile beside(item.ocrPath); !item.ocrPath.isEmpty() && beside.open(QIODevice::ReadOnly)) {
+        inputs.ink = InkText::fromJson(QJsonDocument::fromJson(beside.readAll()).object()).lines;
     }
     if (item.objectsPath.isEmpty()) {
         return inputs;
     }
     QFile file(item.objectsPath);
     if (!file.open(QIODevice::ReadOnly)) {
-        return inputs;  // e.g. a pristine PDF page that was never saved
+        inputs.ink.clear();  // there is no ink
+        return inputs;       // e.g. a pristine PDF page that was never saved
     }
+    const QByteArray data = file.readAll();
+    // Without lines that have lost some of their ink, if it was saved before it was read again
+    inputs.ink.removeIf([&](const InkLine& line) {
+        return std::any_of(line.strokes.cbegin(), line.strokes.cend(), [&](const QString& id) {
+            return !data.contains("\"id\":\"" + id.toUtf8() + '"') && !data.contains("\"id\": \"" + id.toUtf8() + '"');
+        });
+    });
     bool good = true;
-    const QJsonArray objects = ContainerFile::withoutStrokes(file.readAll(), good)
+    const QJsonArray objects = ContainerFile::withoutStrokes(data, good)
                                    .value(QStringLiteral("objects")).toArray();
     for (const QJsonValue& value : objects) {
         const QJsonObject o = value.toObject();
         const QString type = o.value(QStringLiteral("type")).toString();
-        if (type != QLatin1String("textbox") && type != QLatin1String("ocr_text") && type != QLatin1String("link")) {
+        if (type != QLatin1String("textbox") && type != QLatin1String("link")) {
             continue;  // images are never searched (and may hold pixmaps)
         }
         if (const std::unique_ptr<InsertedObject> object = InsertedObject::fromJson(o)) {
@@ -1061,6 +973,13 @@ std::shared_ptr<const PdfSearchEngine::SearchSnapshot> PdfSearchEngine::snapshot
                   [](const Document::TileCoord& a, const Document::TileCoord& b) {
                       return a.second != b.second ? a.second < b.second : a.first < b.first;
                   });
+        // Lines may go on in other tiles
+        QHash<Document::TileCoord, QVector<InkLine>> ink;
+        for (const InkOnCanvas::Line& line : InkOnCanvas::linesOf(*m_document, m_document->allLoadedTileCoords())) {
+            InkLine inTile = line.line;
+            inTile.translate({-line.tile.first * double(Document::EDGELESS_TILE_SIZE), -line.tile.second * double(Document::EDGELESS_TILE_SIZE)});
+            ink[line.tile].append(inTile);
+        }
         snap->items.reserve(order.size());
         for (const auto& c : order) {
             SnapshotItem item;
@@ -1073,9 +992,9 @@ std::shared_ptr<const PdfSearchEngine::SearchSnapshot> PdfSearchEngine::snapshot
             }
             if (m_document->isTileLoaded(c)) {
                 item.inMemory = true;
-                item.ocrFromDiskIfEmpty = true;
                 item.inputs = captureInputs(m_document->getTile(c.first, c.second),
                                             snap->legacyLayoutZoom);
+                item.inputs.ink = ink.value(c);
             }
             snap->items.append(std::move(item));
         }

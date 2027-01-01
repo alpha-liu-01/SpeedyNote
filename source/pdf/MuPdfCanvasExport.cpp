@@ -103,6 +103,51 @@ QByteArray arrow(CanvasSheets::Side side, const QPointF& at, qreal size)
 
 } // namespace
 
+// ----- What the handwriting says --------------------------------------------
+
+void MuPdfExporter::Canvas::addWords(const QVector<InkTextPdf::Word>& more)
+{
+    for (const InkTextPdf::Word& word : more) {
+        const QPointF at = word.middle();
+        said[{int(std::floor(at.x() / kTile)), int(std::floor(at.y() / kTile))}].push_back({words++, word});
+    }
+}
+
+/// Each word is on the sheet that shows its middle, line by line.
+QVector<InkTextPdf::Word> MuPdfExporter::Canvas::wordsIn(const QRectF& area) const
+{
+    std::vector<const Said*> found;
+    const auto look = [&](const std::vector<Said>& tile) {
+        for (const Said& one : tile) {
+            if (area.contains(one.word.middle())) {
+                found.push_back(&one);
+            }
+        }
+    };
+    const auto [left, right] = tilesFrom(area.left(), area.right());
+    const auto [top, bottom] = tilesFrom(area.top(), area.bottom());
+    if ((qreal(right) - left + 1) * (qreal(bottom) - top + 1) < qreal(said.size())) {
+        for (int tx = left; tx <= right; ++tx) {
+            for (int ty = top; ty <= bottom; ++ty) {
+                if (const auto it = said.find({tx, ty}); it != said.end()) {
+                    look(it->second);
+                }
+            }
+        }
+    } else {
+        for (const auto& [tile, all] : said) {
+            look(all);
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const Said* a, const Said* b) { return a->order < b->order; });
+    QVector<InkTextPdf::Word> result;
+    result.reserve(qsizetype(found.size()));
+    for (const Said* one : found) {
+        result.append(one->word);
+    }
+    return result;
+}
+
 // ----- Storing the tiles ----------------------------------------------------
 
 QString MuPdfExporter::addCanvas(PdfExportResult& result)
@@ -239,6 +284,7 @@ bool MuPdfExporter::storeTile(int tx, int ty, PdfExportResult& result)
                 storePart(content, 2 * i, tx, ty);
             }
         }
+        m_canvas->addWords(InkTextPdf::wordsOf(tile->inkText.linesOn(*tile), origin));
         collectMarks(newContent(), origin, m_canvas->marks);
     }
     fz_catch(m_ctx) {
@@ -490,7 +536,11 @@ bool MuPdfExporter::addOnePage(PdfExportResult& result)
             }
         }
         resources = view.newResources(m_ctx, m_outputDoc, 0);
-        m_canvas->pages.push_back(newPage(area.size() * scale, view.finished(), resources));
+        const QByteArray text = m_inkText->operators(m_canvas->wordsIn(area), toPage);
+        if (!text.isEmpty()) {
+            m_inkText->addTo(m_ctx, m_outputDoc, resources);
+        }
+        m_canvas->pages.push_back(newPage(area.size() * scale, view.finished() + text, resources));
         annots = buildAnnots(m_canvas->marks, toPage);
         if (annots) {
             pdf_dict_put(m_ctx, m_canvas->pages.back(), PDF_NAME(Annots), annots);
@@ -677,6 +727,11 @@ bool MuPdfExporter::addSheets(PdfExportResult& result)
                 from.push_back({QRectF(at - QPointF(strip.width(), strip.height()) / 2, strip), first + next});
             }
             resources = view.newResources(m_ctx, m_outputDoc, m_canvas->font);
+            // (not on the overview as well, or everything would be found twice)
+            if (const QByteArray text = m_inkText->operators(m_canvas->wordsIn(sheet.area), toPage); !text.isEmpty()) {
+                ops += text;
+                m_inkText->addTo(m_ctx, m_outputDoc, resources);
+            }
             m_canvas->pages.push_back(newPage(paper, ops, resources));
             pdf_drop_obj(m_ctx, resources);
             resources = nullptr;

@@ -230,8 +230,6 @@ void ShortcutManager::registerDefaults()
     registerAction("ocr.scan_page",  "F5",       tr("Scan Page"),               tr("OCR"));
     registerAction("ocr.scan_all",   "Shift+F5", tr("Scan All Pages"),          tr("OCR"));
     registerAction("ocr.auto_ocr",   "Ctrl+F5",  tr("Toggle Auto OCR"),         tr("OCR"));
-    registerAction("ocr.show_text",  "F6",       tr("Toggle Recognized Text"),  tr("OCR"));
-    registerAction("ocr.snap_grid",  "F7",       tr("Toggle OCR Snap to Grid"), tr("OCR"));
 
     // ===== Highlighter =====
     // Explicit style-selection shortcuts replace the old pdf.auto_highlight
@@ -245,7 +243,6 @@ void ShortcutManager::registerDefaults()
     registerAction("highlighter.style_cover",     "Ctrl+H",       tr("Auto-Highlight: Cover Text"),       tr("Highlighter"));
     registerAction("highlighter.style_underline", "Ctrl+U",       tr("Auto-Highlight: Underline"),        tr("Highlighter"));
     registerAction("highlighter.style_dotted",    "Ctrl+Shift+U", tr("Auto-Highlight: Dotted Underline"), tr("Highlighter"));
-    registerAction("highlighter.toggle_source",   "Ctrl+Shift+T", tr("Toggle Highlighter Source (PDF/OCR)"), tr("Highlighter"));
 
     // ===== Application =====
     registerAction("app.settings", "Ctrl+K", tr("Settings"), tr("Application"));

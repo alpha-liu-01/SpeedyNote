@@ -44,10 +44,6 @@ enum class HighlightStyle {
     DottedUnderline = 3,  ///< Round dots below each line of text
 };
 
-/// Where the highlighter finds text: in the PDF, or in what OCR has read, which
-/// works on any page that has been scanned. The numbers are stored.
-enum class HighlighterMode { Pdf = 0, Ocr = 1 };
-
 /// What fingers may do to the view. The numbers are stored.
 enum class TouchGestureMode {
     Disabled,

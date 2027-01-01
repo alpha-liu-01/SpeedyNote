@@ -21,6 +21,7 @@
 #include "QuickOptions.h"
 #include "QuickTheme.h"
 #include "QuickTools.h"
+#include "QuickInk.h"
 #include "QuickWords.h"
 #include "ShadowItem.h"
 #include "WheelGlide.h"
@@ -45,7 +46,6 @@
 #include "../../library/PlaceNames.h"
 #include "../../objects/ImageObject.h"
 #include "../../objects/LinkObject.h"
-#include "../../objects/OcrTextObject.h"
 #include "../../platform/PlatformServices.h"
 #include "../../viewport/PenNearby.h"
 #include "../../viewport/CanvasChoice.h"
@@ -143,6 +143,7 @@ void AppWindow::registerTypes()
     registerPart<QuickTheme>("Theme");
     registerPart<QuickTools>("Tools");
     registerPart<QuickWords>("Words");
+    registerPart<QuickInk>("Ink");
     registerPart<LibraryModel>("Library");
     registerPart<Shelf>("Shelf");
     registerPart<FormFactor>("Form");
@@ -168,6 +169,7 @@ AppWindow::AppWindow(QObject* parent)
     , m_theme(new QuickTheme(this))
     , m_tools(new QuickTools(m_app, this))
     , m_words(new QuickWords(m_app, m_form, m_talk, this))
+    , m_ink(new QuickInk(m_app, this))
     , m_library(new LibraryModel(this))
     , m_shelf(new Shelf(this, m_library, m_talk, this))
     , m_options(new QuickOptions(m_app, this))
@@ -205,6 +207,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->setProperty("Theme", QVariant::fromValue<QObject*>(m_theme));
     m_engine->setProperty("Tools", QVariant::fromValue<QObject*>(m_tools));
     m_engine->setProperty("Words", QVariant::fromValue<QObject*>(m_words));
+    m_engine->setProperty("Ink", QVariant::fromValue<QObject*>(m_ink));
     m_engine->setProperty("Library", QVariant::fromValue<QObject*>(m_library));
     m_engine->setProperty("Shelf", QVariant::fromValue<QObject*>(m_shelf));
     m_engine->setProperty("Form", QVariant::fromValue<QObject*>(m_form));
@@ -251,13 +254,7 @@ AppWindow::AppWindow(QObject* parent)
             m_pages->redraw();
         }
     });
-    for (const QString& key : {Option::ocrLanguage.key, Option::ocrCjkGridMode.key}) {
-        connect(&Settings::instance(), &Settings::changed, m_ocr, [this, key](const QString& changed) {
-            if (changed == key) {
-                m_ocr->appSettingsChanged();
-            }
-        });
-    }
+    Settings::instance().onChange(Option::ocrLanguage, m_ocr, [this] { m_ocr->appSettingsChanged(); });
     connect(m_pdfs, &PdfsModel::changed, this, &AppWindow::changed);
     Settings::instance().onChange(Option::touchGestureMode, this, [onEach] {
         onEach([](CanvasItem& canvas) {
@@ -283,6 +280,13 @@ AppWindow::AppWindow(QObject* parent)
     });
     connect(m_words, &QuickWords::lookChanged, this, &AppWindow::changed);  // steps to undo are its own
     connect(m_words, &QuickWords::onChanged, this, &AppWindow::updateSelection);
+    connect(m_ink, &QuickInk::openChanged, this, [this] {
+        updateSelection();
+        if (!m_ink->isOpen()) {
+            focusCanvas();
+        }
+    });
+    connect(m_ink, &QuickInk::corrected, this, [this] { m_pages->sayDone(tr("Corrected. The search finds it like this now.")); });
     m_sidebar = Settings::get(Option::sidebarOpen);
     m_tabsHidden = Settings::get(Option::tabsHidden);
 
@@ -721,6 +725,10 @@ bool AppWindow::back()
             m_words->done();
             return true;
         }
+        if (m_ink->isOpen()) {
+            m_ink->cancel();
+            return true;
+        }
         if (!cardsInUse()->wanted().isEmpty()) {
             cardsInUse()->stopWaiting();
             return true;
@@ -832,7 +840,6 @@ void AppWindow::applyLook(CanvasItem& canvas)
     }
     view.update();
     if (current() && current()->canvas == &canvas) {
-        m_ocr->lookChanged();
         lookAtPictures();
     }
 }
@@ -1464,8 +1471,6 @@ void AppWindow::updateSelection()
                 what.insert(QStringLiteral("type"), objects.first()->type());
                 if (const auto* image = dynamic_cast<const ImageObject*>(objects.first())) {
                     what.insert(QStringLiteral("keepsShape"), image->maintainAspectRatio);
-                } else if (const auto* text = dynamic_cast<const OcrTextObject*>(objects.first())) {
-                    what.insert(QStringLiteral("locked"), text->ocrLocked);
                 } else if (const auto* link = dynamic_cast<const LinkObject*>(objects.first())) {
                     what.insert(QStringLiteral("marked"), !link->region.isEmpty());
                     what.insert(QStringLiteral("style"), int(link->region.style));
@@ -1477,9 +1482,11 @@ void AppWindow::updateSelection()
         } else if (in->hasTextSelection()) {
             now = in->textSelectionBounds();
             what.insert(QStringLiteral("kind"), QStringLiteral("text"));
+            what.insert(QStringLiteral("ink"), in->selectedInk().has_value());
         }
         now = now.isEmpty() ? QRectF() : now.translated(current()->canvas->mapToScene(QPointF()));
     }
+    m_ink->look(view() ? current()->canvas->mapToScene(QPointF()) : QPointF());
     if (m_selection != now || m_selected != what) {
         m_selection = now;
         m_selected = what;

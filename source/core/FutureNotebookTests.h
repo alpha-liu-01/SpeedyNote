@@ -17,7 +17,6 @@
 #include "../layers/VectorLayer.h"
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
-#include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
 #include "../objects/UnknownObject.h"
 #include "../sharing/NotebookExporter.h"
@@ -184,17 +183,13 @@ private:
                      "rects":[{"x":0,"y":0,"w":100,"h":14}],
                      "sourceRange":{"source":0,"startBox":1,"startChar":2,"endBox":3,"endChar":4,
                                     "pageUuid":"p","quote":"around it"}}},
-          {"type":"ocr_text","id":"o1","x":1,"y":2,"width":80,"height":30,"zOrder":3,"locked":false,
-           "visible":true,"rotation":0,"layer":"LAYER","text":"t","fontColor":"#ff000000",
-           "backgroundColor":"#00000000","sourceStrokeIds":["s"],"confidence":0.5,"engineId":"e",
-           "ocrDirty":false,"ocrLocked":true,"alternatives":["a","b"]},
           {"type":"shape","id":"u1","x":5,"y":6,"width":80,"height":30,"zOrder":4,"locked":true,
            "visible":true,"rotation":12.5,"layer":"","preview":"assets/images/preview.png",
            "assets":["assets/images/preview.png","assets/sounds/a.ogg"],"big":9007199254740993,
            "nested":{"layers":[{"strokes":[{"points":[{"x":1,"y":2,"p":1},{"x":3,"y":4,"p":1}]}]}],
                      "null":null,"escaped \"points\":[":["\\",{}]}}
         ]})").value(QStringLiteral("objects")).toArray();
-        check(objects.size() == 5, "the objects are there");
+        check(objects.size() == 4, "the objects are there");
         for (auto object : objects) {
             QJsonObject tied = object.toObject();
             if (!tied.value(QStringLiteral("layer")).toString().isEmpty()) {
@@ -372,15 +367,6 @@ private:
         link->linkSlots[2].type = LinkSlot::Type::Markdown;
         link->linkSlots[2].markdownNoteId = QStringLiteral("n");
         objects.push_back(std::move(link));
-        auto text = std::make_unique<OcrTextObject>();
-        text->text = text->fontFamily = QStringLiteral("t");
-        text->fontSize = 5;
-        text->textLayoutVersion = 1;
-        text->alignment = TextAlignment::Right;
-        text->showBorder = false;
-        text->ocrLocked = true;
-        text->wordSegments.append(OcrTextBlock::WordSegment());
-        objects.push_back(std::move(text));
         Page page;
         for (auto& object : objects) {
             const QJsonObject written = object->toJson();
@@ -427,8 +413,8 @@ private:
                 doc->getOrCreateTile(0, 0)->activeLayer()->addStroke(stroke);
             }
             doc->ocrLanguage = QStringLiteral("de");
-            doc->ocrSnapToBackground = doc->ocrAutoRecognize = doc->m_ocrTextVisible = true;
-            doc->ocrCjkGridModeOverride = doc->pdfInvertDarkOverride = doc->pdfInvertIncludeImagesOverride = 1;
+            doc->ocrAutoRecognize = true;
+            doc->pdfInvertDarkOverride = doc->pdfInvertIncludeImagesOverride = 1;
             check(doc->saveBundle(path), "saved");
             const DocPtr loaded = Document::loadBundle(path);
             QStringList unknown = loaded->m_unknown.keys() + loaded->m_backgroundUnknown.keys();
@@ -557,7 +543,7 @@ private:
                 switch (i) {
                 case 1: add(page, "a page"); break;
                 case 2: add(layer, "a layer"); break;
-                case 3: page[QStringLiteral("objects")] = QJsonArray{futureObjects(QStringLiteral("l")).at(4)}; break;
+                case 3: page[QStringLiteral("objects")] = QJsonArray{futureObjects(QStringLiteral("l")).at(3)}; break;
                 case 4: layer[QStringLiteral("name")] = QStringLiteral("Notes"); break;
                 case 5: layers.append(json(R"({"id":"2","name":"Second"})")); break;
                 default: break;
@@ -626,7 +612,7 @@ private:
             check(!QFile::exists(target + QStringLiteral("/assets/images/cover.png")), "but no others");
             const DocPtr loaded = Document::loadBundle(target);
             const Page* page = loaded->page(1);
-            check(page->objects.size() == 5 && page->unknown.contains(QStringLiteral("group"))
+            check(page->objects.size() == 4 && page->unknown.contains(QStringLiteral("group"))
                       && page->activeLayer()->strokes().at(1).unknown.contains(QStringLiteral("brush")),
                   "with all that is on it");
         }

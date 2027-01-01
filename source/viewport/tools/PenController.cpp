@@ -381,7 +381,6 @@ void PenController::addShape(const Shape& shape, int pageIndex, const VectorStro
             change.addedSegments.append(segment);
         }
         StrokeTiles::freeEmptyTiles(document(), removed);
-        m_services.markOcrDirtyTiles(change);
         m_services.undoSink().push(ink);
         m_services.undoSink().push(change);
     } else {
@@ -676,7 +675,6 @@ void PenController::addEdgelessStroke(const VectorStroke& stroke)
         segment.tileCoord = tile;
         segment.stroke = piece;
         undoAction.segments.append(segment);
-        m_services.markOcrDirtyTile(tile);
     }
     if (!pieces.isEmpty()) {
         m_services.undoSink().push(undoAction);

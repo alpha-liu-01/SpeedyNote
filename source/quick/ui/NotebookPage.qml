@@ -108,6 +108,20 @@ Item {
         anchors.fill: parent; enabled: page.used
         sourceComponent: SelectionMenu { leftLimit: page.leftLimit; rightLimit: page.rightLimit; topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop }
     }
+    Loader {                            // words in handwriting or a PDF
+        property bool was: false
+        active: Ink.ends.length > 0 || was
+        onLoaded: was = true
+        anchors.fill: parent; enabled: page.used
+        sourceComponent: InkHandles { }
+    }
+    Loader {
+        property bool was: false
+        active: Ink.open || was
+        onLoaded: was = true
+        anchors.fill: parent; enabled: page.used
+        sourceComponent: InkCard { leftLimit: page.leftLimit; rightLimit: page.rightLimit; topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop }
+    }
     Loader {
         id: annotation
         readonly property real topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop

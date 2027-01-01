@@ -30,8 +30,8 @@ public:
     const Page::FileState& fileState() const { return m_state; }
 
     /// The .ocr.json next to it. Empty if there is nothing to keep.
-    bool hasOcr() const;
-    QByteArray ocrToData() const;
+    bool hasOcr() const { return !m_inkText.isEmpty(); }
+    QByteArray ocrToData() const { return m_inkText.toData(); }
 
 private:
     PageSnapshot() = default;
@@ -52,7 +52,5 @@ private:
     QHash<QString, QJsonObject> m_cameAs;  ///< See Page::FileContent
     Page::FileState m_state;
 
-    QVector<OcrTextBlock> m_ocrBlocks;
-    QSet<QString> m_ocrSuppressed;
-    QSet<QString> m_ocrDismissed;
+    InkText m_inkText;
 };

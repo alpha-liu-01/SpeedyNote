@@ -29,7 +29,7 @@ Item {
         }
         all.push({ name: paged ? qsTr("New pages") : qsTr("Paper"), rows: paper })
         all.push({ name: qsTr("Dark mode"), rows: [{ kind: "switch", key: "book/asOnPaper", name: qsTr("Always as on paper"), note: qsTr("Light paper stays light. Otherwise it is only shown dark: the file and what is printed stay as they are.") }] })
-        all.push({ name: "", rows: [{ kind: "go", key: "handwriting", name: qsTr("Handwriting"), note: qsTr("Reading it, language, text over the ink") }] })
+        all.push({ name: "", rows: [{ kind: "go", key: "handwriting", name: qsTr("Handwriting"), note: qsTr("Reading it, language") }] })
         if (pdfs) all.push({ name: qsTr("PDF pages"), rows: [
             { kind: "few", key: "book/pdfDark", name: qsTr("Darken them in dark mode"), note: Theme.dark ? "" : qsTr("Seen only while the app is dark."), choices: asApp },
             { kind: "few", key: "book/pdfPictures", name: qsTr("Pictures in them too"), choices: asApp },

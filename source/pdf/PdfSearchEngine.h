@@ -26,7 +26,7 @@
 #include <utility>
 
 #include "../objects/TextBoxObject.h"  // TextBoxLayoutInput
-#include "../ocr/OcrTextBlock.h"
+#include "../ocr/InkText.h"
 
 class Document;
 class Page;
@@ -38,28 +38,29 @@ class InsertedObject;
 // ============================================================================
 
 /**
- * @brief A single search match within a PDF page or OCR text block.
+ * @brief A single search match in a PDF page, in handwriting, or in a text on the page.
  */
 struct PdfSearchMatch {
     enum Source {
         PdfText,        ///< From PdfProvider::textBoxes (bounding rect in PDF coords, 72 DPI)
-        OcrText,        ///< From OcrTextBlock on a paged document (bounding rect in page coords, 96 DPI)
-        OcrTextTile,    ///< From OcrTextBlock in an edgeless tile (bounding rect in tile-local coords)
-        TextBoxObj,     ///< From TextBoxObject or locked OcrTextObject (bounding rect in page coords)
-        TextBoxObjTile, ///< From TextBoxObject/locked OCR in edgeless tile (tile-local coords)
+        Ink,            ///< What handwriting says (bounding rect in page coords, 96 DPI)
+        InkTile,        ///< The same in an edgeless tile (bounding rect in tile-local coords)
+        TextBoxObj,     ///< From TextBoxObject (bounding rect in page coords)
+        TextBoxObjTile, ///< From TextBoxObject in an edgeless tile (tile-local coords)
         Note,           ///< In a note, or what an annotation is called: where that is on the page
         NoteTile        ///< The same in an edgeless tile
     };
     /// Whether boundingRect is on a tile
-    bool onTile() const { return source == OcrTextTile || source == TextBoxObjTile || source == NoteTile; }
+    bool onTile() const { return source == InkTile || source == TextBoxObjTile || source == NoteTile; }
 
     Source source = PdfText;
     int pageIndex = -1;      ///< Page index (paged) or virtual sequential ID (edgeless)
     int matchIndex = -1;     ///< Index within page/tile matches (for cycling)
     QRectF boundingRect;     ///< Bounding rectangle (coordinate space depends on source)
+    QVector<QPolygonF> bands;  ///< Of handwriting: along it, one for each line. In the same space
 
-    int tileX = 0;           ///< Edgeless tile X (meaningful for OcrTextTile/TextBoxObjTile)
-    int tileY = 0;           ///< Edgeless tile Y (meaningful for OcrTextTile/TextBoxObjTile)
+    int tileX = 0;           ///< Edgeless tile X (if onTile())
+    int tileY = 0;           ///< Edgeless tile Y (if onTile())
 
     QString around;          ///< Some of the text it is in, only of the first of each source on a page
 
@@ -240,6 +241,9 @@ public:
      * Call when search parameters change or document changes.
      */
     void clearCache();
+
+    /// What is on this page is different now. Of a canvas: anywhere
+    void forgetPage(int pageIndex);
     
     /**
      * @brief Get current cache size.
@@ -295,7 +299,7 @@ private:
     // SearchSnapshot -- plain data for pages/tiles in memory, file paths for
     // the rest -- and workers read PDFs through their own providers.
 
-    /// One text box (or locked OCR text object), reduced to its layout input.
+    /// One text box, reduced to its layout input.
     struct TextInput {
         QPointF position;
         TextBoxLayoutInput input;
@@ -310,7 +314,7 @@ private:
 
     /// Everything searched besides PDF text, for one page or tile.
     struct SearchInputs {
-        QVector<OcrTextBlock> ocrBlocks;
+        QVector<InkLine> ink;  ///< In the order of reading
         QVector<TextInput> texts;
         QVector<NoteInput> notes;
     };
@@ -318,7 +322,7 @@ private:
     struct SnapshotItem {
         // Paged: one notebook page. Edgeless: one tile, in search order.
         QString objectsPath;     ///< page/tile JSON on disk (used when !inMemory)
-        QString ocrPath;         ///< OCR sidecar on disk
+        QString ocrPath;         ///< What the ink says, beside it
         QString pdfPath;         ///< resolved PDF file of the page's source ("" = none)
         int providerPage = -1;   ///< page index within pdfPath
         int tileX = 0;
@@ -326,9 +330,6 @@ private:
         /// In memory when captured: @ref inputs is authoritative (it may hold
         /// unsaved edits); otherwise the worker reads the files above.
         bool inMemory = false;
-        /// Edgeless only: an in-memory tile without OCR blocks still reads its
-        /// sidecar (matches what search did before snapshots).
-        bool ocrFromDiskIfEmpty = false;
         SearchInputs inputs;
     };
 
@@ -347,7 +348,7 @@ private:
     static SearchInputs inputsFor(const SnapshotItem& item, qreal legacyZoom);
     /// GUI side: capture what a loaded page/tile contributes to search.
     static SearchInputs captureInputs(const Page* page, qreal legacyZoom);
-    /// Add @p obj if there is text to it (a text box, a locked OCR object, an annotation).
+    /// Add @p obj if there is text to it (a text box, an annotation).
     static void appendInput(const InsertedObject* obj, qreal legacyZoom, SearchInputs& out);
 
     /// Worker side: this engine's own provider for @p path (opened on first
@@ -407,21 +408,19 @@ private:
                                                const QString& text, bool caseSensitive, bool wholeWord,
                                                int matchIndexOffset);
 
-    /**
-     * @brief Search OCR text blocks for matches.
-     */
-    QVector<PdfSearchMatch> searchOcrBlocks(
+    /// What the handwriting says. Words at the end of a line go on in the next.
+    static QVector<PdfSearchMatch> searchInk(
         int pageIndex,
-        const QVector<OcrTextBlock>& blocks,
+        const QVector<InkLine>& lines,
         const QString& text,
         bool caseSensitive,
         bool wholeWord,
         PdfSearchMatch::Source source,
         int tileX, int tileY,
-        int matchIndexOffset) const;
+        int matchIndexOffset);
 
     /**
-     * @brief Search TextBoxObject and locked OcrTextObject inputs.
+     * @brief Search TextBoxObject inputs.
      */
     QVector<PdfSearchMatch> searchTextInputs(
         int pageIndex,

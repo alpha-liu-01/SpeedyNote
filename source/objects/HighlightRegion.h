@@ -98,7 +98,7 @@ struct HighlightRegion {
      */
     enum class Source {
         Pdf = 0,  ///< PDF text layer
-        Ocr = 1,  ///< OCR block cache
+        Ink = 1,  ///< Handwriting. Before beta2: the text boxes that were read from it
     };
 
     /**
@@ -120,7 +120,7 @@ struct HighlightRegion {
          */
         QString pageUuid;
         Source source = Source::Pdf;
-        int startBoxIndex = -1;   ///< Index into the PDF text-box / OCR block cache
+        int startBoxIndex = -1;   ///< Index into the PDF's text boxes, or the lines of ink
         int startCharIndex = -1;  ///< Character index within that box
         int endBoxIndex = -1;
         int endCharIndex = -1;
@@ -161,7 +161,7 @@ struct HighlightRegion {
             SourceRange range;
             range.pageUuid = obj["pageUuid"].toString();
             const int src = obj["source"].toInt(static_cast<int>(Source::Pdf));
-            range.source = (src == static_cast<int>(Source::Ocr)) ? Source::Ocr
+            range.source = (src == static_cast<int>(Source::Ink)) ? Source::Ink
                                                                   : Source::Pdf;
             range.startBoxIndex = obj["startBox"].toInt(-1);
             range.startCharIndex = obj["startChar"].toInt(-1);

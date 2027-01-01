@@ -7,6 +7,7 @@
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
 
 #include "MuPdfLocks.h"
+#include "InkTextPdf.h"
 #include "ObjectPdf.h"
 
 #include "../core/DarkModeUtils.h"
@@ -743,6 +744,9 @@ QString MuPdfExporter::makePdf(PdfExportResult& result)
     if (m_options.preserveOutline && !(isCanvas ? writeCanvasOutline() : writeOutline(pageIndices))) {
         qWarning() << "[MuPdfExporter] Failed to write outline (non-fatal)";
     }
+    if (!writeInkFont()) {
+        return tr("Failed to save PDF file");  // (pages need it)
+    }
     if (!saveDocument(m_options.outputPath)) {
         QFile::remove(m_options.outputPath);  // what there is of it
         return tr("Failed to save PDF file");
@@ -960,6 +964,7 @@ bool MuPdfExporter::initContext()
     }
     
     m_streams = std::make_unique<PdfStreams>(m_ctx, m_outputDoc, m_options.outputPath);
+    m_inkText = std::make_unique<InkTextPdf>();
     return true;
 }
 
@@ -1318,6 +1323,11 @@ bool MuPdfExporter::renderPage(int pageIndex)
             addPageBackground(content);
         }
         addLayersAndObjects(content);
+        // What the handwriting says, if it was read
+        if (const QByteArray text = m_inkText->operators(InkTextPdf::wordsOf(page->inkText.linesOn(*page)), content.toPdf); !text.isEmpty()) {
+            content.ops += text;
+            m_inkText->addTo(m_ctx, m_outputDoc, content.resources);
+        }
         Marks marks;
         collectMarks(content, QPointF(0, 0), marks);
         annots = buildAnnots(marks, content.toPdf);
@@ -1340,6 +1350,20 @@ bool MuPdfExporter::renderPage(int pageIndex)
     fz_catch(m_ctx) {
         qWarning() << "[MuPdfExporter] Failed to create page" << pageIndex
                    << ":" << fz_caught_message(m_ctx);
+        ok = false;
+    }
+    return ok;
+}
+
+bool MuPdfExporter::writeInkFont()
+{
+    bool ok = true;
+    fz_var(ok);
+    fz_try(m_ctx) {
+        m_inkText->finish(m_ctx, m_outputDoc, *m_streams);
+    }
+    fz_catch(m_ctx) {
+        qWarning() << "[MuPdfExporter] Failed to add the text of the handwriting:" << fz_caught_message(m_ctx);
         ok = false;
     }
     return ok;

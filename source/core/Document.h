@@ -262,11 +262,7 @@ public:
     
     // ===== OCR Settings =====
     QString ocrLanguage;                ///< Per-document OCR recognizer name (empty = global fallback)
-    bool ocrSnapToBackground = false;   ///< Snap OCR grouping to grid/line spacing
-    bool ocrAutoRecognize = false;      ///< Re-run OCR automatically after strokes settle
-    /// CJK grid-cell mode. Tri-state: -1 = inherit the global setting, 0 = off,
-    /// 1 = on. Resolved (and gated on a CJK recognizer) by resolveOcrCjkGridMode().
-    int ocrCjkGridModeOverride = -1;
+    bool ocrAutoRecognize = false;      ///< Handwriting is read by itself, when the pen rests
 
     // ===== PDF Display Overrides (PDF-backed documents only) =====
     // Tri-state: -1 = inherit global setting, 0 = off, 1 = on.
@@ -693,73 +689,19 @@ public:
     void cleanUpInBackground();
     
     // =========================================================================
-    // OCR Sidecar File I/O (Phase 1A)
+    // What the handwriting says (InkText)
     // =========================================================================
     
-    /**
-     * @brief Save OCR data for a page to its .ocr.json sidecar file.
-     * @param uuid Page UUID.
-     * @param page Page with OCR data to save.
-     * @return True if saved (or cleaned up empty file).
-     */
+    /// Writes the .ocr.json of a page or tile, or removes it if there is nothing in it.
     bool savePageOcr(const QString& uuid, const Page* page);
-    
-    /**
-     * @brief Save OCR data for an edgeless tile to its .ocr.json sidecar file.
-     * @param coord Tile coordinate.
-     * @return True if saved.
-     */
     bool saveTileOcr(TileCoord coord);
-    
-    /**
-     * @brief Set a page's or tile's OCR data from its parsed sidecar file.
-     * @param root The sidecar's JSON; empty leaves the page as it is.
-     */
-    static void applyOcrSidecar(Page* page, const QJsonObject& root);
-    
-    /**
-     * @brief Create OcrTextObjects on a page from its ocrTextBlocks.
-     * Called after applyOcrSidecar to materialize the derived cache.
-     * Objects are created with visible = false (Show Text defaults to OFF).
-     */
-    void materializeOcrTextObjects(Page* page) const;
-    
-    /**
-     * @brief Load OCR text blocks from any .ocr.json file path (for disk-based search).
-     * @param ocrJsonPath Full path to the .ocr.json file.
-     * @return Parsed text blocks, or empty vector on error.
-     */
-    static QVector<OcrTextBlock> loadOcrBlocksFromFile(const QString& ocrJsonPath);
+    /// The same for those that aren't loaded
+    bool savePageOcr(const QString& uuid, const InkText& text);
+    bool saveTileOcr(TileCoord coord, const InkText& text);
 
-    /**
-     * @brief Resolve the OCR recognizer this document should use.
-     * @return ocrLanguage when set, otherwise the global "ocrLanguage" setting.
-     */
+    /// The language to read: ocrLanguage if set, else that of the app's settings
     QString resolveOcrLanguage() const;
 
-    /**
-     * @brief Resolve whether CJK grid-cell mode applies to this document.
-     *
-     * Takes ocrCjkGridModeOverride when set, otherwise the global
-     * "ocrCjkGridMode" setting, and then gates the result on the resolved
-     * recognizer actually being a CJK one. Callers still have to check that
-     * snapping is on and the background is a grid.
-     */
-    bool resolveOcrCjkGridMode() const;
-
-    /**
-     * @brief Whether an OCR language tag names a CJK recognizer.
-     *
-     * Backends report languages in different shapes: ML Kit uses BCP-47 tags
-     * ("zh-Hani-CN", "ja"), while Windows Ink reports the localized display
-     * name of the recognizer ("Microsoft 中文（简体）手写识别器"). Both are
-     * matched. An empty or "auto" tag counts as CJK so the caller's own
-     * enable flag stays authoritative for system-default languages.
-     */
-    static bool isCjkOcrLanguage(const QString& lang);
-
-    void setOcrTextVisible(bool visible) { m_ocrTextVisible = visible; }
-    bool ocrTextVisible() const { return m_ocrTextVisible; }
     /// What its views darken, for text that is made for a page
     void setDarkMode(DarkMode mode) { m_darkMode = mode; }
     /// Ink that can be read on this page is light as it is stored.
@@ -768,9 +710,6 @@ public:
         const PaperLook look = PaperLook::of(page, m_darkMode);
         return look.dark && !look.turned;
     }
-    void setOcrShowConfidence(bool show) { m_ocrShowConfidence = show; }
-    bool ocrShowConfidence() const { return m_ocrShowConfidence; }
-
     /**
      * @brief Check if lazy loading from disk is enabled.
      */
@@ -824,6 +763,10 @@ public:
      * @param coord Tile coordinate.
      */
     bool tileExistsOnDisk(TileCoord coord) const { return m_tileIndex.count(coord) > 0; }
+
+    /// Whether the writing on a loaded tile has to be read: it isn't the one that was read, or
+    /// a tile with more of it is gone, with a layer for example.
+    bool isInkOutdated(TileCoord coord) const;
     
     // Phase 5.6.5: syncTileLayerStructure() removed - layer structure now comes from manifest
     
@@ -2289,9 +2232,7 @@ private:
     std::unique_ptr<QThreadPool> m_imageWritePool;  ///< Bounded pool isolated from PDF/render jobs
     QVector<PendingImageWrite> m_pendingImageWrites;
 
-    bool m_ocrTextVisible = false;  ///< Persisted as "ocr_show_text"
     DarkMode m_darkMode;
-    bool m_ocrShowConfidence = false;
 
     DocumentListener* m_listener = nullptr;
     void noteModified()
@@ -2390,7 +2331,7 @@ private:
     bool m_madeRoom = false;
     QSet<QString> m_leaving;           ///< Keys of containers, see evictWaiting()
     QHash<QString, QString> m_placedPdfs;  ///< Source id -> path for which relativePath is right
-    QSet<QString> m_ocrToSave;         ///< Keys, as soon as m_saving is done
+    QHash<QString, InkText> m_ocrToSave;  ///< By key, as soon as m_saving is done
     
     std::shared_ptr<Saving> prepareSave(const QString& path, bool finalize);
     bool completeSave(const Saving& saving);
@@ -2418,7 +2359,7 @@ private:
     QHash<QString, bool> m_savedVersions;  ///< File in the bundle, whether it existed
     QSet<QString> filesOnlyNew() const;    ///< Those that didn't
     bool m_discarded = false;
-    bool saveOcr(const QString& key, const Page* page);
+    bool saveOcr(const QString& key, const InkText& text);
     static void copyContainer(BundleSave& save, const QString& oldBundlePath, const QString& stem);
     static void removeContainer(BundleSave& save, const QString& stem);
     void removeContainersOfOthers(BundleSave& save, const std::set<TileCoord>& tiles) const;

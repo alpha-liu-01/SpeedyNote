@@ -7,6 +7,7 @@
 #include "AppState.h"
 
 #include <algorithm>
+#include <utility>
 
 Search::Search(AppState* app, QObject* parent)
     : QObject(parent)
@@ -22,6 +23,10 @@ Search::Search(AppState* app, QObject* parent)
         emit marksChanged();
     });
 
+    m_readSoon.setSingleShot(true);
+    m_readSoon.setInterval(1000);
+    connect(&m_readSoon, &QTimer::timeout, this, &Search::refresh);
+
     connect(&m_engine, &PdfSearchEngine::matchFound, this, &Search::found);
     connect(&m_engine, &PdfSearchEngine::notFound, this, [this] {
         m_now.resetMatch();
@@ -32,6 +37,10 @@ Search::Search(AppState* app, QObject* parent)
     });
     connect(&m_engine, &PdfSearchEngine::pageScanned, this,
             [this](int page, const QVector<PdfSearchMatch>& matches) {
+        if (m_isRefreshing) {
+            m_fresh.insert(page, matches);
+            return;
+        }
         m_count += matches.size() - m_matches.value(page).size();  // in case a page comes twice
         m_matches.insert(page, matches);
         if (!m_marksSoon.isActive()) {
@@ -41,6 +50,9 @@ Search::Search(AppState* app, QObject* parent)
     connect(&m_engine, &PdfSearchEngine::scanComplete, this, [this](int total) {
         m_count = total;
         m_done = true;
+        if (std::exchange(m_isRefreshing, false)) {
+            takeFresh();
+        }
         emit counted();
         m_marksSoon.stop();
         emit marksChanged();
@@ -53,6 +65,12 @@ Search::Search(AppState* app, QObject* parent)
     });
     // What was found may have moved
     m_app->follow(&DocumentViewport::textBoxLayoutCommitted, this, [this] { forget(); });
+    m_app->follow(&DocumentViewport::inkWasRead, this, [this](int page) {
+        if (m_view && m_view == m_app->view() && m_query.text.trimmed().size() >= 2) {
+            m_readPages.insert(page);
+            m_readSoon.start();
+        }
+    });
 }
 
 Search::~Search() { letGo(); }
@@ -127,9 +145,61 @@ void Search::clearMatches()
 {
     m_scanSoon.stop();
     m_marksSoon.stop();
+    m_readSoon.stop();
+    m_readPages.clear();
+    m_isRefreshing = false;
+    m_fresh.clear();
     m_matches.clear();
     m_count = 0;
     m_done = false;
+}
+
+void Search::refresh()
+{
+    const QSet<int> pages = std::exchange(m_readPages, {});
+    if (!m_view || m_view != m_app->view() || !useView()) {
+        return;
+    }
+    m_engine.cancelAndWait();
+    for (const int page : pages) {
+        m_engine.forgetPage(page);
+    }
+    m_fresh.clear();
+    m_isRefreshing = true;
+    m_engine.scanAllPages(m_query.text, m_query.caseSensitive, m_query.wholeWord,
+                          m_view->document()->isEdgeless() ? 0 : m_view->currentPageIndex());
+}
+
+void Search::takeFresh()
+{
+    m_matches = std::exchange(m_fresh, {});
+    if (!m_view || !m_now.hasCurrentMatch()) {
+        return;
+    }
+    // The one gone to is still that one, if it is where it was. Tiles may have other numbers now
+    const QVector<PdfSearchMatch>& before = m_now.currentPageMatches;
+    const auto was = std::find_if(before.cbegin(), before.cend(), [this](const PdfSearchMatch& match) { return match.matchIndex == m_now.currentMatchIndex; });
+    const PdfSearchMatch* now = nullptr;
+    for (auto it = m_matches.cbegin(); was != before.cend() && !now && it != m_matches.cend(); ++it) {
+        if (it.key() != m_now.currentPageIndex && !was->onTile()) {
+            continue;
+        }
+        for (const PdfSearchMatch& match : *it) {
+            if (match.source == was->source && match.tileX == was->tileX && match.tileY == was->tileY
+                && (match.boundingRect.center() - was->boundingRect.center()).manhattanLength() < 4) {
+                now = &match;
+                break;
+            }
+        }
+    }
+    const int page = now ? now->pageIndex : m_now.currentPageIndex;
+    const QVector<PdfSearchMatch> onPage = m_matches.value(page);
+    const int index = now ? now->matchIndex : -1;
+    m_now.currentPageIndex = page;
+    m_now.currentMatchIndex = index;
+    m_now.currentPageMatches = onPage;
+    const auto shown = std::find_if(onPage.cbegin(), onPage.cend(), [index](const PdfSearchMatch& match) { return match.matchIndex == index; });
+    m_view->setSearchMatches(onPage, shown == onPage.cend() ? -1 : int(shown - onPage.cbegin()), page);
 }
 
 // ===== One of them =====

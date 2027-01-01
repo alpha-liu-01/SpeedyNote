@@ -1511,21 +1511,15 @@ private:
     static bool testHighlighterSettings()
     {
         Fixture f;
-        QVector<int> modes, styles;
+        QVector<int> styles;
         QVector<bool> releases;
-        QObject::connect(f.view.get(), &DocumentViewport::highlighterModeChanged,
-                         [&](DocumentViewport::HighlighterMode m) { modes.append(int(m)); });
         QObject::connect(f.view.get(), &DocumentViewport::autoHighlightStyleChanged,
                          [&](DocumentViewport::HighlightStyle st) { styles.append(int(st)); });
         QObject::connect(f.view.get(), &DocumentViewport::highlightOnReleaseChanged,
                          [&](bool on) { releases.append(on); });
-        f.view->setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
         f.view->setAutoHighlightStyle(DocumentViewport::HighlightStyle::Underline);
         f.view->setHighlightOnRelease(false);
         f.view->setHighlighterColor(QColor(1, 2, 3, 128));
-        check(modes == QVector<int>{int(DocumentViewport::HighlighterMode::Ocr)}
-                  && f.view->highlighterMode() == DocumentViewport::HighlighterMode::Ocr,
-              "mode signal carries Ocr");
         check(styles == QVector<int>{int(DocumentViewport::HighlightStyle::Underline)}
                   && f.view->autoHighlightStyle() == DocumentViewport::HighlightStyle::Underline,
               "style signal carries Underline");
@@ -1599,13 +1593,15 @@ private:
         check(!f.view->controllerFor(ToolType::Pen)->contextMenu(QPoint(10, 10), QPoint(10, 10)),
               "the Pen leaves the menu alone");
 
-        // Hover reaches the tool: the Highlighter in PDF mode refuses a page
-        // with no PDF behind it
+        // Hover reaches the tool: the Highlighter refuses a page without any text
         f.view->setCurrentTool(ToolType::Highlighter);
         TestCanvas::of(f.view)->setCursor(Qt::ArrowCursor);
         f.view->onMouseHover(f.view->pageToViewport(0, QPointF(200, 200)));
         check(TestCanvas::of(f.view)->cursor().shape() == Qt::ForbiddenCursor,
               "hovering a plain page under the Highlighter shows it cannot select");
+        f.doc->page(0)->inkText.lines.append(InkLine());
+        f.view->onMouseHover(f.view->pageToViewport(0, QPointF(200, 200)));
+        check(TestCanvas::of(f.view)->cursor().shape() == Qt::IBeamCursor, "one with ink that was read can be selected in");
         return true;
     }
 

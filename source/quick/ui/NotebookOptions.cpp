@@ -41,7 +41,7 @@ NotebookOptions::NotebookOptions(AppState* app, Ocr* ocr, QObject* parent)
     , m_ocr(ocr)
 {
     app->follow(&DocumentViewport::pageLayoutChanged, this, [this] { tell({"flow", "across", "cover", "rightToLeft"}); });
-    connect(ocr, &Ocr::changed, this, [this] { tell({"language", "automatic", "textShown", "unsure", "snapped"}); });
+    connect(ocr, &Ocr::changed, this, [this] { tell({"language", "automatic"}); });
     m_canvasRests.setSingleShot(true);
     m_canvasRests.setInterval(kRestMs);
     connect(&m_canvasRests, &QTimer::timeout, this, [this] { useFor(m_canvasRestsIn, nullptr, nullptr); });
@@ -72,12 +72,8 @@ QVariant NotebookOptions::value(const QString& key) const
     if (key == QLatin1String("asOnPaper")) return in->asOnPaper;
     if (key == QLatin1String("pdfDark")) return in->pdfInvertDarkOverride;
     if (key == QLatin1String("pdfPictures")) return in->pdfInvertIncludeImagesOverride;
-    if (key == QLatin1String("cells")) return in->ocrCjkGridModeOverride;
     if (key == QLatin1String("language")) return in->ocrLanguage;
     if (key == QLatin1String("automatic")) return m_ocr->isAutomatic();
-    if (key == QLatin1String("textShown")) return m_ocr->isTextShown();
-    if (key == QLatin1String("unsure")) return m_ocr->isUnsureMarked();
-    if (key == QLatin1String("snapped")) return m_ocr->isSnapped();
     if (key == QLatin1String("rightToLeft")) return in->rightToLeft;
 
     const DocumentViewport& view = *m_app->view();
@@ -178,17 +174,6 @@ bool NotebookOptions::setHandwriting(const QString& key, const QVariant& value)
     }
     if (key == QLatin1String("automatic")) {
         m_ocr->setAutomatic(value.toBool());
-    } else if (key == QLatin1String("textShown")) {
-        m_ocr->setTextShown(value.toBool());
-    } else if (key == QLatin1String("unsure")) {
-        m_ocr->setUnsureMarked(value.toBool());
-    } else if (key == QLatin1String("snapped")) {
-        m_ocr->setSnapped(value.toBool());
-    } else if (key == QLatin1String("cells")) {
-        in.ocrCjkGridModeOverride = value.toInt();
-        in.markModified();
-        m_ocr->settingsChanged(&in);
-        return true;
     } else if (key == QLatin1String("asOnPaper")) {
         in.asOnPaper = value.toBool();
         in.markModified();

@@ -110,7 +110,7 @@ void Strokes::mergeFamily(const QString& root)
         const int side = older.isEmpty() ? 1 : 0;
         QStringList changed;
         std::copy_if(all.cbegin(), all.cend(), std::back_inserter(changed),
-                     [&](const QString& id) { return m_pair.hasNews(side, {id}); });
+                     [&](const QString& id) { return m_pair.hasNews(side, keys(id)); });
         mergeOneByOne(changed);
     } else {
         mergeParts(older, newer);
@@ -130,7 +130,7 @@ void Strokes::mergeOneByOne(const QStringList& ids)
             const Item& item = inA ? *a : *b;
             const auto before = m_base.items.constFind(id);
             const bool inBase = before != m_base.items.cend();
-            if (!m_pair.stays(side, id, {id}, inBase, inBase && color(*before) == color(item))) {
+            if (!m_pair.stays(side, id, keys(id), inBase, inBase && color(*before) == color(item) && says(*before) == says(item))) {
                 continue;
             }
             m_maybeBack += m_pair.longApart() && !m_pair.deleted(1 - side, id) && !inBase;
@@ -172,7 +172,7 @@ void Strokes::mergeParts(const QStringList& older, const QStringList& newer)
                 const Item& o = m_sides[1 - side].items[other];
                 return o.from < item.to && item.from < o.to;
             });
-            if (erased && m_pair.hasNews(side, {id})) {
+            if (erased && m_pair.hasNews(side, keys(id))) {
                 add(id, item.json, side == 0 ? &item : nullptr, side == 1 ? &item : nullptr);
             }
         }
@@ -258,6 +258,38 @@ void Strokes::add(const QString& id, QJsonObject json, const Item* older, const 
     }
     if (!stamp.isNull()) {
         m_changes.insert(id, stamp);
+    }
+    // What was typed belongs to whole strokes. What is left of one doesn't have it
+    ChangeStamp typed;
+    if (older && newer && older->id == id && newer->id == id) {
+        const ChangeStamp a = m_pair.changed(0, saysKey(id));
+        const ChangeStamp b = m_pair.changed(1, saysKey(id));
+        const QJsonObject x = says(*older), y = says(*newer);
+        if (x == y) {
+            typed = a < b ? b : a;
+        } else if (a.isNull() && b.isNull() && !m_pair.newerKnowsAll() && (x.isEmpty() || y.isEmpty())
+                   && !m_base.items.contains(id)) {
+            // One has it from a notebook of an older version, where nobody noted it
+            json[Says::field()] = x.isEmpty() ? y : x;
+        } else {
+            const auto asBefore = [&](const QJsonObject& own) {
+                const auto before = m_base.items.constFind(id);
+                return before != m_base.items.cend() && says(*before) == own;
+            };
+            const Choice choice = m_pair.pick(a, b, asBefore(x), asBefore(y));
+            const QJsonObject& chosen = choice.side == 0 ? x : y;
+            if (chosen.isEmpty()) {
+                json.remove(Says::field());
+            } else {
+                json[Says::field()] = chosen;
+            }
+            typed = choice.stamp;
+        }
+    } else if (!older || !newer) {
+        typed = m_pair.changed(older ? 0 : 1, saysKey(id));
+    }
+    if (!typed.isNull() && !json.isEmpty()) {
+        m_changes.insert(saysKey(id), typed);
     }
     stroke.json = json;
     m_result.insert(id, stroke);

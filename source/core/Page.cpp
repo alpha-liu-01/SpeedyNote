@@ -11,7 +11,8 @@
 #include "NewId.h"
 #include "PageBackground.h"
 #include "UnknownFields.h"
-#include "../objects/OcrTextObject.h"
+#include "../ocr/OldRecognizedText.h"
+#include "../strokes/Says.h"
 #include "../objects/TextBoxObject.h"
 #include "../objects/UnknownObject.h"
 #include <QUuid>       // Phase C.0.1: UUID generation for LinkObject position links
@@ -304,9 +305,11 @@ int Page::duplicateLayer(int index)
     newLayer->unknown = source->unknown;
     
     // Deep copy strokes with new UUIDs
+    Says::NewWords words;
     for (const VectorStroke& stroke : source->strokes()) {
         VectorStroke copy = stroke;  // Copy all properties
         copy.id = NewId::make();  // New UUID
+        words.rename(copy);
         newLayer->addStroke(std::move(copy));
     }
     
@@ -467,9 +470,8 @@ InsertedObject* Page::objectAtPoint(const QPointF& pt, int affinityFilter)
         // If an affinity filter is provided (not INT_MIN), only consider objects
         // with matching affinity. This ensures users can only select objects
         // "tied to" the current layer.
-        if (affinityFilter != INT_MIN && obj->layerAffinity != affinityFilter
-            && obj->type() != QStringLiteral("ocr_text")) {
-            continue;  // Skip objects with non-matching affinity (OCR text bypasses)
+        if (affinityFilter != INT_MIN && obj->layerAffinity != affinityFilter) {
+            continue;  // Skip objects with non-matching affinity
         }
         
         if (!obj->containsPoint(pt)) {
@@ -792,19 +794,10 @@ QJsonObject Page::propertiesToJson() const
     return obj;
 }
 
-bool Page::isDerived(const InsertedObject& object)
-{
-    return object.type() == QLatin1String("ocr_text")
-        && !static_cast<const OcrTextObject&>(object).ocrLocked;
-}
-
 QJsonArray Page::objectsToJson(bool withNumbers) const
 {
     QJsonArray array;
     for (const auto& object : objects) {
-        if (isDerived(*object)) {
-            continue;
-        }
         QJsonObject json = object->toJson();
         json[QStringLiteral("layer")] = layerOf(*object);
         if (!withNumbers) {
@@ -844,9 +837,7 @@ QStringList Page::objectIds() const
 {
     QStringList ids;
     for (const auto& object : objects) {
-        if (!isDerived(*object)) {
-            ids.append(object->id);
-        }
+        ids.append(object->id);
     }
     return ids;
 }
@@ -873,6 +864,7 @@ void Page::noteFileContent(bool isTile)
         m_fileContent.ids += objectIds();
         m_fileContent.fields[QStringLiteral("objects")] = objectsToJson();
     }
+    m_fileContent.ids += replacedObjects;
 }
 
 void Page::setFileState(const FileState& state)
@@ -881,6 +873,7 @@ void Page::setFileState(const FileState& state)
     deleted = state.deleted;
     changed = state.changed;
     m_fileContent = state.content;
+    saysFromSidecar = false;
     for (const auto& object : objects) {
         if (m_fileContent.ids.contains(object->id)) {
             object->cameAs = {};
@@ -906,6 +899,9 @@ void Page::FileContent::addStroke(const VectorStroke& stroke)
     if (stroke.part.isOf(stroke.id)) {
         partOf.insert(stroke.id, stroke.part.of());
     }
+    if (Says::isOn(stroke)) {
+        says.insert(stroke.id, stroke.unknown.value(Says::field()).toObject());
+    }
 }
 
 Page::FileContent Page::FileContent::of(const QJsonObject& json)
@@ -925,6 +921,9 @@ Page::FileContent Page::FileContent::of(const QJsonObject& json)
             content.colors.append(QColor(o.value(QLatin1String("color")).toString()).rgba());
             if (const QString whole = o.value(QLatin1String("part_of")).toString(); !whole.isEmpty()) {
                 content.partOf.insert(content.ids.last(), whole);
+            }
+            if (const QJsonObject says = o.value(Says::field()).toObject(); !says.isEmpty()) {
+                content.says.insert(content.ids.last(), says);
             }
         }
         layers.append(layer);
@@ -1019,6 +1018,16 @@ QStringList Page::FileContent::changedSince(const FileContent& before) const
         }
     }
 
+    if (says != before.says) {
+        const QSet<QString> were(before.ids.cbegin(), before.ids.cend());
+        for (qsizetype i = 0; i < colors.size(); ++i) {
+            const QString& id = ids.at(i);
+            if (were.contains(id) && says.value(id) != before.says.value(id)) {
+                note(id + QLatin1Char('/') + Says::field());
+            }
+        }
+    }
+
     const QJsonValue objects = fields.value(QLatin1String("objects"));
     const QJsonValue earlier = before.fields.value(QLatin1String("objects"));
     if (objects != earlier && !earlier.isUndefined()) {
@@ -1099,6 +1108,9 @@ QStringList Page::FileState::broughtChanges(const FileContent& now) const
         for (qsizetype i = 0; i < now.colors.size(); ++i) {
             const QString& id = now.ids.at(i);
             const QString whole = now.partOf.value(id);
+            if (gone.contains(id) && !were.contains(id) && (now.says.contains(id) || content.goneSays.contains(id))) {
+                found.append(id + QLatin1Char('/') + Says::field());  // what was noted for it went with it
+            }
             if (now.colors.at(i) == 0 || were.contains(id) || (!gone.contains(id) && !gone.contains(whole))) {
                 continue;
             }
@@ -1148,6 +1160,7 @@ void Page::FileState::next(const FileContent& now)
     revision.next();
     QHash<QString, QRgb> goneStrokes = content.goneStrokes;
     QHash<QString, QJsonObject> goneObjects = content.goneObjects;
+    QSet<QString> goneSays = content.goneSays;
     if (!content.ids.isEmpty() || !deleted.isEmpty() || !changed.isEmpty() || !now.cameAs.isEmpty()) {
         const QSet<QString> here(now.ids.cbegin(), now.ids.cend());
         const QHash<QString, ChangeStamp> changedBefore = ChangeList::read(changed);
@@ -1162,6 +1175,9 @@ void Page::FileState::next(const FileContent& now)
             const QString whole = content.partOf.value(id);
             if (!whole.isEmpty() && !here.contains(whole) && !gone.contains(whole)) {
                 gone.append(whole);
+            }
+            if (content.says.contains(id)) {
+                goneSays.insert(id);
             }
             if (content.colors.value(i) != 0) {
                 // If its colour was noted, that goes now, and it needs a new note later
@@ -1191,6 +1207,7 @@ void Page::FileState::next(const FileContent& now)
     content.cameAs.clear();
     content.goneStrokes = std::move(goneStrokes);
     content.goneObjects = std::move(goneObjects);
+    content.goneSays = std::move(goneSays);
 }
 
 std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj)
@@ -1251,8 +1268,13 @@ std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj,
     
     // Objects
     QJsonArray objectsArray = obj["objects"].toArray();
+    QVector<QJsonObject> oldBoxes;
     for (const auto& val : objectsArray) {
         const QJsonObject json = val.toObject();
+        if (OldRecognizedText::isBox(json)) {
+            oldBoxes.append(json);
+            continue;
+        }
         auto object = InsertedObject::fromJson(json);
         if (object && !TextBoxObject::isNothing(*object)) {
             // Older versions have only the number, which the object reads itself
@@ -1261,6 +1283,10 @@ std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj,
             }
             page->objects.push_back(std::move(object));
         }
+    }
+    
+    if (!oldBoxes.isEmpty()) {
+        OldRecognizedText::adoptBoxes(*page, oldBoxes, false);
     }
     
     if (page->backgroundType == BackgroundType::PDF) {
@@ -1336,54 +1362,6 @@ std::unique_ptr<Page> Page::createForPdf(const QSizeF& pageSize, int pdfPage, co
 }
 
 // ===== Utility =====
-
-// ===== OCR Invalidation =====
-
-void Page::invalidateOcrForStroke(const QString& strokeId)
-{
-    if (ocrTextBlocks.isEmpty())
-        return;
-    for (auto& block : ocrTextBlocks) {
-        if (block.sourceStrokeIds.contains(strokeId)) {
-            block.dirty = true;
-        }
-    }
-    ocrDirty = true;
-}
-
-void Page::invalidateOcrInRegion(const QRectF& region)
-{
-    if (ocrTextBlocks.isEmpty())
-        return;
-    for (auto& block : ocrTextBlocks) {
-        if (block.boundingRect.intersects(region)) {
-            block.dirty = true;
-        }
-    }
-    ocrDirty = true;
-}
-
-void Page::clearOcrData()
-{
-    ocrTextBlocks.clear();
-    suppressedStrokeIds.clear();
-    dismissedOcrBlockKeys.clear();
-    ocrDirty = false;
-}
-
-QVector<OcrTextBlock> Page::ocrBlocksForSearch() const
-{
-    if (!ocrDirty)
-        return ocrTextBlocks;
-
-    QVector<OcrTextBlock> result;
-    result.reserve(ocrTextBlocks.size());
-    for (const auto& block : ocrTextBlocks) {
-        if (!block.dirty)
-            result.append(block);
-    }
-    return result;
-}
 
 QRectF Page::contentBounds() const
 {

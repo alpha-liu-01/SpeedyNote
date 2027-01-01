@@ -15,7 +15,7 @@
 #include "OcrBench.h"
 #include "engines/RasterOcrEngine.h"
 #include "OcrStrokeRasterizer.h"
-#include "OcrTextBlock.h"
+#include "CjkText.h"
 #include "../strokes/VectorStroke.h"
 
 #include <QDebug>
@@ -255,179 +255,6 @@ inline bool testSegmentAssembly()
 }
 
 // ----------------------------------------------------------------------------
-// Test: charBoundingBoxes survive OcrTextBlock JSON round-trip.
-// ----------------------------------------------------------------------------
-inline bool testCharBoxJsonRoundTrip()
-{
-    qDebug() << "=== Test: charBoundingBoxes JSON Round-Trip ===";
-    OcrTextBlock block = OcrTextBlock::create();
-    block.text = QStringLiteral("hi");
-    block.boundingRect = QRectF(0, 0, 50, 20);
-    block.engineId = QStringLiteral("stub_raster");
-
-    OcrTextBlock::WordSegment seg;
-    seg.text = QStringLiteral("hi");
-    seg.boundingRect = QRectF(0, 0, 50, 20);
-    seg.charBoundingBoxes = {QRectF(0, 0, 25, 20), QRectF(25, 0, 25, 20)};
-    block.wordSegments.append(seg);
-
-    // A second segment with no char boxes (must stay empty after round-trip).
-    OcrTextBlock::WordSegment seg2;
-    seg2.text = QStringLiteral("yo");
-    seg2.boundingRect = QRectF(60, 0, 30, 20);
-    block.wordSegments.append(seg2);
-
-    const OcrTextBlock restored = OcrTextBlock::fromJson(block.toJson());
-
-    bool ok = restored.wordSegments.size() == 2;
-    if (ok) {
-        const auto& r0 = restored.wordSegments[0];
-        ok = ok && r0.charBoundingBoxes.size() == 2
-                && nearlyEqual(r0.charBoundingBoxes[0].width(), 25.0, 0.01)
-                && nearlyEqual(r0.charBoundingBoxes[1].x(), 25.0, 0.01);
-        ok = ok && restored.wordSegments[1].charBoundingBoxes.isEmpty();
-    }
-
-    qDebug() << (ok ? "PASS" : "FAIL") << "- char-box serialization";
-    return ok;
-}
-
-// ----------------------------------------------------------------------------
-// Test: flattenOcrBlockCharRects maps block.text to per-char rects, synthesizes
-// gap rects for spaces, and returns empty when geometry is missing/mismatched.
-// (Phase 4E consumer-wiring helper used by search + selection.)
-// ----------------------------------------------------------------------------
-inline bool testFlattenBlockCharRects()
-{
-    qDebug() << "=== Test: Flatten Block Char Rects (4E) ===";
-    bool ok = true;
-
-    // Latin with an inter-word space: "hi yo".
-    {
-        OcrTextBlock block = OcrTextBlock::create();
-        block.text = QStringLiteral("hi yo");
-        block.boundingRect = QRectF(0, 0, 110, 20);
-        OcrTextBlock::WordSegment s0;
-        s0.text = QStringLiteral("hi");
-        s0.charBoundingBoxes = {QRectF(0, 0, 25, 20), QRectF(25, 0, 25, 20)};
-        OcrTextBlock::WordSegment s1;
-        s1.text = QStringLiteral("yo");
-        s1.charBoundingBoxes = {QRectF(60, 0, 25, 20), QRectF(85, 0, 25, 20)};
-        block.wordSegments = {s0, s1};
-
-        const QVector<QRectF> flat = flattenOcrBlockCharRects(block);
-        bool latinOk = flat.size() == 5;                 // 'h','i',' ','y','o'
-        latinOk = latinOk && nearlyEqual(flat[0].x(), 0.0, 0.01);
-        latinOk = latinOk && nearlyEqual(flat[1].x(), 25.0, 0.01);
-        latinOk = latinOk && nearlyEqual(flat[3].x(), 60.0, 0.01);
-        latinOk = latinOk && nearlyEqual(flat[4].x(), 85.0, 0.01);
-        // Space gap spans from box[1].right (50) to box[2].left (60).
-        latinOk = latinOk && nearlyEqual(flat[2].left(), 50.0, 0.01)
-                          && nearlyEqual(flat[2].width(), 10.0, 0.01)
-                          && nearlyEqual(flat[2].height(), 20.0, 0.01);
-        qDebug() << "  Latin + space:" << (latinOk ? "ok" : "FAIL");
-        ok = ok && latinOk;
-    }
-
-    // CJK: "你好" -> one box each, no spaces.
-    {
-        OcrTextBlock block = OcrTextBlock::create();
-        block.text = QString::fromUtf8("\xE4\xBD\xA0\xE5\xA5\xBD"); // 你好
-        block.boundingRect = QRectF(0, 0, 40, 20);
-        OcrTextBlock::WordSegment g0;
-        g0.text = block.text.mid(0, 1);
-        g0.charBoundingBoxes = {QRectF(0, 0, 20, 20)};
-        OcrTextBlock::WordSegment g1;
-        g1.text = block.text.mid(1, 1);
-        g1.charBoundingBoxes = {QRectF(20, 0, 20, 20)};
-        block.wordSegments = {g0, g1};
-
-        const QVector<QRectF> flat = flattenOcrBlockCharRects(block);
-        bool cjkOk = flat.size() == 2
-                  && nearlyEqual(flat[0].x(), 0.0, 0.01)
-                  && nearlyEqual(flat[1].x(), 20.0, 0.01);
-        qDebug() << "  CJK glyphs:" << (cjkOk ? "ok" : "FAIL");
-        ok = ok && cjkOk;
-    }
-
-    // Fallback: single line-level segment with no char boxes -> empty result.
-    {
-        OcrTextBlock block = OcrTextBlock::create();
-        block.text = QStringLiteral("fallback");
-        block.boundingRect = QRectF(0, 0, 80, 20);
-        OcrTextBlock::WordSegment seg;
-        seg.text = QStringLiteral("fallback");  // no charBoundingBoxes
-        block.wordSegments = {seg};
-
-        const bool fbOk = flattenOcrBlockCharRects(block).isEmpty();
-        qDebug() << "  Missing geometry -> empty:" << (fbOk ? "ok" : "FAIL");
-        ok = ok && fbOk;
-    }
-
-    // Mismatch: box count != text length -> empty result.
-    {
-        OcrTextBlock block = OcrTextBlock::create();
-        block.text = QStringLiteral("ab");
-        block.boundingRect = QRectF(0, 0, 50, 20);
-        OcrTextBlock::WordSegment seg;
-        seg.text = QStringLiteral("ab");
-        seg.charBoundingBoxes = {QRectF(0, 0, 25, 20)};  // only 1 box for 2 chars
-        block.wordSegments = {seg};
-
-        const bool mmOk = flattenOcrBlockCharRects(block).isEmpty();
-        qDebug() << "  Size mismatch -> empty:" << (mmOk ? "ok" : "FAIL");
-        ok = ok && mmOk;
-    }
-
-    qDebug() << (ok ? "PASS" : "FAIL") << "- flatten block char rects";
-    return ok;
-}
-
-// ----------------------------------------------------------------------------
-// Test: the flattenOcrCharRects(text, segments) overload (used by the OCR text
-// overlay, OcrTextObject::render) is bit-for-bit consistent with the block
-// helper that search + selection use. Same geometry source -> same rects.
-// (Phase 4D overlay consumer wiring.)
-// ----------------------------------------------------------------------------
-inline bool testFlattenCharRectsOverload()
-{
-    qDebug() << "=== Test: Flatten Char Rects Overload (4D overlay) ===";
-    bool ok = true;
-
-    OcrTextBlock block = OcrTextBlock::create();
-    block.text = QStringLiteral("hi yo");
-    block.boundingRect = QRectF(0, 0, 110, 20);
-    OcrTextBlock::WordSegment s0;
-    s0.text = QStringLiteral("hi");
-    s0.charBoundingBoxes = {QRectF(0, 0, 25, 20), QRectF(25, 0, 25, 20)};
-    OcrTextBlock::WordSegment s1;
-    s1.text = QStringLiteral("yo");
-    s1.charBoundingBoxes = {QRectF(60, 0, 25, 20), QRectF(85, 0, 25, 20)};
-    block.wordSegments = {s0, s1};
-
-    const QVector<QRectF> viaBlock = flattenOcrBlockCharRects(block);
-    const QVector<QRectF> viaOverload = flattenOcrCharRects(block.text, block.wordSegments);
-
-    bool parity = viaBlock.size() == viaOverload.size() && !viaOverload.isEmpty();
-    for (int i = 0; parity && i < viaOverload.size(); ++i) {
-        parity = nearlyEqual(viaBlock[i].x(), viaOverload[i].x(), 0.01)
-              && nearlyEqual(viaBlock[i].y(), viaOverload[i].y(), 0.01)
-              && nearlyEqual(viaBlock[i].width(), viaOverload[i].width(), 0.01)
-              && nearlyEqual(viaBlock[i].height(), viaOverload[i].height(), 0.01);
-    }
-    qDebug() << "  Overload parity with block helper:" << (parity ? "ok" : "FAIL");
-    ok = ok && parity;
-
-    // Empty segments -> empty result (overlay falls back to run-merge layout).
-    const bool emptyOk = flattenOcrCharRects(QStringLiteral("xy"), {}).isEmpty();
-    qDebug() << "  Empty segments -> empty:" << (emptyOk ? "ok" : "FAIL");
-    ok = ok && emptyOk;
-
-    qDebug() << (ok ? "PASS" : "FAIL") << "- flatten char rects overload";
-    return ok;
-}
-
-// ----------------------------------------------------------------------------
 // Test: resolveAutoLanguage maps a system locale to a backend tag. Vision-style
 // available list uses script-tagged Chinese (zh-Hans/zh-Hant), so a naive exact
 // match on "zh-CA" fails - this verifies the tiered match picks the right tag.
@@ -531,9 +358,6 @@ inline bool runAllTests()
     allPass &= testTransformRoundTrip();
     allPass &= testCacheHitEvict();
     allPass &= testSegmentAssembly();
-    allPass &= testCharBoxJsonRoundTrip();
-    allPass &= testFlattenBlockCharRects();
-    allPass &= testFlattenCharRectsOverload();
     allPass &= testResolveAutoLanguage();
     allPass &= testBenchPages();
 

@@ -18,6 +18,7 @@
 #include "ToolController.h"
 #include "../OverlayCaches.h"             // LassoPathCache
 #include "../../core/DocumentViewport.h"  // HandleHit
+#include "../../ocr/InkOnCanvas.h"
 
 #include <QPixmap>
 #include <QPolygonF>
@@ -124,6 +125,8 @@ public:
     void deleteSelection() override;
     /// All strokes of the active layer.
     bool selectAll() override;
+    /// The ink of some lines, as far as it is in this layer. Like after a lasso around it
+    bool selectLines(const QVector<InkOnCanvas::Line>& lines, int page);
     bool claimsOffPagePress(const PointerEvent& pe) const override;
     void offPageTap(Qt::KeyboardModifiers modifiers) override;
 

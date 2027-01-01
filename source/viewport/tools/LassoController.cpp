@@ -365,7 +365,8 @@ void LassoController::pasteStrokes(bool select)
     
     // They look as they did where they were copied
     const bool other = m_services.look().turned != s_clipboard.turned;
-    const auto toHere = [other](VectorStroke& stroke) { stroke.color = other && stroke.color.alpha() == 255 ? DarkPaper::turned(stroke.color) : stroke.color; };
+    Says::NewWords words;  // what was typed for them goes with them
+    const auto toHere = [&, other](VectorStroke& stroke) { words.rename(stroke); stroke.color = other && stroke.color.alpha() == 255 ? DarkPaper::turned(stroke.color) : stroke.color; };
 
     if (document()->isEdgeless()) {
         UndoAction undoAction;
@@ -588,7 +589,6 @@ void LassoController::recolorSelection(const QColor& seen)
     }
 
     m_services.undoSink().push(action);
-    // No markOcrDirtyTiles call: stroke color does not affect OCR text content.
     m_services.notify(ViewportEvent::StrokesChanged);
     m_services.notify(ViewportEvent::DocumentModified);
 
@@ -684,6 +684,59 @@ bool LassoController::selectAll()
     finalizeLassoSelection();
     m_lastPath.clear();
     return hasSelection();
+}
+
+bool LassoController::selectLines(const QVector<InkOnCanvas::Line>& lines, int page)
+{
+    if (!document() || gestureInFlight()) {
+        return false;
+    }
+    offPageTap(Qt::NoModifier);
+    LassoSelection found;
+    found.sourcePageIndex = document()->isEdgeless() ? -1 : page;
+    if (document()->isEdgeless()) {
+        found.sourceLayerIndex = m_services.edgelessActiveLayer();
+        StrokeTiles::StrokeFollower follower(document(), found.sourceLayerIndex, StrokeTiles::StrokeFollower::Tiles::All);
+        for (const InkOnCanvas::Line& line : lines) {
+            const auto take = [&](const Document::TileCoord& tile, const QString& id) {
+                if (!found.getSelectedIds().contains(id)) {
+                    const StrokeTiles::WholeStroke whole = follower.whole(tile, id);
+                    if (!whole.isEmpty()) {
+                        found.selectedStrokes.append(whole.joined());
+                        found.pieces += whole.all();
+                        found.m_cachedIds.clear();
+                    }
+                }
+            };
+            for (const QString& id : line.line.strokes) {
+                take(line.tile, id);
+            }
+            const Page* home = document()->getTile(line.tile.first, line.tile.second);
+            for (const InkText::Tile& other : home ? home->inkText.with : QVector<InkText::Tile>()) {
+                for (const QString& id : line.line.beside) {
+                    take(other, id);
+                }
+            }
+        }
+    } else if (Page* in = document()->page(page); in && in->activeLayer()) {
+        found.sourceLayerIndex = in->activeLayerIndex;
+        QSet<QString> wanted;
+        for (const InkOnCanvas::Line& line : lines) {
+            wanted.unite(QSet<QString>(line.line.strokes.cbegin(), line.line.strokes.cend()));
+        }
+        for (const VectorStroke& stroke : std::as_const(*in->activeLayer()).strokes()) {
+            if (wanted.contains(stroke.id)) {
+                found.selectedStrokes.append(stroke);
+            }
+        }
+    }
+    if (!found.isValid()) {
+        return false;
+    }
+    m_lassoSelection = found;
+    selectionIsMade();
+    m_services.requestRepaint();
+    return true;
 }
 
 void LassoController::finalizeLassoSelection()
@@ -1496,6 +1549,8 @@ void LassoController::applySelectionTransform(int toLayer)
         toLayer = fromLayer;
     }
     QTransform transform = buildSelectionTransform();
+    // Words that stay behind are no longer in one line with these, or only a part of a word
+    Says::NewWords words;
     
     UndoAction undoAction;
     undoAction.type = UndoAction::TransformSelection;
@@ -1510,6 +1565,7 @@ void LassoController::applySelectionTransform(int toLayer)
         for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
             VectorStroke transformedStroke = stroke;
             transformStrokePoints(transformedStroke, transform);
+            words.rename(transformedStroke);
             auto addedSegments = StrokeTiles::addToEdgelessTiles(document(), transformedStroke, toLayer);
             for (const auto& s : addedSegments) {
                 UndoAction::StrokeSegment seg;
@@ -1552,6 +1608,7 @@ void LassoController::applySelectionTransform(int toLayer)
         for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
             VectorStroke transformedStroke = stroke;
             transformStrokePoints(transformedStroke, transform);
+            words.rename(transformedStroke);
             transformedStroke.id = NewId::make();
             transformedStroke.updateBoundingBox();
 
@@ -1595,7 +1652,6 @@ void LassoController::applySelectionTransform(int toLayer)
     }
 
     if (!undoAction.removedSegments.isEmpty() || !undoAction.addedSegments.isEmpty()) {
-        m_services.markOcrDirtyTiles(undoAction);
         m_services.undoSink().push(undoAction);
         m_services.notify(ViewportEvent::StrokesChanged);
     }

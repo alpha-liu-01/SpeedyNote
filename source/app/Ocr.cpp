@@ -6,175 +6,95 @@
 
 #include "AppState.h"
 #include "Settings.h"
+#include "../core/ContainerFile.h"
 #include "../core/DocumentManager.h"
 #include "../core/DocumentSession.h"
-#include "../objects/OcrTextObject.h"
-#include "../objects/TextBoxObject.h"
-#include "../strokes/Shape.h"
+#include "../ocr/OldRecognizedText.h"
 
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QLocale>
 
 #include <algorithm>
 #include <iterator>
 #include <utility>
 
-namespace {
-
-QVector<VectorStroke> strokesOf(const Page* page)
-{
-    QVector<VectorStroke> strokes;
-    for (const auto& layer : page->vectorLayers) {
-        if (layer && layer->visible) {
-            // A box around a word is no letter
-            const QVector<VectorStroke>& all = layer->strokes();
-            std::copy_if(all.cbegin(), all.cend(), std::back_inserter(strokes), [](const VectorStroke& stroke) { return !Shape::mayBe(stroke); });
-        }
-    }
-    return strokes;
-}
-
-/// How recognized text follows the lines or boxes of its page
-OcrSnapParams snapOf(const Document* notebook, const Page* page)
-{
-    OcrSnapParams snap;
-    snap.enabled = notebook->ocrSnapToBackground;
-    snap.cjkGridMode = notebook->resolveOcrCjkGridMode();
-    snap.gridSpacing = page->gridSpacing;
-    snap.lineSpacing = page->lineSpacing;
-    snap.backgroundIsGrid = page->backgroundType == Page::BackgroundType::Grid;
-    snap.backgroundIsLines = page->backgroundType == Page::BackgroundType::Lines;
-    return snap;
-}
-
-void applySnap(OcrTextObject* text, const OcrSnapParams& snap)
-{
-    text->ocrSnapEnabled = snap.enabled && (snap.backgroundIsGrid || snap.backgroundIsLines);
-    text->ocrCjkGridMode = text->ocrSnapEnabled && snap.backgroundIsGrid && snap.cjkGridMode;
-    // The size of the boxes only matters with a character in each
-    text->ocrGridSpacing = text->ocrCjkGridMode ? snap.gridSpacing : snap.lineSpacing;
-}
-
-QString tileName(const Document::TileCoord& tile)
-{
-    return QStringLiteral("%1,%2").arg(tile.first).arg(tile.second);
-}
-
-/// "notebook's session id|page's UUID or tile's x,y"
-QString idOf(const Document* notebook, const QString& page)
-{
-    return notebook->sessionId() + QLatin1Char('|') + page;
-}
-
-template <typename Function>
-void forRecognizedText(const Page* page, Function function)
-{
-    for (const auto& object : page->objects) {
-        if (object && object->type() == QLatin1String("ocr_text")) {
-            function(static_cast<OcrTextObject*>(object.get()));
-        }
-    }
-}
-
-template <typename Function>
-void forLoadedPages(Document* notebook, Function function)
-{
-    if (notebook->isEdgeless()) {
-        for (const auto& tile : notebook->allLoadedTileCoords()) {
-            if (Page* page = notebook->getTile(tile.first, tile.second)) {
-                function(page, tileName(tile));
-            }
-        }
-    } else {
-        for (int i : notebook->loadedPageIndices()) {
-            if (Page* page = notebook->page(i)) {
-                function(page, page->uuid);
-            }
-        }
-    }
-}
-
-} // namespace
-
 Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
     : QObject(parent)
     , m_app(app)
     , m_notebooks(notebooks)
-    , m_worker(new OcrWorker)
+    , m_reader(new InkReader)
 {
-    qRegisterMetaType<QVector<OcrTextBlock>>("QVector<OcrTextBlock>");
+    qRegisterMetaType<InkReader::Result>();
 
-    m_worker->moveToThread(&m_thread);
-    connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    m_reader->moveToThread(&m_thread);
+    connect(&m_thread, &QThread::finished, m_reader, &QObject::deleteLater);
     // There, as engines of Windows want to be made on the thread that uses them
-    connect(&m_thread, &QThread::started, m_worker, &OcrWorker::initEngine);
+    connect(&m_thread, &QThread::started, m_reader, &InkReader::initEngine);
 
-    connect(m_worker, &OcrWorker::engineReady, this, [this](bool available) {
+    connect(m_reader, &InkReader::engineReady, this, [this](bool available) {
         m_available = available;
+        m_started = true;
+        emit changed();
+        goOn();
+    });
+    connect(m_reader, &InkReader::languages, this, [this](const QStringList& all, const QStringList& downloaded, bool findsItself) {
+        m_languages = all;
+        m_downloaded = downloaded;
+        m_findsLanguage = findsItself;
         emit changed();
     });
-    connect(m_worker, &OcrWorker::languagesAvailable, this, [this](const QStringList& languages) {
-        m_languages = languages;
-        emit changed();
-    });
-    connect(m_worker, &OcrWorker::downloadedLanguagesAvailable, this, [this](const QStringList& languages) {
-        m_downloaded = languages;
-        emit changed();
-    });
-    connect(m_worker, &OcrWorker::autoLanguageSupported, this, [this](bool supported) {
-        m_findsLanguage = supported;
-        emit changed();
-    });
-    connect(m_worker, &OcrWorker::confidenceSupported, this, [this](bool supported) {
-        m_scores = supported;
-        showOnLoadedPages();
-        emit changed();
-    });
-    connect(m_worker, &OcrWorker::statusMessage, this, [this](const QString& message) { emit told(message, 8000); });
-    connect(m_worker, &OcrWorker::resultsReady, this, &Ocr::pageRead);
-    connect(m_worker, &OcrWorker::batchFinished, this, [this](int read, int withText) {
-        if (!std::exchange(m_run.waitingForOther, false)) {
-            m_run.read += read;
-            m_run.withText += withText;
+    connect(m_reader, &InkReader::message, this, [this](const QString& message) { emit told(message, 8000); });
+    connect(m_reader, &InkReader::done, this, &Ocr::isRead);
+    connect(m_reader, &InkReader::needs, this, [this](int id, const QVector<InkText::Tile>& tiles) {
+        Document* doc = notebookBySession(m_work.notebook);
+        if (id != m_job) {
+            return;
         }
-        readNextPages();
-    });
-    connect(m_worker, &OcrWorker::error, this, [this](const QString& id, const QString& message) {
-        const int separator = id.indexOf(QLatin1Char('|'));
-        if (m_run.waiting && !m_run.waitingForOther) {
-            ++m_run.failed;
-            m_run.failure = message;
-        } else if (m_asked.contains(id)) {
-            ++m_page.failed;
-            m_page.failure = message;
-            askedIsDone(id);
-        } else {
-            emit reported({Report::Failed, 0, 0, 0, 1, false, message, {}});
+        std::map<InkText::Tile, InkReader::Source> found;
+        for (const InkText::Tile& tile : tiles) {
+            if (InkReader::Source source = doc ? sourceOf(doc, tile) : InkReader::Source()) {
+                found.emplace(tile, std::move(source));
+            }
         }
-        // Only what went wrong in the notebook the user is looking at
-        if (separator <= 0 || (notebook() && notebook()->sessionId() == id.left(separator))) {
-            emit told(QCoreApplication::translate("MainWindow", "OCR error: %1").arg(message), 8000);
-        }
+        inReader([reader = m_reader, id, found] { reader->give(id, found); });
     });
 
     m_readSoon.setSingleShot(true);
-    m_readSoon.setInterval(5000);
+    m_readSoon.setInterval(2000);
     connect(&m_readSoon, &QTimer::timeout, this, &Ocr::readChanged);
-    m_app->follow(&DocumentViewport::strokesChanged, this, [this] {
-        if (isAutomatic()) {
+    const auto soon = [this] {
+        if (m_available) {
             m_readSoon.start();
+        }
+    };
+    m_app->follow(&DocumentViewport::strokesChanged, this, soon);
+    // What comes into view may never have been read, or by an older version
+    m_app->follow(&DocumentViewport::panChanged, this, soon);
+    m_app->follow(&DocumentViewport::inkCorrected, this, &Ocr::readCorrected);
+    m_app->follow(&DocumentViewport::toolChanged, this, [this](ToolType tool) {
+        if (tool == ToolType::Highlighter) {
+            readChanged();
         }
     });
     connect(m_app, &AppState::viewChanged, this, &Ocr::showNotebook);
     connect(this, &Ocr::changed, m_app, &AppState::changed);  // the shortcuts and menus are switches as well
 
-    Settings::instance().onChange(Option::ocrCjkGridMode, this, [this] { settingsChanged(notebook()); });
+    // The pen comes first
+    m_isPenUp.setInterval(150);
+    connect(&m_isPenUp, &QTimer::timeout, this, &Ocr::rest);
+    m_app->follow(&DocumentViewport::useBegins, this, [this] {
+        m_inUse = m_app->view();
+        if (m_reading) {
+            rest();
+        }
+    });
 }
 
 void Ocr::start()
 {
     if (!m_thread.isRunning()) {
-        m_thread.start();
+        m_thread.start(QThread::LowPriority);
     }
 }
 
@@ -185,8 +105,19 @@ Ocr::~Ocr()
 
 void Ocr::quit()
 {
-    m_thread.quit();
-    m_thread.wait();
+    if (!m_reader) {
+        return;
+    }
+    m_reader->quit();
+    m_waiting.clear();
+    m_run = {};
+    if (m_thread.isRunning()) {
+        m_thread.quit();
+        m_thread.wait();  // it is deleted there
+    } else {
+        delete m_reader;
+    }
+    m_reader = nullptr;
 }
 
 Document* Ocr::notebook() const
@@ -196,6 +127,9 @@ Document* Ocr::notebook() const
 
 Document* Ocr::notebookBySession(const QString& id) const
 {
+    if (Document* inUse = notebook(); inUse && inUse->sessionId() == id) {
+        return inUse;  // nearly always
+    }
     for (int i = 0; i < m_notebooks->documentCount(); ++i) {
         Document* notebook = m_notebooks->documentAt(i);
         if (notebook && notebook->sessionId() == id) {
@@ -203,6 +137,15 @@ Document* Ocr::notebookBySession(const QString& id) const
         }
     }
     return nullptr;
+}
+
+void Ocr::rest()
+{
+    const bool resting = m_reading && m_inUse && m_inUse->isInUse();
+    if (m_reader) {
+        m_reader->rest(resting);
+    }
+    resting ? m_isPenUp.start() : m_isPenUp.stop();
 }
 
 // ===== Languages =====
@@ -231,7 +174,7 @@ QString Ocr::anyLanguageHint() const
 void Ocr::useLanguageOf(const Document* notebook)
 {
     const QString language = notebook ? notebook->resolveOcrLanguage() : Settings::get(Option::ocrLanguage);
-    inWorker([worker = m_worker, language] { worker->setLanguage(language); });
+    inReader([reader = m_reader, language] { reader->setLanguage(language); });
 }
 
 void Ocr::setLanguage(Document* notebook, const QString& language)
@@ -240,30 +183,25 @@ void Ocr::setLanguage(Document* notebook, const QString& language)
         notebook->ocrLanguage = language;
         notebook->markModified();
     }
-    useLanguageOf(notebook);
 }
 
 // ===== The notebook in use =====
 
 void Ocr::showNotebook()
 {
-    if (!m_app->view()) {
-        return;
+    if (m_app->view()) {
+        settingsChanged(notebook());
     }
-    settingsChanged(notebook());
-    useLanguageOf(notebook());
 }
 
 void Ocr::settingsChanged(Document* changedNotebook)
 {
-    if (!changedNotebook || changedNotebook != notebook()) {
-        return;  // it is shown right when it is in use again
+    if (changedNotebook && changedNotebook == notebook()) {
+        if (m_available) {
+            m_readSoon.start();
+        }
+        emit changed();
     }
-    if (!isAutomatic()) {
-        m_readSoon.stop();
-    }
-    showOnLoadedPages();
-    emit changed();
 }
 
 void Ocr::setAutomatic(bool automatic)
@@ -276,99 +214,30 @@ void Ocr::setAutomatic(bool automatic)
     }
 }
 
-void Ocr::setTextShown(bool shown, const QString& session)
-{
-    Document* doc = session.isEmpty() ? notebook() : notebookBySession(session);
-    if (doc && doc->ocrTextVisible() != shown) {
-        doc->setOcrTextVisible(shown);
-        doc->markModified();
-        settingsChanged(doc);
-    }
-}
+// ===== What is to be read =====
 
-void Ocr::setUnsureMarked(bool marked)
+void Ocr::add(const Work& work)
 {
-    Document* doc = notebook();
-    if (doc && doc->ocrShowConfidence() != marked) {
-        doc->setOcrShowConfidence(marked);  // not kept in the notebook
-        settingsChanged(doc);
-    }
-}
-
-void Ocr::setSnapped(bool snapped)
-{
-    Document* doc = notebook();
-    if (doc && doc->ocrSnapToBackground != snapped) {
-        doc->ocrSnapToBackground = snapped;
-        doc->markModified();
-        settingsChanged(doc);
-    }
-}
-
-void Ocr::lookChanged()
-{
-    showOnLoadedPages();
-}
-
-void Ocr::showOnLoadedPages()
-{
-    Document* doc = notebook();
-    if (!doc) {
+    if (work.page.isEmpty() && work.tiles.isEmpty()) {
         return;
     }
-    const bool shown = isTextShown();
-    const bool marked = isUnsureMarked();
-    forLoadedPages(doc, [&](Page* page, const QString&) {
-        const OcrSnapParams snap = snapOf(doc, page);
-        const QColor background = TextBoxObject::defaultBackgroundColor(doc->isInkForDark(*page));
-        forRecognizedText(page, [&](OcrTextObject* text) {
-            text->visible = shown;
-            text->showConfidence = marked;
-            text->backgroundColor = background;
-            applySnap(text, snap);
-        });
-    });
-    m_app->view()->update();
-}
-
-void Ocr::lockAll()
-{
-    Document* doc = notebook();
-    if (!doc) {
-        return;
-    }
-    QVector<QString> locked;
-    const auto lock = [&locked](OcrTextObject* text) {
-        if (!text->ocrLocked) {
-            text->ocrLocked = true;
-            locked.append(text->id);
+    for (Work& other : m_waiting) {
+        if (other.notebook == work.notebook && other.page == work.page && other.why == work.why) {
+            for (const Document::TileCoord& tile : work.tiles) {
+                if (!other.tiles.contains(tile)) {
+                    other.tiles.append(tile);
+                }
+            }
+            return;
         }
-    };
-    if (doc->isEdgeless()) {
-        forLoadedPages(doc, [&](Page* page, const QString&) { forRecognizedText(page, lock); });
-    } else if (const Page* page = doc->page(m_app->page())) {
-        forRecognizedText(page, lock);
     }
-    if (!locked.isEmpty()) {
-        m_app->view()->pushOcrLockUndo(locked, true);
-        m_app->view()->update();
-    }
+    // What the user waits for comes first
+    const auto place = work.why == Work::Asked
+        ? std::find_if(m_waiting.begin(), m_waiting.end(), [](const Work& other) { return other.why != Work::Asked; })
+        : m_waiting.end();
+    m_waiting.insert(place, work);
+    goOn();
 }
-
-void Ocr::toggleLock()
-{
-    DocumentViewport* view = m_app->view();
-    if (!view || view->selectedObjects().size() != 1) {
-        return;
-    }
-    if (auto* text = dynamic_cast<OcrTextObject*>(view->selectedObjects().first())) {
-        text->ocrLocked = !text->ocrLocked;
-        view->pushOcrLockUndo({text->id}, text->ocrLocked);
-        view->update();
-    }
-}
-
-// ===== Reading =====
 
 void Ocr::readPage()
 {
@@ -376,77 +245,101 @@ void Ocr::readPage()
     if (!doc) {
         return;
     }
-    useLanguageOf(doc);
     emit told(QCoreApplication::translate("MainWindow", "Scanning..."), 0);
-
-    const auto read = [this, doc](const Page* page, const QString& name) {
-        if (m_asked.isEmpty()) {
-            m_page = {};
-        }
-        m_asked.insert(idOf(doc, name));
-        inWorker([worker = m_worker, id = idOf(doc, name), strokes = strokesOf(page),
-                  without = page->suppressedStrokeIds, snap = snapOf(doc, page)] {
-            worker->processPage(id, strokes, without, snap);
-        });
-    };
+    m_page = {};
+    Work work;
+    work.why = Work::Asked;
+    work.notebook = doc->sessionId();
     if (doc->isEdgeless()) {
-        forLoadedPages(doc, [&](Page* page, const QString& name) {
-            if (!strokesOf(page).isEmpty()) {
-                read(page, name);
+        work.tiles = m_app->view()->visibleTiles();
+        const auto changed = m_app->view()->session()->takeTilesToRead();
+        for (const Document::TileCoord& tile : changed) {
+            if (!work.tiles.contains(tile)) {
+                work.tiles.append(tile);
             }
-        });
+        }
+        if (work.tiles.isEmpty()) {
+            emit reported(m_page);
+        }
+        add(work);
         return;
     }
     QVector<int> pages = m_app->view()->visiblePages();
     if (pages.isEmpty()) {
         pages.append(m_app->page());
     }
-    for (int i : std::as_const(pages)) {
-        if (const Page* page = doc->page(i)) {
-            read(page, page->uuid);
-        }
+    for (const int i : std::as_const(pages)) {
+        work.page = doc->pageUuidAt(i);
+        add(work);
     }
 }
 
 void Ocr::readChanged()
 {
     Document* doc = notebook();
-    if (!doc) {
+    if (!doc || !m_available) {
         return;
     }
-    useLanguageOf(doc);
-
-    bool any = false;
-    const auto read = [&](const Page* page, const QString& name) {
-        const QVector<VectorStroke> strokes = strokesOf(page);
-        if (strokes.isEmpty() && page->ocrTextBlocks.isEmpty()) {
-            return;
-        }
-        // Without strokes as well, if all of them were erased: that clears the text
-        if (!std::exchange(any, true)) {
-            emit told(QCoreApplication::translate("MainWindow", "Auto-scanning..."), 0);
-        }
-        inWorker([worker = m_worker, id = idOf(doc, name), strokes,
-                  without = page->suppressedStrokeIds, snap = snapOf(doc, page)] {
-            worker->processPageIncremental(id, strokes, without, snap);
-        });
+    if (m_app->view()->isInUse()) {
+        m_readSoon.start();
+        return;
+    }
+    Work work;
+    work.notebook = doc->sessionId();
+    // Who takes up the highlighter wants to select words
+    const bool automatic = isAutomatic() || m_app->tool() == ToolType::Highlighter;
+    // Otherwise only what was read before, by less than there is now
+    const auto wanted = [automatic](const Page* page) {
+        return page && (automatic ? page->inkText.isOutdated(*page)
+                                  : page->inkText.generation() < InkText::kGeneration && !page->inkText.lines.isEmpty());
     };
     if (doc->isEdgeless()) {
-        for (const auto& tile : m_app->view()->session()->takeOcrDirtyTiles()) {
-            if (const Page* page = doc->getTile(tile.first, tile.second)) {
-                read(page, tileName(tile));
+        if (automatic) {
+            work.tiles = m_app->view()->session()->takeTilesToRead();
+        }
+        const auto seen = m_app->view()->visibleTiles();
+        for (const Document::TileCoord& tile : seen) {
+            if (!work.tiles.contains(tile) && (wanted(doc->getTile(tile.first, tile.second)) || (automatic && doc->isInkOutdated(tile)))) {
+                work.tiles.append(tile);
             }
         }
+        add(work);
         return;
     }
-    auto pages = m_app->view()->session()->takeOcrDirtyPages();
-    if (pages.empty()) {
-        pages.insert(m_app->page());
+    QStringList pages;
+    if (automatic) {
+        pages = m_app->view()->session()->takePagesToRead();
     }
-    for (int i : pages) {
-        if (const Page* page = doc->page(i)) {
-            read(page, page->uuid);
+    const auto seen = m_app->view()->visiblePages();
+    for (const int i : seen) {
+        const QString uuid = doc->pageUuidAt(i);
+        if (!pages.contains(uuid) && doc->isPageLoaded(i) && wanted(doc->page(i))) {
+            pages.append(uuid);
         }
+    }
+    for (const QString& page : std::as_const(pages)) {
+        work.page = page;
+        add(work);
+    }
+}
+
+void Ocr::readCorrected()
+{
+    Document* doc = notebook();
+    if (!doc || !m_available) {
+        return;
+    }
+    Work work;
+    work.notebook = doc->sessionId();
+    if (doc->isEdgeless()) {
+        work.tiles = m_app->view()->session()->takeTilesToRead();
+        add(work);
+        return;
+    }
+    const QStringList pages = m_app->view()->session()->takePagesToRead();
+    for (const QString& page : pages) {
+        work.page = page;
+        add(work);
     }
 }
 
@@ -456,15 +349,12 @@ void Ocr::readAll()
     if (!doc) {
         return;
     }
-    useLanguageOf(doc);
     emit told(QCoreApplication::translate("MainWindow", "Scanning all pages..."), 0);
-
-    // If there is a run already, this one goes on after the pages the engine has
-    const bool waiting = m_run.waiting;
     m_run = {};
+    m_run.on = true;
     m_run.notebook = doc->sessionId();
-    m_run.waiting = waiting;
-    m_run.waitingForOther = waiting;
+    m_run.report.what = Report::All;
+    m_run.report.notebook = m_run.notebook;
     if (doc->isEdgeless()) {
         m_run.tiles = doc->allKnownTileCoords();
     } else {
@@ -473,11 +363,8 @@ void Ocr::readAll()
             m_run.pages.append(doc->pageUuidAt(i));
         }
     }
-    m_run.all = int(m_run.pages.size() + m_run.tiles.size());
-    if (!waiting) {
-        readNextPages();
-    }
     emit progressChanged();
+    goOn();
 }
 
 void Ocr::stopReading()
@@ -489,204 +376,211 @@ void Ocr::stopReading()
 
 qreal Ocr::progress() const
 {
-    const qsizetype left = m_run.pages.size() - m_run.next + m_run.tiles.size();
-    return m_run.waiting && m_run.all > 0 ? 1.0 - qreal(left) / m_run.all : -1;
+    return m_run.on ? (m_run.all() > 0 ? qreal(m_run.next) / m_run.all() : 1.0) : -1;
 }
 
-void Ocr::readNextPages()
+bool Ocr::nextOfAll(Work& work)
 {
-    // However many pages there are, only these are in memory at a time
-    constexpr int kTogether = 8;
-
     Document* doc = notebookBySession(m_run.notebook);
-    QVector<QString> ids;
-    QVector<QVector<VectorStroke>> strokes;
-    QVector<QSet<QString>> without;
-    QVector<OcrSnapParams> snaps;
-    const auto add = [&](const QString& name, const Page* page) {
-        ids.append(idOf(doc, name));
-        strokes.append(strokesOf(page));
-        without.append(page->suppressedStrokeIds);
-        snaps.append(snapOf(doc, page));
-    };
-
-    while (doc && ids.size() < kTogether && !m_run.tiles.isEmpty()) {
-        const Document::TileCoord tile = m_run.tiles.takeLast();
-        const bool wasLoaded = doc->isTileLoaded(tile);
-        const Page* page = doc->getTile(tile.first, tile.second);
-        if (page && !strokesOf(page).isEmpty()) {
-            add(tileName(tile), page);
+    while (m_run.on && doc && m_run.next < m_run.all()) {
+        const int i = m_run.next++;
+        work.why = Work::All;
+        work.notebook = m_run.notebook;
+        if (!m_run.tiles.isEmpty()) {
+            work.tiles = {m_run.tiles.at(i)};
+            return true;
         }
-        if (!wasLoaded && doc->isLazyLoadEnabled()) {
-            doc->evictTile(tile);
-        }
-    }
-    while (doc && ids.size() < kTogether && m_run.next < m_run.pages.size()) {
-        const QString uuid = m_run.pages.at(m_run.next++);
-        const int index = doc->pageIndexByUuid(uuid);
+        const int index = doc->pageIndexByUuid(m_run.pages.at(i));
         if (index < 0) {
             continue;  // deleted meanwhile
         }
-        const bool wasLoaded = doc->isPageLoaded(index);
-        if (!wasLoaded && !doc->pageNeedsFile(index)) {
-            ++m_run.read;  // a PDF page with nothing on it
+        if (!doc->isPageLoaded(index) && !doc->pageNeedsFile(index)) {
+            ++m_run.report.read;  // a PDF page with nothing on it
             continue;
         }
-        if (const Page* page = doc->page(index)) {
-            add(uuid, page);
-        }
-        if (!wasLoaded && doc->isLazyLoadEnabled()) {
-            doc->evictPage(index);
-        }
+        work.page = m_run.pages.at(i);
+        return true;
     }
-
-    m_run.waiting = !ids.isEmpty();
-    if (m_run.waiting) {
-        inWorker([worker = m_worker, ids, strokes, without, snaps] {
-            worker->processBatch(ids, strokes, without, snaps);
-        });
+    if (m_run.on) {
+        const Report report = m_run.report;
+        m_run = {};
         emit progressChanged();
-        return;
+        emit reported(report);
+        QString message = QCoreApplication::translate("MainWindow", "OCR complete: %1 pages scanned, %2 with text")
+                              .arg(report.read).arg(report.withText);
+        if (report.failed > 0) {
+            message = QCoreApplication::translate("MainWindow", "%1 pages could not be read: %2").arg(report.failed).arg(report.failure)
+                      + QLatin1Char(' ') + message;
+        }
+        emit told(message, 15000);
     }
-    emit progressChanged();
-    emit reported({Report::All, 0, m_run.read, m_run.withText, m_run.failed,
-                   m_run.withText > 0 && doc && !doc->ocrTextVisible(), m_run.failure, m_run.notebook});
-    QString message = QCoreApplication::translate("MainWindow", "OCR complete: %1 pages scanned, %2 with text")
-                          .arg(m_run.read).arg(m_run.withText);
-    if (m_run.failed > 0) {
-        message = QCoreApplication::translate("MainWindow", "%1 pages could not be read: %2")
-                      .arg(m_run.failed).arg(m_run.failure)
-                  + QLatin1Char(' ') + message;
-    }
-    emit told(message, 15000);
+    return false;
 }
 
-// ===== What was read =====
+// ===== One after the other =====
 
-void Ocr::pageRead(const QString& id, const QVector<OcrTextBlock>& blocks)
+InkReader::Source Ocr::sourceOf(Document* doc, Document::TileCoord tile) const
 {
-    // Exactly the notebook it was read from, whatever is in use now. It may have
-    // been closed meanwhile.
-    const int separator = id.indexOf(QLatin1Char('|'));
-    Document* doc = separator > 0 ? notebookBySession(id.left(separator)) : nullptr;
-    if (!doc) {
-        askedIsDone(id);
-        return;
+    if (doc->isTileLoaded(tile)) {
+        const Page* page = doc->getTile(tile.first, tile.second);
+        return [container = InkPieces::Container::of(*page)] { return container; };
     }
-    const QString name = id.mid(separator + 1);
+    if (!doc->tileExistsOnDisk(tile)) {
+        return {};
+    }
+    return [request = doc->tileRequest(tile), make = doc->tileMaker()] {
+        ContainerFile file = ContainerFile::read(request, false);
+        // Nothing but the ink, and what older versions noted about it
+        QJsonArray boxes;
+        const QJsonArray objects = file.json.value(QLatin1String("objects")).toArray();
+        std::copy_if(objects.cbegin(), objects.cend(), std::back_inserter(boxes), [](const QJsonValue& object) { return OldRecognizedText::isBox(object.toObject()); });
+        file.json[QLatin1String("objects")] = boxes;
+        const std::unique_ptr<Page> page = file.status == ContainerFile::Status::Ok ? make(std::move(file), request.bundlePath) : nullptr;
+        return page ? InkPieces::Container::of(*page) : InkPieces::Container();
+    };
+}
 
-    Page* page = nullptr;
-    int index = -1;
-    Document::TileCoord tile{0, 0};
-    bool wasLoaded = false;
-    if (doc->isEdgeless()) {
-        const QStringList parts = name.split(QLatin1Char(','));
-        if (parts.size() != 2) {
+bool Ocr::begin(const Work& work)
+{
+    Document* doc = notebookBySession(work.notebook);
+    if (!doc) {
+        return false;  // closed meanwhile
+    }
+    InkReader::Job job;
+    job.id = m_job + 1;
+    job.isCanvas = doc->isEdgeless();
+    if (job.isCanvas) {
+        job.changed = work.tiles;
+        for (const Document::TileCoord& tile : work.tiles) {
+            if (InkReader::Source source = sourceOf(doc, tile)) {
+                job.containers.emplace(tile, std::move(source));
+            }
+        }
+    } else {
+        const int index = doc->pageIndexByUuid(work.page);
+        job.page = work.page;
+        if (index < 0) {
+            return false;
+        }
+        if (doc->isPageLoaded(index)) {
+            job.containers.emplace(InkText::Tile(0, 0), [container = InkPieces::Container::of(*doc->page(index))] { return container; });
+        } else if (doc->pageNeedsFile(index)) {
+            job.containers.emplace(InkText::Tile(0, 0), [request = doc->pageRequest(index)] {
+                ContainerFile file = ContainerFile::read(request, false);
+                const QJsonObject sidecar = file.ocr;
+                const std::unique_ptr<Page> page = file.status == ContainerFile::Status::Ok
+                    ? Page::fromJson(file.json, std::move(file.layers)) : nullptr;
+                if (!page) {
+                    return InkPieces::Container();
+                }
+                OldRecognizedText::readSidecar(*page, sidecar, false);
+                return InkPieces::Container::of(*page);
+            });
+        } else {
+            return false;
+        }
+    }
+    useLanguageOf(doc);
+    m_work = work;
+    ++m_job;
+    m_reading = true;
+    rest();
+    inReader([reader = m_reader, job] { reader->start(job); });
+    return true;
+}
+
+void Ocr::goOn()
+{
+    while (m_started && !m_reading) {
+        Work work;
+        if (!m_waiting.isEmpty()) {
+            work = m_waiting.takeFirst();
+        } else if (!nextOfAll(work)) {
             return;
         }
-        tile = {parts[0].toInt(), parts[1].toInt()};
-        wasLoaded = doc->isTileLoaded(tile);
-        page = doc->getTile(tile.first, tile.second);
-    } else {
-        index = doc->pageIndexByUuid(name);
-        wasLoaded = doc->isPageLoaded(index);
-        page = doc->page(index);
+        if (!begin(work) && work.why == Work::Asked && std::none_of(m_waiting.cbegin(), m_waiting.cend(), [](const Work& w) { return w.why == Work::Asked; })) {
+            emit reported(m_page);
+        }
     }
-    if (!page) {
-        askedIsDone(id);
+}
+
+void Ocr::isRead(const InkReader::Result& result)
+{
+    if (!m_reading || result.id != m_job) {
         return;
     }
+    m_reading = false;
+    rest();
+    const Work work = std::exchange(m_work, {});
+    Document* doc = notebookBySession(work.notebook);
+    if (doc && result.failure.isEmpty()) {
+        store(doc, result);
+    }
 
-    // Blocks the user has deleted or converted since the engine got the page
-    // must not come back.
-    QVector<OcrTextBlock> accepted;
-    int words = 0;
-    for (const OcrTextBlock& block : blocks) {
-        if (!isOcrBlockDismissed(block, page->suppressedStrokeIds, page->dismissedOcrBlockKeys)) {
-            accepted.append(block);
-            words += int(block.text.split(QChar::Space, Qt::SkipEmptyParts).size());
+    if (work.why == Work::All && m_run.on && work.notebook == m_run.notebook) {
+        if (result.failure.isEmpty()) {
+            ++m_run.report.read;
+            m_run.report.withText += result.words > 0;
+        } else {
+            ++m_run.report.failed;
+            m_run.report.failure = result.failure;
         }
+        emit progressChanged();
+    } else if (work.why == Work::Asked) {
+        m_page.words += result.words;
+        if (!result.failure.isEmpty()) {
+            ++m_page.failed;
+            m_page.failure = result.failure;
+        }
+        if (std::none_of(m_waiting.cbegin(), m_waiting.cend(), [](const Work& w) { return w.why == Work::Asked; })) {
+            emit told(m_page.words > 0 ? QCoreApplication::translate("MainWindow", "Done: %1 words").arg(m_page.words)
+                                       : QCoreApplication::translate("MainWindow", "No text was recognized"), 10000);
+            emit reported(m_page);
+        }
+    } else if (!result.failure.isEmpty()) {
+        Report report;
+        report.what = Report::Failed;
+        report.failed = 1;
+        report.failure = result.failure;
+        emit reported(report);
     }
-    page->ocrTextBlocks = accepted;
-    page->ocrDirty = false;
-    setBlocks(doc, page, accepted);
-    DocumentSession::of(doc)->noteRecognizedText(index);
+    if (!result.failure.isEmpty() && doc && doc == notebook()) {
+        emit told(QCoreApplication::translate("MainWindow", "OCR error: %1").arg(result.failure), 8000);
+    }
+    goOn();
+}
 
-    if (doc->isEdgeless()) {
-        doc->saveTileOcr(tile);
-    } else {
-        doc->savePageOcr(name, page);
-    }
-    if (!wasLoaded && doc->isLazyLoadEnabled()) {
+void Ocr::store(Document* doc, const InkReader::Result& result)
+{
+    const auto session = DocumentSession::of(doc);
+    for (const InkReader::Read& read : result.read) {
         if (doc->isEdgeless()) {
-            doc->evictTile(tile);
-        } else {
-            doc->evictPage(index);
-        }
-    }
-
-    // Search finds it either way; on the page nothing changes while the text is hidden
-    QString message = words > 0 ? QCoreApplication::translate("MainWindow", "Done: %1 words").arg(words)
-                                : QCoreApplication::translate("MainWindow", "No text was recognized");
-    if (words > 0 && !doc->ocrTextVisible()) {
-        message += QStringLiteral(". ")
-                   + QCoreApplication::translate("MainWindow", "Search finds them, \"Show Recognized Text\" shows them.");
-    }
-    emit told(message, 10000);
-    if (m_asked.contains(id)) {
-        m_page.words += words;
-        m_page.hidden = words > 0 ? !doc->ocrTextVisible() : m_page.hidden;
-    }
-    askedIsDone(id);
-    if (isTextShown()) {
-        m_app->view()->update();
-    }
-}
-
-/// All pages in view are told of at once.
-void Ocr::askedIsDone(const QString& id)
-{
-    if (m_asked.remove(id) && m_asked.isEmpty()) {
-        emit reported(m_page);
-    }
-}
-
-/// Makes the objects that show the text. Locked ones stay, and keep their strokes.
-void Ocr::setBlocks(Document* notebook, Page* page, const QVector<OcrTextBlock>& blocks)
-{
-    QSet<QString> taken;
-    QVector<QString> old;
-    forRecognizedText(page, [&](const OcrTextObject* text) {
-        if (text->ocrLocked) {
-            for (const QString& stroke : text->sourceStrokeIds) {
-                taken.insert(stroke);
+            // Another one may have been drawn on or unloaded meanwhile. It will be read again then
+            if (doc->isTileLoaded(read.tile) || read.savePage) {
+                if (Page* tile = doc->getTile(read.tile.first, read.tile.second)) {
+                    tile->inkText = read.text;
+                    doc->saveTileOcr(read.tile);
+                }
+            } else if (doc->tileExistsOnDisk(read.tile)) {
+                doc->saveTileOcr(read.tile, read.text);
             }
-        } else {
-            old.append(text->id);
-        }
-    });
-    // One of them may be selected right now
-    const auto session = DocumentSession::of(notebook);
-    for (const QString& id : std::as_const(old)) {
-        if (session) {
-            session->forgetObject(id);
-        }
-        page->removeObject(id);
-    }
-
-    const OcrSnapParams snap = snapOf(notebook, page);
-    for (const OcrTextBlock& block : blocks) {
-        if (block.dirty || block.text.isEmpty()
-            || std::any_of(block.sourceStrokeIds.begin(), block.sourceStrokeIds.end(),
-                           [&taken](const QString& stroke) { return taken.contains(stroke); })) {
             continue;
         }
-        const QColor color = OcrTextObject::dominantStrokeColor(page, block.sourceStrokeIds);
-        auto text = OcrTextObject::createFromBlock(block, color, notebook->isInkForDark(*page));
-        text->visible = notebook->ocrTextVisible();
-        text->showConfidence = m_scores && notebook->ocrShowConfidence();
-        text->layerAffinity = OcrTextObject::resolveLayerAffinity(page, block.sourceStrokeIds);
-        applySnap(text.get(), snap);
-        page->addObject(std::move(text));
+        const int index = doc->pageIndexByUuid(read.page);
+        if (index < 0) {
+            continue;
+        }
+        if (doc->isPageLoaded(index) || read.savePage) {
+            if (Page* page = doc->page(index)) {
+                page->inkText = read.text;
+                doc->savePageOcr(read.page, page);
+            }
+        } else {
+            doc->savePageOcr(read.page, read.text);
+        }
+        session->noteRecognizedText(index);
+    }
+    if (doc->isEdgeless() && !result.read.isEmpty()) {
+        session->noteRecognizedText(-1);
     }
 }
