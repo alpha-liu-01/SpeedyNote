@@ -181,12 +181,15 @@ struct WindowsInkOcrEngine::Impl {
     /// whole point - handing a recognizer a full page is what made CJK collapse
     /// into a single result.
     QVector<OcrEngine::Result> recognizeGroup(
-        const QVector<uint32_t>& groupIds,
+        QVector<uint32_t> groupIds,
         const std::unordered_map<uint32_t, winrt_ink::InkStroke>& strokeById)
     {
         QVector<OcrEngine::Result> results;
         if (groupIds.isEmpty())
             return results;
+        // In the order they were written. In any other, the Chinese recognizer takes
+        // parts of one character for another, or the whole line for a single one
+        std::sort(groupIds.begin(), groupIds.end());
 
         winrt_ink::InkStrokeContainer temp{nullptr};
         QHash<uint32_t, uint32_t> cloneToOriginal;
@@ -502,7 +505,7 @@ QVector<OcrEngine::Result> WindowsInkOcrEngine::analyzeWithRecognizer()
     // the lines are and recognize each one on its own.
     QVector<QVector<uint32_t>> groups;
 
-    if (liveIds.size() < 2 || groupRectsIntoBands(strokeRects).size() <= 1) {
+    if (m_oneLine || liveIds.size() < 2 || groupRectsIntoBands(strokeRects).size() <= 1) {
         // The caller already handed us a single line (OcrWorker's snap-group
         // mode does exactly this). Running the analyzer would only add a
         // round-trip and risk splitting a group the caller deliberately formed.

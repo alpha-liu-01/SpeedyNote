@@ -7,6 +7,8 @@
 #include <QDebug>
 #include <QLocale>
 
+#include <algorithm>
+
 // ML Kit Digital Ink tends to truncate when given too many strokes/points in
 // one call ("undergeneration"): the row gets cut off in the middle. Splitting
 // oversized sub-groups at their widest internal horizontal gap (which is
@@ -225,13 +227,13 @@ QVector<OcrEngine::Result> MlKitOcrEngine::analyze()
     if (m_strokes.isEmpty())
         return {};
 
-    const auto lineGroups = groupStrokesIntoLines(m_strokes);
+    const auto lineGroups = m_oneLine ? allStrokesAsLine(m_strokes) : groupStrokesIntoLines(m_strokes);
 
     QVector<Result> results;
     results.reserve(lineGroups.size());
 
     for (const auto& group : lineGroups) {
-        const auto subGroups = splitLineByHorizontalGaps(group, m_strokes);
+        const auto subGroups = m_oneLine ? QVector<StrokeLineGroup>{group} : splitLineByHorizontalGaps(group, m_strokes);
 
         for (const auto& sub : subGroups) {
             // Split any oversized sub-group before feeding it to the native
@@ -245,7 +247,11 @@ QVector<OcrEngine::Result> MlKitOcrEngine::analyze()
                 QVector<QString> sourceIds;
                 sourceIds.reserve(chunk.strokeIndices.size());
 
-                for (int idx : chunk.strokeIndices) {
+                // In the order they were written. Finding the lines sorts them by
+                // their place, and then ML Kit can't read Chinese
+                QVector<int> written = chunk.strokeIndices;
+                std::sort(written.begin(), written.end());
+                for (int idx : std::as_const(written)) {
                     subStrokes.append(m_strokes[idx]);
                     sourceIds.append(m_strokes[idx].id);
                 }

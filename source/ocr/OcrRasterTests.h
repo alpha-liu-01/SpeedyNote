@@ -12,6 +12,7 @@
 // Run with:  speedynote --test-ocr-raster   (debug, non-mobile builds only)
 // ============================================================================
 
+#include "OcrBench.h"
 #include "engines/RasterOcrEngine.h"
 #include "OcrStrokeRasterizer.h"
 #include "OcrTextBlock.h"
@@ -484,6 +485,40 @@ inline bool testResolveAutoLanguage()
     return ok;
 }
 
+// The pages that the bench reads (--bench-ocr): complete, and every stroke at home
+inline bool testBenchPages()
+{
+    qDebug() << "=== Test: Pages for the bench ===";
+#ifdef SPEEDYNOTE_SOURCE_DIR
+    const QDir folder(QString::fromUtf8(SPEEDYNOTE_SOURCE_DIR "/tests/ocr/pages"));
+    const QStringList files = folder.entryList({QStringLiteral("*.json")}, QDir::Files);
+    bool ok = files.size() == 6;
+    for (const QString& file : files) {
+        OcrBench::Page page;
+        if (!OcrBench::loadPage(folder.filePath(file), page)) {
+            qDebug() << "  FAIL: can't read" << file;
+            ok = false;
+            continue;
+        }
+        int atHome = 0;
+        for (const OcrBench::Line& line : std::as_const(page.lines)) {
+            atHome += int(line.strokes.size());
+            ok &= !line.strokes.isEmpty() && !line.text.isEmpty();
+        }
+        if (atHome != page.strokes.size()) {
+            qDebug() << "  FAIL:" << file << atHome << "of" << page.strokes.size() << "strokes are in a line";
+            ok = false;
+        }
+    }
+    ok &= OcrBench::distance(QStringLiteral("kitten"), QStringLiteral("sitting")) == 3;
+    ok &= OcrBench::plain(QStringLiteral("\\frac{1}{2} + X^2"), true) == QLatin1String("12+x2");
+    qDebug() << (ok ? "PASS" : "FAIL") << "- pages for the bench";
+    return ok;
+#else
+    return true;
+#endif
+}
+
 inline bool runAllTests()
 {
     qDebug() << "\n========================================";
@@ -500,6 +535,7 @@ inline bool runAllTests()
     allPass &= testFlattenBlockCharRects();
     allPass &= testFlattenCharRectsOverload();
     allPass &= testResolveAutoLanguage();
+    allPass &= testBenchPages();
 
     qDebug() << "\n========================================";
     qDebug() << (allPass ? "ALL TESTS PASSED!" : "SOME TESTS FAILED!");

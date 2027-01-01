@@ -215,13 +215,13 @@ QVector<OcrEngine::Result> RasterOcrEngine::analyze()
     // Internal default grouping mirrors MlKitOcrEngine::analyze(): adaptive
     // line detection then horizontal-gap splitting. The worker handles
     // OcrSnapParams-driven grid/band grouping upstream (QA Q2.3 Option B).
-    const auto lineGroups = groupStrokesIntoLines(m_strokes);
+    const auto lineGroups = m_oneLine ? allStrokesAsLine(m_strokes) : groupStrokesIntoLines(m_strokes);
 
     QVector<Result> results;
     QSet<quint64> liveSigs;
 
     for (const auto& line : lineGroups) {
-        const auto subGroups = splitLineByHorizontalGaps(line, m_strokes);
+        const auto subGroups = m_oneLine ? QVector<StrokeLineGroup>{line} : splitLineByHorizontalGaps(line, m_strokes);
 
         for (const auto& group : subGroups) {
             if (group.strokeIndices.isEmpty())

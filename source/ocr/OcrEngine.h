@@ -57,6 +57,8 @@ public:
     virtual void removeStrokes(const QVector<QString>& strokeIds) = 0;
     virtual void clearStrokes() = 0;
     virtual bool supportsIncrementalUpdates() const { return true; }
+    /// All strokes are one line of writing, the engine isn't to look for lines itself
+    void setOneLine(bool on) { m_oneLine = on; }
 
     struct Result {
         QString text;
@@ -94,6 +96,8 @@ protected:
     }
 
     void setFailure(const QString& message) { m_failure = message; }
+
+    bool m_oneLine = false;
 
 private:
     StatusCallback m_statusCallback;

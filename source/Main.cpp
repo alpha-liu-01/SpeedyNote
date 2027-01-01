@@ -114,6 +114,7 @@
 #include "viewport/ObjectLocatorTests.h"
 #include "ocr/OcrRasterTests.h"
 #include "ocr/OcrGoldenTests.h"
+#include "ocr/OcrBench.h"
 #ifdef SPEEDYNOTE_HAS_VISION_OCR
 #include "ocr/OcrVisionTests.h"
 #endif
@@ -873,6 +874,9 @@ int main(int argc, char* argv[])
             const bool accept = i + 1 < args.size() && args[i + 1] == QLatin1String("--accept");
             return InputPlayer::run(recordings, accept);
 #endif
+        } else if (arg == "--bench-ocr" && i + 1 < args.size()) {
+            const QString pages = args[++i];
+            return OcrBench::run(pages, i + 1 < args.size() ? args[i + 1] : QString());
         } else if (arg == "--test-ocr-raster") {
             testToRun = "ocr-raster";
         } else if (arg == "--test-ocr-golden") {

@@ -21,6 +21,17 @@ struct StrokeLineGroup {
     QRectF boundingRect;         ///< Union of all stroke bounding boxes in this line
 };
 
+/// For strokes that are known to be one line
+inline QVector<StrokeLineGroup> allStrokesAsLine(const QVector<VectorStroke>& strokes)
+{
+    StrokeLineGroup line;
+    for (int i = 0; i < strokes.size(); ++i) {
+        line.strokeIndices.append(i);
+        line.boundingRect = line.boundingRect.united(strokes[i].boundingBox);
+    }
+    return {line};
+}
+
 /**
  * @brief Group strokes into horizontal text lines using Y-midpoint gap detection.
  *
