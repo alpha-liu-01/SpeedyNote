@@ -3928,8 +3928,7 @@ private:
         Q::pump(400);
         shot(stage, "handwriting");
         check(sheet(stage) == QLatin1String("handwriting"), "a sheet for the handwriting");
-        const auto languages = part<NotebookOptions>(stage).languages(true);
-        check(languages.size() >= 2 && languages.first().toList().first().toString().isEmpty(), "as in the app, or another one");
+        check(part<Ocr>(stage).isAvailable() && part<Ocr>(stage).languages().isEmpty(), "it reads without a language to choose");
     }
 
     /// A page with lines of handwriting that were read: each word is a wave of ink
@@ -3992,8 +3991,13 @@ private:
         Q::pump(200);
     }
 
+    struct NoReader {
+        NoReader() { qputenv("SPEEDYNOTE_OCR", "none"); }
+        ~NoReader() { qunsetenv("SPEEDYNOTE_OCR"); }
+    };
     static void inkWords()
     {
+        NoReader noReader;  // it would read what these waves look like
         Stage stage;
         open(stage, makeWritten(QStringLiteral("Written"), {{QStringLiteral("The"), QStringLiteral("quick"), QStringLiteral("brawn"), QStringLiteral("fox")},
                                                           {QStringLiteral("jumps"), QStringLiteral("over"), QStringLiteral("the"), QStringLiteral("dog")}}, 0.06));
@@ -4105,6 +4109,7 @@ private:
 
     static void inkWordsPhone()
     {
+        NoReader noReader;  // it would read what these waves look like
         Stage stage({400, 800});
         open(stage, makeWritten(QStringLiteral("Small"), {{QStringLiteral("Small"), QStringLiteral("windo")}, {QStringLiteral("next"), QStringLiteral("line")}}));
         part<QuickTools>(stage).pick(QStringLiteral("highlighter"));

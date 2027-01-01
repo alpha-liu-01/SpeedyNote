@@ -109,7 +109,7 @@ largest Android wins, and they are planned elsewhere. On top of those:
 | A8 | ✅ **Haptics and keep-awake.** Light haptics on tool switch and on snap or long-press menus. `FLAG_KEEP_SCREEN_ON` while a document is open and the pen has been used recently (as a setting). **Done in beta1:** for a long press, and shapes when they come; the screen stays on until 5 minutes after the last touch, a setting. | Small native touches | S |
 | A9 | **Files and storage.** Add a library-location folder picker (`ACTION_OPEN_DOCUMENT_TREE` with persisted URI permissions), a `.snbx` share target and "Open with", and correct MIME handling instead of `application/octet-stream` plus `pathPattern`. | Android users live in SAF and cloud folders; this is a prerequisite for folder sync ([S3a](06_SYNC.md)) | M |
 | A10 | ✅ **Large screens, DeX and freeform windows.** Test split-screen, freeform resize, Samsung DeX, keyboard and mouse. The `configChanges` list already avoids activity restarts; make sure `FormFactor` reacts live. **Done in beta1:** free windows, split screen, another density while running (DeX, "display size"). | Tablets and Chromebook-like use | S–M |
-| A11 | **Android without Google Play Services.** Ship the built-in ONNX OCR engine ([O5](05_OCR.md)) for Huawei, Chinese-market devices and F-Droid users, where ML Kit OCR is currently simply disabled. | Covers a likely sizeable part of the arm32 and budget audience | M |
+| A11 | **Android without Google Play Services.** Done: the app's own engine ([05_OCR.md](05_OCR.md)) replaces ML Kit everywhere, so also for Huawei, Chinese-market devices and F-Droid users. | Covers a likely sizeable part of the arm32 and budget audience | M |
 
 **Distribution** (not code, but it multiplies the effect of all of the above): an
 F-Droid or IzzyOnDroid listing, and optionally Play Store. In-app update notices for
@@ -175,7 +175,7 @@ scheduled job is something no App Store app can do. The audience is small (45 do
 - **HarmonyOS**:
   - Evaluate the **official Qt 6.12 LTS HarmonyOS support** as a replacement for the
     private port.
-  - Write the missing OCR engine.
+  - Try the app's own OCR engine there; it needs nothing from the system.
   - Use atomic file writes.
   - Keep it at "alpha" until the usage numbers justify more.
 

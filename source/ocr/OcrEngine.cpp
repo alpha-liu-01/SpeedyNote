@@ -1,19 +1,13 @@
 #include "OcrEngine.h"
 
+#include "engines/LineOcrEngine.h"
+
 #ifdef SPEEDYNOTE_HAS_WINDOWS_INK
 #include "engines/WindowsInkOcrEngine.h"
 #endif
 
-#ifdef SPEEDYNOTE_HAS_MLKIT_INK
-#include "engines/MlKitOcrEngine.h"
-#endif
-
 #ifdef SPEEDYNOTE_HAS_VISION_OCR
 #include "engines/VisionOcrEngine.h"
-#endif
-
-#ifdef SPEEDYNOTE_HAS_PADDLE_OCR
-#include "engines/PaddleOcrEngine.h"
 #endif
 
 #ifdef SPEEDYNOTE_BENCH
@@ -27,6 +21,13 @@ std::unique_ptr<OcrEngine> OcrEngine::createBest()
         return std::make_unique<BenchReader>();
     }
 #endif
+    const QByteArray wanted = qgetenv("SPEEDYNOTE_OCR");
+    if (wanted == "none") {
+        return nullptr;
+    }
+    if (wanted != "system") {
+        return std::make_unique<LineOcrEngine>();
+    }
 #ifdef SPEEDYNOTE_HAS_WINDOWS_INK
     {
         auto engine = std::make_unique<WindowsInkOcrEngine>();
@@ -34,23 +35,9 @@ std::unique_ptr<OcrEngine> OcrEngine::createBest()
             return engine;
     }
 #endif
-#ifdef SPEEDYNOTE_HAS_MLKIT_INK
-    {
-        auto engine = std::make_unique<MlKitOcrEngine>();
-        if (engine->isAvailable())
-            return engine;
-    }
-#endif
 #ifdef SPEEDYNOTE_HAS_VISION_OCR
     {
         auto engine = std::make_unique<VisionOcrEngine>();
-        if (engine->isAvailable())
-            return engine;
-    }
-#endif
-#ifdef SPEEDYNOTE_HAS_PADDLE_OCR
-    {
-        auto engine = std::make_unique<PaddleOcrEngine>();
         if (engine->isAvailable())
             return engine;
     }

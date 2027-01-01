@@ -79,7 +79,7 @@ struct InkText {
     bool isWide = false;    ///< It goes on for so long that it was cut, see InkReader
 
     /// What this version has. Whatever was read by less is read again when it is seen.
-    static constexpr int kGeneration = 1;
+    static constexpr int kGeneration = 2;  // 2: LineOcrEngine
     int generation() const { return engine.section(QLatin1Char(' '), 0, 0).toInt(); }
     /// The same for the same strokes that are shown, in this order, with what was typed for them
     static QString inkOf(const Page& page);

@@ -56,6 +56,7 @@ out/
 build/
 build-debug/
 build-cross/
+# from before 2.0, no longer used; may still lie around
 linux/ocr-models/
 linux/onnxruntime-build/
 dllpack/

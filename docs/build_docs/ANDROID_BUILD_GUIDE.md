@@ -14,7 +14,7 @@ This guide provides step-by-step instructions for building SpeedyNote for Androi
 
 - **Target:** Android arm64-v8a (64-bit ARM)
 - **PDF Backend:** MuPDF (cross-compiled)
-- **OCR Backend:** Google ML Kit Digital Ink Recognition (downloaded via Gradle)
+- **OCR Backend:** our own (ncnn and a small model, part of the source)
 - **UI Framework:** Qt 6.12.1 for Android
 - **Minimum API:** 26 (Android 8.0)
 - **Target API:** 36 (Android 16)
@@ -137,12 +137,12 @@ Still inside the Docker container:
 
 This script:
 1. Configures CMake with Qt Android toolchain
-2. Compiles all C++ source files (including the ML Kit JNI bridge)
+2. Compiles all C++ source files
 3. Links with MuPDF and Qt libraries
-4. Runs `androiddeployqt` to create the APK (Gradle downloads ML Kit dependencies automatically)
+4. Runs `androiddeployqt` to create the APK
 5. Signs the APK with a debug key
 
-**Note:** The first build requires internet access inside the Docker container, as Gradle downloads the ML Kit Digital Ink Recognition library and its transitive dependencies from Google's Maven repository. Subsequent builds use the Gradle cache.
+**Note:** The first build requires internet access inside the Docker container, for Gradle and the Android Gradle plugin. Subsequent builds use the Gradle cache.
 
 #### 3.2 Build output
 
@@ -288,14 +288,13 @@ SpeedyNote/
 │   ├── build-speedynote.sh     # Build full APK
 │   ├── app-resources/          # Android app resources
 │   │   ├── AndroidManifest.xml # App manifest
-│   │   ├── build.gradle        # Gradle build (includes ML Kit dependency)
+│   │   ├── build.gradle        # Gradle build
 │   │   ├── res/
 │   │   │   └── xml/
 │   │   │       └── file_paths.xml  # FileProvider paths
 │   │   └── src/org/speedynote/app/  # Java source files
 │   │       ├── SpeedyNoteActivity.java     # Custom Activity
 │   │       ├── PdfFileHelper.java          # PDF picker with SAF handling
-│   │       ├── MlKitDigitalInkHelper.java  # ML Kit OCR bridge (JNI)
 │   │       ├── NotificationHelper.java     # Notification support
 │   │       ├── ShareHelper.java            # Share sheet support
 │   │       └── ImportHelper.java           # File import support
@@ -311,10 +310,9 @@ SpeedyNote/
 │   │   ├── PdfProviderFactory.cpp  # Platform selection
 │   │   ├── MuPdfProvider.cpp   # Android: MuPDF backend
 │   │   └── PopplerPdfProvider.cpp  # Desktop: Poppler backend
-│   └── ocr/engines/
-│       ├── MlKitOcrEngine.h         # ML Kit OCR engine (shared header)
-│       ├── MlKitOcrEngine.cpp       # ML Kit OCR engine (shared logic)
-│       └── MlKitOcrEngine_android.cpp  # Android JNI bridge
+│   └── ocr/                    # Reads handwriting (LineReader, LinePicture)
+├── thirdparty/ncnn/            # Runs the model
+├── resources/ocr/reader.bin    # The model
 └── CMakeLists.txt              # Build configuration
 ```
 
@@ -362,17 +360,9 @@ void setupLinuxSignalHandlers() { ... }
 #endif
 ```
 
-### OCR (ML Kit Digital Ink Recognition)
+### Reading handwriting
 
-SpeedyNote uses Google ML Kit Digital Ink Recognition for stroke-based handwriting OCR on Android. The dependency is declared in `android/app-resources/build.gradle`:
-
-```gradle
-implementation 'com.google.mlkit:digital-ink-recognition:19.0.0'
-```
-
-Gradle downloads the library automatically during the APK/AAB build. The C++ side communicates with ML Kit through JNI via `MlKitDigitalInkHelper.java`, which handles model downloading, stroke conversion, and recognition. CMake enables OCR on Android builds automatically (`SPEEDYNOTE_ENABLE_MLKIT_OCR=ON`).
-
-At runtime, ML Kit downloads language models on-demand (requires network access on first use per language). A Kotlin stdlib version resolution strategy in `build.gradle` prevents duplicate-class errors from transitive dependencies.
+Handwriting is read by the app itself: a small neural network (PP-OCRv6 small, `resources/ocr/reader.bin`, 10.7 MB) that runs in [ncnn](../../thirdparty/ncnn/README.md). Both are part of the source and end up inside the program. Nothing is downloaded, neither for the build nor by the app, and there is nothing to switch on.
 
 ### PDF File Picker (BUG-A003)
 

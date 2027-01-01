@@ -137,8 +137,7 @@ void RasterOcrEngine::setLanguage(const QString& recognizerName)
     // through would make a raster backend mis-recognize - e.g. Apple Vision
     // would receive recognitionLanguages = @["auto"]. Resolve them to a tag the
     // backend actually exposes, otherwise to an empty tag, which each backend
-    // treats as "use the engine default" (Vision omits recognitionLanguages;
-    // Paddle falls back to its default latin model).
+    // treats as "use the engine default" (Vision omits recognitionLanguages).
     QString resolved = recognizerName;
     if (resolved.isEmpty() || resolved.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0) {
         const QLocale sys = QLocale::system();
@@ -189,7 +188,7 @@ void RasterOcrEngine::removeStrokes(const QVector<QString>& strokeIds)
         int idx = it.value();
         m_strokeIndexById.erase(it);
 
-        // Swap-and-pop to keep the index map cheap (matches MlKitOcrEngine).
+        // Swap-and-pop to keep the index map cheap.
         if (idx < m_strokes.size() - 1) {
             m_strokes[idx] = m_strokes.last();
             m_strokeIndexById[m_strokes[idx].id] = idx;
@@ -212,8 +211,7 @@ QVector<OcrEngine::Result> RasterOcrEngine::analyze()
         return {};
     }
 
-    // Internal default grouping mirrors MlKitOcrEngine::analyze(): adaptive
-    // line detection then horizontal-gap splitting. The worker handles
+    // Adaptive line detection then horizontal-gap splitting. The worker handles
     // OcrSnapParams-driven grid/band grouping upstream (QA Q2.3 Option B).
     const auto lineGroups = m_oneLine ? allStrokesAsLine(m_strokes) : groupStrokesIntoLines(m_strokes);
 

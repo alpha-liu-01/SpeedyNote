@@ -19,7 +19,8 @@ option(ENABLE_DEBUG_OUTPUT "Enable verbose debug output (qDebug prints)" OFF)
 option(ENABLE_SANITIZERS "Enable AddressSanitizer + LeakSanitizer for memory debugging" OFF)
 option(ENABLE_BENCHMARK "Build the scripted canvas benchmark (--bench-pdf); Qt 6 desktop only" OFF)
 option(ENABLE_INPUT_RECORDER "Record touch and pen gestures (--record-input; on Android and iOS the app is only that)" OFF)
-# Windows Ink OCR defaults to ON for 64-bit Qt6 Windows builds and can be turned
+# The engines of Windows and macOS are only there to compare ours with (SPEEDYNOTE_OCR=system).
+# Windows Ink defaults to ON for 64-bit Qt6 Windows builds and can be turned
 # off with -DSPEEDYNOTE_ENABLE_WINDOWS_INK_OCR=OFF (e.g. on toolchains where
 # cppwinrt does not build). USE_QT5 is declared further down, but a -DUSE_QT5=ON
 # given on the command line is already in the cache at this point.
@@ -29,9 +30,7 @@ else()
     set(_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT OFF)
 endif()
 option(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR "Enable Windows Ink handwriting recognition (requires Windows 10 1703+, 64-bit Qt6)" ${_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT})
-option(SPEEDYNOTE_ENABLE_MLKIT_INK_OCR "Enable ML Kit Digital Ink OCR (Android/iOS)" OFF)
 option(SPEEDYNOTE_ENABLE_VISION_OCR "Enable Apple Vision OCR (macOS)" OFF)
-option(SPEEDYNOTE_ENABLE_PADDLE_OCR "Enable PaddleOCR raster OCR (Linux, via vendored ONNX Runtime)" OFF)
 
 if(ENABLE_DEBUG_OUTPUT)
     add_compile_definitions(SPEEDYNOTE_DEBUG)
@@ -83,12 +82,6 @@ endif()
 # desktop" test in this file needs an explicit "AND NOT OHOS", and every OHOS
 # branch below must come *before* the corresponding UNIX one.
 
-# Auto-enable ML Kit Digital Ink OCR on Android/iOS
-if(ANDROID OR IOS)
-    set(SPEEDYNOTE_ENABLE_MLKIT_INK_OCR ON CACHE BOOL "" FORCE)
-    message(STATUS "ML Kit Digital Ink OCR: ENABLED (${CMAKE_SYSTEM_NAME})")
-endif()
-
 # Auto-enable Apple Vision OCR on macOS desktop (APPLE is true for iOS too,
 # so the explicit "AND NOT IOS" guard is required).
 if(APPLE AND NOT IOS)
@@ -98,61 +91,40 @@ endif()
 
 # The Vision bridge and the macOS dark-mode helper are Objective-C++ (.mm).
 # macOS desktop builds otherwise use only C/C++, so OBJCXX must be enabled
-# explicitly (the iOS branch does the same for the ML Kit bridge). The macOS
+# explicitly. The macOS
 # clause is separate from the Vision one so the platform helper still builds if
 # Vision OCR is ever turned off.
 if(SPEEDYNOTE_ENABLE_VISION_OCR OR (APPLE AND NOT IOS))
     enable_language(OBJCXX)
 endif()
 
-# Auto-enable PaddleOCR raster OCR on Linux desktop, but only when the vendored
-# ONNX Runtime AND the mandatory default recognition model are both present
-# (mirrors the iOS ML Kit auto-disable pattern: graceful, no hard failure).
-# Populate them with linux/fetch-onnxruntime.sh + linux/fetch-ocr-models.sh.
-if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT OHOS)
-    set(ONNXRUNTIME_ROOT "${CMAKE_SOURCE_DIR}/linux/onnxruntime-build")
-    file(GLOB _ort_libs "${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so*")
-
-    # The vendored runtime is a prebuilt glibc binary for one CPU arch. Skip it
-    # on musl (Alpine, postmarketOS) and when it was fetched for another arch
-    # (cross builds see the host's copy), instead of failing at link time.
-    include(CheckCXXSourceCompiles)
-    check_cxx_source_compiles("#include <features.h>
-        #ifndef __GLIBC__
-        #error not glibc
-        #endif
-        int main() { return 0; }" SPEEDYNOTE_HAVE_GLIBC)
-    set(_ort_arch_ok FALSE)
-    if(_ort_libs)
-        list(GET _ort_libs 0 _ort_lib)
-        get_filename_component(_ort_lib "${_ort_lib}" REALPATH)
-        file(READ "${_ort_lib}" _ort_machine OFFSET 18 LIMIT 2 HEX)  # ELF e_machine
-        if((_ort_machine STREQUAL "3e00" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-           OR (_ort_machine STREQUAL "b700" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$"))
-            set(_ort_arch_ok TRUE)
-        endif()
-    endif()
-
-    if(_ort_libs AND (NOT SPEEDYNOTE_HAVE_GLIBC OR NOT _ort_arch_ok))
-        set(SPEEDYNOTE_ENABLE_PADDLE_OCR OFF CACHE BOOL "" FORCE)
-        if(NOT SPEEDYNOTE_HAVE_GLIBC)
-            set(_ort_why "not a glibc target")
-        else()
-            set(_ort_why "fetched for another CPU arch than ${CMAKE_SYSTEM_PROCESSOR}")
-        endif()
-        message(STATUS "PaddleOCR raster OCR: DISABLED (the vendored ONNX Runtime "
-                       "does not match this target: ${_ort_why})")
-    elseif(_ort_libs
-       AND EXISTS "${ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.h"
-       AND EXISTS "${CMAKE_SOURCE_DIR}/linux/ocr-models/latin_rec.onnx")
-        set(SPEEDYNOTE_ENABLE_PADDLE_OCR ON CACHE BOOL "" FORCE)
-        message(STATUS "PaddleOCR raster OCR: ENABLED (ONNX Runtime + models found)")
+# What reads the handwriting: ncnn (BSD licence, see thirdparty/ncnn/README.md), on the
+# processor. Before the options for the rest of the app, as it has its own.
+set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+set(_processor "${CMAKE_SYSTEM_PROCESSOR}")
+if(IOS AND NOT CMAKE_SYSTEM_PROCESSOR)  # Xcode doesn't say, and ncnn would take it for an x86
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+        set(CMAKE_SYSTEM_PROCESSOR "${CMAKE_HOST_SYSTEM_PROCESSOR}")
     else()
-        set(SPEEDYNOTE_ENABLE_PADDLE_OCR OFF CACHE BOOL "" FORCE)
-        message(WARNING "PaddleOCR raster OCR: DISABLED -- vendored ONNX Runtime or "
-                        "default model not found under linux/. OCR will be unavailable "
-                        "on Linux. Run linux/fetch-onnxruntime.sh and "
-                        "linux/fetch-ocr-models.sh, then reconfigure.")
+        set(CMAKE_SYSTEM_PROCESSOR arm64)
+    endif()
+endif()
+include(thirdparty/ncnn/options.cmake)
+add_subdirectory(thirdparty/ncnn EXCLUDE_FROM_ALL)
+set(CMAKE_SYSTEM_PROCESSOR "${_processor}")
+set_target_properties(ncnn PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+if(NOT MSVC)
+    target_compile_options(ncnn PRIVATE -w -O3)  # in debug builds as well, or a line takes seconds
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86|AMD64|amd64|i.86)")
+        # It can't be built for these without its other parts, and a system's -march may ask for them
+        target_compile_options(ncnn PRIVATE -mno-avx512f)
+    endif()
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|ARM64|aarch64)")
+        # clang 23 crashes while it writes the unwind tables of this file. The others need theirs: to
+        # find out what the processor can, ncnn tries instructions that may not exist
+        set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ncnn/src/layer/arm/convolution_arm.cpp
+            TARGET_DIRECTORY ncnn
+            PROPERTIES COMPILE_OPTIONS "-fno-exceptions;-fno-unwind-tables;-fno-asynchronous-unwind-tables")
     endif()
 endif()
 
@@ -1153,6 +1125,10 @@ set(OCR_SOURCES
     source/ocr/NotebookText.cpp
     source/ocr/InkText.cpp
     source/ocr/InkWords.cpp
+    source/ocr/LinePicture.cpp
+    source/ocr/LineReader.cpp
+    source/ocr/LineReaderData.cpp
+    source/ocr/engines/LineOcrEngine.cpp
     source/ocr/OldRecognizedText.cpp
 )
 # It has to calculate the same on every processor, so nothing may be reordered or fused.
@@ -1162,9 +1138,16 @@ if(MSVC)
 else()
     set_source_files_properties(source/ocr/InkLines.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fno-fast-math;-ffp-contract=off")
 endif()
-# Platform-agnostic raster OCR pipeline (Phase 4A). Pure Qt; shared base for
-# the desktop image-OCR backends (macOS Vision, Linux PaddleOCR/ONNX). No
-# backend/option needed yet -- createBest() is unchanged until 4B/4C.
+# The network is a part of the program. Drawing its pictures has to give the same on every
+# processor as well
+set(SN_READER_FILE ${CMAKE_CURRENT_SOURCE_DIR}/resources/ocr/reader.bin)
+set_source_files_properties(source/ocr/LineReaderData.cpp PROPERTIES
+    COMPILE_DEFINITIONS "SPEEDYNOTE_READER_FILE=\"${SN_READER_FILE}\"" OBJECT_DEPENDS ${SN_READER_FILE})
+if(NOT MSVC)
+    set_source_files_properties(source/ocr/LinePicture.cpp source/ocr/LineReader.cpp PROPERTIES
+        COMPILE_OPTIONS "-O2;-fno-fast-math;-ffp-contract=off")
+endif()
+# For image-OCR backends (macOS Vision)
 if(NOT ANDROID AND NOT IOS)
     list(APPEND OCR_SOURCES
         source/ocr/OcrStrokeRasterizer.cpp
@@ -1176,18 +1159,8 @@ if(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR)
     set_source_files_properties(source/ocr/engines/WindowsInkOcrEngine.cpp
         PROPERTIES COMPILE_OPTIONS "-std=c++20")
 endif()
-if(SPEEDYNOTE_ENABLE_MLKIT_INK_OCR)
-    list(APPEND OCR_SOURCES source/ocr/engines/MlKitOcrEngine.cpp)
-    if(ANDROID)
-        list(APPEND OCR_SOURCES source/ocr/engines/MlKitOcrEngine_android.cpp)
-    elseif(IOS)
-        list(APPEND OCR_SOURCES source/ocr/engines/MlKitOcrEngine_ios.mm)
-        set_source_files_properties(source/ocr/engines/MlKitOcrEngine_ios.mm
-            PROPERTIES LANGUAGE OBJCXX)
-    endif()
-endif()
 if(SPEEDYNOTE_ENABLE_VISION_OCR)
-    # Apple Vision backend (macOS); shares the 4A RasterOcrEngine base above.
+    # Apple Vision backend (macOS); shares the RasterOcrEngine base above.
     list(APPEND OCR_SOURCES source/ocr/engines/VisionOcrEngine_macos.mm)
     # -Werror=unguarded-availability turns "this API is newer than the
     # deployment target" into a compile error. The VNRecognizeTextRequest use
@@ -1198,11 +1171,6 @@ if(SPEEDYNOTE_ENABLE_VISION_OCR)
         PROPERTIES
             LANGUAGE OBJCXX
             COMPILE_OPTIONS "-Werror=unguarded-availability")
-endif()
-if(SPEEDYNOTE_ENABLE_PADDLE_OCR)
-    # PaddleOCR backend (Linux); shares the 4A RasterOcrEngine base above.
-    # Plain C++ (no OBJCXX); links the vendored ONNX Runtime in the UNIX block.
-    list(APPEND OCR_SOURCES source/ocr/engines/PaddleOcrEngine_linux.cpp)
 endif()
 
 # PDF abstraction layer
@@ -1597,9 +1565,6 @@ target_compile_definitions(speedynote PRIVATE
     APP_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     APP_VERSION_PATCH=${PROJECT_VERSION_PATCH}
 )
-if(SPEEDYNOTE_ENABLE_MLKIT_INK_OCR)
-    target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_HAS_MLKIT_INK)
-endif()
 
 # ============================================================================
 # Translation Compilation (.ts -> .qm)
@@ -1663,39 +1628,6 @@ elseif(IOS)
         "-framework CoreGraphics"
         "-framework UniformTypeIdentifiers"
     )
-    if(SPEEDYNOTE_ENABLE_MLKIT_INK_OCR)
-        set(MLKIT_DIR "${CMAKE_SOURCE_DIR}/ios/mlkit-build")
-        if(EXISTS "${MLKIT_DIR}/Frameworks")
-            file(GLOB MLKIT_FRAMEWORKS "${MLKIT_DIR}/Frameworks/*.xcframework")
-            foreach(fw ${MLKIT_FRAMEWORKS})
-                target_link_libraries(speedynote PRIVATE "${fw}")
-            endforeach()
-            target_include_directories(speedynote PRIVATE "${MLKIT_DIR}/Frameworks")
-            target_link_libraries(speedynote PRIVATE "-framework Network")
-            # With -ObjC, Apple's linker loads a static framework again each time it
-            # is listed. Older versions of CMake list Qt's several times (policy
-            # CMP0156, which Qt turns on), and nothing links: "duplicate symbols".
-            if(CMAKE_VERSION VERSION_LESS 3.29)
-                message(FATAL_ERROR "The iPadOS build with ML Kit needs CMake 3.29 or newer; "
-                    "${CMAKE_COMMAND} is ${CMAKE_VERSION}. Update it, then build with --clean.")
-            endif()
-            target_link_options(speedynote PRIVATE "-ObjC")
-
-            file(GLOB MLKIT_RESOURCE_BUNDLES "${MLKIT_DIR}/Resources/*.bundle")
-            foreach(rb ${MLKIT_RESOURCE_BUNDLES})
-                get_filename_component(rb_name "${rb}" NAME)
-                add_custom_command(TARGET speedynote POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_directory
-                        "${rb}"
-                        "$<TARGET_BUNDLE_DIR:speedynote>/${rb_name}"
-                    COMMENT "Copying ${rb_name} into app bundle"
-                )
-            endforeach()
-        else()
-            message(WARNING "ML Kit frameworks not found at ${MLKIT_DIR}/Frameworks. Run ios/fetch-mlkit.sh first.")
-            set(SPEEDYNOTE_ENABLE_MLKIT_INK_OCR OFF CACHE BOOL "" FORCE)
-        endif()
-    endif()
 
 elseif(APPLE)
     set(PLATFORM_LIBS
@@ -1761,30 +1693,6 @@ elseif(UNIX)
     if(ENABLE_DEBUG_OUTPUT)
         list(APPEND PLATFORM_LIBS Qt${QT_VERSION_MAJOR}::Test)
     endif()
-    # PaddleOCR raster OCR: vendored ONNX Runtime (CPU EP). ONNXRUNTIME_ROOT was
-    # set during the configure-time gating above.
-    if(SPEEDYNOTE_ENABLE_PADDLE_OCR)
-        target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_HAS_PADDLE_OCR)
-        target_include_directories(speedynote PRIVATE "${ONNXRUNTIME_ROOT}/include")
-        file(GLOB _ort_so "${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so")
-        if(NOT _ort_so)
-            file(GLOB _ort_so "${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so.*")
-        endif()
-        list(GET _ort_so 0 ONNXRUNTIME_LIB)
-        list(APPEND PLATFORM_LIBS "${ONNXRUNTIME_LIB}")
-        # Resolve the bundled .so next to the install (lib/) at runtime.
-        # BUILD_RPATH is set in addition to the auto-generated absolute path to
-        # the vendored lib, so local `./build/speedynote` dev runs still work
-        # AND the build-tree binary that packaging copies verbatim (deb/apk/
-        # arch/rpm never run `cmake --install`) resolves the bundled lib via
-        # $ORIGIN/../lib once installed under <prefix>/bin with the lib in
-        # <prefix>/lib.
-        set_target_properties(speedynote PROPERTIES
-            INSTALL_RPATH "$ORIGIN/../lib"
-            BUILD_RPATH   "$ORIGIN/../lib"
-            BUILD_WITH_INSTALL_RPATH FALSE)
-        message(STATUS "PaddleOCR raster OCR: linking ${ONNXRUNTIME_LIB}")
-    endif()
     target_link_libraries(speedynote ${PLATFORM_LIBS})
 endif()
 
@@ -1839,6 +1747,13 @@ if(SN_GPU_CANVAS)
     else()
         target_link_libraries(speedynote Qt6::GuiPrivate)
     endif()
+endif()
+
+# LineReader
+if(IOS OR ANDROID OR OHOS)
+    target_link_libraries(speedynote PRIVATE ncnn)
+else()
+    target_link_libraries(speedynote ncnn)
 endif()
 
 if(SN_QUICK)
@@ -1998,18 +1913,6 @@ elseif(UNIX AND NOT ANDROID)
     install(FILES resources/icons/mainicon.svg
             DESTINATION share/icons/hicolor/scalable/apps
             RENAME org.speedynote.SpeedyNote.svg)
-    # PaddleOCR raster OCR: bundle the recognition models + the vendored ONNX
-    # Runtime shared library alongside the install (resolved via INSTALL_RPATH).
-    if(SPEEDYNOTE_ENABLE_PADDLE_OCR)
-        file(GLOB OCR_MODEL_FILES "${CMAKE_SOURCE_DIR}/linux/ocr-models/*.onnx")
-        if(OCR_MODEL_FILES)
-            install(FILES ${OCR_MODEL_FILES} DESTINATION share/speedynote/ocr-models)
-        endif()
-        file(GLOB ONNXRUNTIME_SO_FILES "${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so*")
-        if(ONNXRUNTIME_SO_FILES)
-            install(FILES ${ONNXRUNTIME_SO_FILES} DESTINATION lib)
-        endif()
-    endif()
 endif()
 
 # --bench-pan shown-frame timestamps (R3.2): Wayland wp_presentation feedback.

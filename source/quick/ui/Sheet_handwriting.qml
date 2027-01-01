@@ -20,6 +20,6 @@ Column {
     Line { visible: sheet.can; first: true; option: ({ kind: "do", key: "ocr.scan_page", name: App.paged ? qsTr("This page") : qsTr("What can be seen"), label: qsTr("Read") }) }
     Line { visible: sheet.can; option: ({ kind: "do", key: "ocr.scan_all", name: App.paged ? qsTr("All pages") : qsTr("The whole canvas"), note: qsTr("The search finds what was read."), label: qsTr("Read") }) }
     Line { visible: sheet.can; option: ({ kind: "switch", key: "book/automatic", name: qsTr("Read by itself"), note: qsTr("Shortly after you stop writing.") }) }
-    Line { visible: sheet.can; option: ({ kind: "one", key: "book/language", name: qsTr("Language"), note: Options.handwritingHint() }) }
+    Line { visible: sheet.can && Ocr.languages.length > 0; option: ({ kind: "one", key: "book/language", name: qsTr("Language"), note: Options.handwritingHint() }) }
     Button { anchors.right: parent.right; main: false; label: qsTr("Close"); onClicked: Talk.close() }
 }

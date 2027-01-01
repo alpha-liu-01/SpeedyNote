@@ -114,14 +114,12 @@
 #include "app/ModelTests.h"
 #include "viewport/ObjectLocatorTests.h"
 #include "ocr/OcrRasterTests.h"
+#include "ocr/LineReaderTests.h"
 #include "ocr/OcrGoldenTests.h"
 #include "ocr/OcrBench.h"
 #include "ocr/InkLinesTests.h"
 #ifdef SPEEDYNOTE_HAS_VISION_OCR
 #include "ocr/OcrVisionTests.h"
-#endif
-#ifdef SPEEDYNOTE_HAS_PADDLE_OCR
-#include "ocr/OcrPaddleTests.h"
 #endif
 #endif
 
@@ -435,6 +433,8 @@ static int runTests(const QString& testType)
 #endif
     } else if (testType == "ink-lines") {
         success = InkLinesTests::runAllTests();
+    } else if (testType == "line-reader") {
+        success = LineReaderTests::runAllTests();
     } else if (testType == "ocr-raster") {
         success = OcrRasterTests::runAllTests();
     } else if (testType == "ocr-golden") {
@@ -442,10 +442,6 @@ static int runTests(const QString& testType)
 #ifdef SPEEDYNOTE_HAS_VISION_OCR
     } else if (testType == "ocr-vision") {
         success = OcrVisionTests::runAllTests();
-#endif
-#ifdef SPEEDYNOTE_HAS_PADDLE_OCR
-    } else if (testType == "ocr-paddle") {
-        success = OcrPaddleTests::runAllTests();
 #endif
     }
 
@@ -887,14 +883,14 @@ int main(int argc, char* argv[])
             return OcrBench::run(pages, i + 1 < args.size() ? args[i + 1] : QString());
         } else if (arg == "--test-ink-lines") {
             testToRun = "ink-lines";
+        } else if (arg == "--test-line-reader") {
+            testToRun = "line-reader";
         } else if (arg == "--test-ocr-raster") {
             testToRun = "ocr-raster";
         } else if (arg == "--test-ocr-golden") {
             testToRun = "ocr-golden";
         } else if (arg == "--test-ocr-vision") {
             testToRun = "ocr-vision";
-        } else if (arg == "--test-ocr-paddle") {
-            testToRun = "ocr-paddle";
         }
 #endif
 #ifdef SPEEDYNOTE_BENCH

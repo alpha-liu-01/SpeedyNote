@@ -347,7 +347,7 @@ aren't merged, and nothing unknown in them is kept. What a person typed isn't in
 [in the strokes](#what-was-typed-for-a-stroke).
 
 ```json
-{"version": 2, "engine": "1 …", "ink": "12-5f0e…", "with": ["1,0"],
+{"version": 2, "engine": "2 …", "ink": "12-5f0e…", "with": ["1,0"],
  "lines": [{"at": [40.5, 112], "slope": 0.02, "high": [-14, 11], "strokes": ["…", "…"], "beside": ["…"],
             "words": [{"text": "Für", "x": [0, 31.5], "cuts": [0, 12, 22, 31.5], "sure": 0.93, "others": ["Fur"]},
                       {"text": "Übung", "x": [40, 96], "typed": true}]}]}

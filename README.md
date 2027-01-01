@@ -70,7 +70,7 @@
 
 - **Folders on your disk**, colour marks, recent notebooks
 - **Search** in PDFs, text, notes and handwriting
-- **Handwriting recognition** on the device - Latin scripts, Chinese, Japanese and Korean
+- **Handwriting recognition** on the device - Latin letters, Chinese and Japanese, also mixed in one line
 - **Saves while you write**, and a **history** brings back earlier versions of a page or notebook
 - **Merging and WebDAV sync** of notes from several devices, on the [command line](#sync) (experimental)
 
@@ -145,7 +145,7 @@ Download the latest release from **[GitHub Releases](https://github.com/alpha-li
 | All      | CMake 3.16+, C++17 compiler                                                  |
 | Windows  | MSYS2 with clang64/clangarm64 toolchain                                      |
 | macOS    | Xcode Command Line Tools, Homebrew                                           |
-| Linux    | Qt 6.9+ dev packages with the private headers, MuPDF (handwriting OCR optional, see [Linux guide](./docs/build_docs/SpeedyNote_Linux_Build_en.md)) |
+| Linux    | Qt 6.9+ dev packages with the private headers, MuPDF (see [Linux guide](./docs/build_docs/SpeedyNote_Linux_Build_en.md)) |
 | Android  | Docker (see [Android Build Guide](./docs/build_docs/ANDROID_BUILD_GUIDE.md)) |
 | iPadOS   | macOS, Xcode 15+, Qt 6.9.3 for iOS (see [iPadOS Build Guide](./docs/build_docs/IOS_BUILD_GUIDE.md)) |
 
@@ -484,8 +484,8 @@ See [LICENSE](./LICENSE) for details.
 | MuPDF             | AGPL v3 | PDF rendering/export |
 | MicroTeX          | MIT     | Formulas             |
 | miniz             | MIT     | ZIP compression      |
-| ML Kit            | [Google's terms](https://developers.google.com/ml-kit/terms) | Handwriting on Android and iPadOS |
-| ONNX Runtime, PaddleOCR | MIT, Apache 2.0 | Handwriting on Linux |
+| ncnn              | BSD 3-Clause | Runs the network that reads handwriting |
+| PP-OCRv6          | Apache 2.0 | That network, by PaddlePaddle |
 
 The icons are listed in [LICENSES.md](./resources/themes/LICENSES.md).
 The small network that finds lines of handwriting was trained with the letters, notes and drawings of many people who shared them: see [tools/inklines](./tools/inklines/README.md#what-it-was-trained-with).

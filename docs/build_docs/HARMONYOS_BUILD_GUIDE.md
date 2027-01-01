@@ -29,7 +29,7 @@ artifact and packaging is driven by the command-line `hvigor`.
 - **Target:** HarmonyOS arm64-v8a (the only architecture that exists for this platform)
 - **Form factors:** `phone`, `tablet` and `2in1` — Qt's default, which must not be narrowed, see [Device types](#device-types-stay-at-qts-default)
 - **PDF Backend:** MuPDF 1.24.10 (cross-compiled, statically linked, hidden visibility)
-- **OCR Backend:** none yet — the OCR features are compiled out
+- **OCR Backend:** our own (ncnn and a small model, part of the source); not tried on a device yet
 - **CLI:** not available — Qt apps are shared modules here, not executables
 - **UI Framework:** Qt 6.12.0 for HarmonyOS (`harmonyos_arm64_v8a`)
 - **Minimum SDK:** API 23
@@ -273,7 +273,7 @@ assuming any of it applies on a 2-in-1 or in PC mode.
 | Feature | Status | Reason |
 |---------|--------|--------|
 | CLI (`--export`, batch operations) | Not available | Qt apps are shared modules loaded by an ArkTS host, not standalone executables. The CLI sources are excluded from this build. |
-| OCR | Not available | No engine ported yet. PaddleOCR would need cross-compiling; HarmonyOS Core Vision Kit is ArkTS-only and would need a NAPI bridge. |
+| OCR | Not tried yet | The engine is the same C++ as everywhere else and needs nothing from the system. |
 | System notifications | Not implemented | Falls through to the no-op branch. Would need Notification Kit rather than `org.freedesktop.Notifications`. |
 | Single-instance | Deliberately disabled | See below. |
 | Atomic file writes | Weakened | See below. |

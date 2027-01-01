@@ -137,6 +137,8 @@ layer rows). No third-party QStyle touches those. A style library only changes t
 
 ## 6. OCR (the root of complaint #3)
 
+(This is 1.x. Since 2.0 there is one engine on every system, part of the app: [05_OCR.md](05_OCR.md).)
+
 | Platform | Engine | Input | Handwriting-trained? | Language model |
 |---|---|---|---|---|
 | Windows | Windows Ink (`InkAnalyzer`) | Stroke trajectories (online) | Yes | Yes (system) |

@@ -158,7 +158,7 @@ public:
         if (m_app.start()) {
             m_app.newNotebook(false);
         }
-        if (BenchReader::costMs() > 0) {
+        if (BenchReader::isOn()) {
             // The whole notebook is read meanwhile, over and over
             m_read.callOnTimeout([this] {
                 Ocr* const ocr = m_app.findChild<Ocr*>();
@@ -182,7 +182,7 @@ public:
     }
     void hide() override
     {
-        if (BenchReader::costMs() > 0) {
+        if (BenchReader::isOn()) {
             const Ocr* ocr = m_app.findChild<Ocr*>();
             printf("BenchStage: %d lines read beside, %.0f %% of the notebook\n", int(BenchReader::lines), ocr ? ocr->progress() * 100 : -1);
         }

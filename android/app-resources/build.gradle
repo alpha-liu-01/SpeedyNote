@@ -21,21 +21,6 @@ dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
     //noinspection GradleDependency
     implementation 'androidx.core:core:1.17.0'
-    implementation 'com.google.mlkit:digital-ink-recognition:19.0.0'
-}
-
-// Kotlin 1.8 merged jdk7/jdk8 into kotlin-stdlib, so align the 1.x requests
-// that ML Kit drags in transitively and would otherwise collide as duplicate
-// classes. Restricted to 1.x deliberately: Qt 6.11+ ships Kotlin sources of its
-// own, and forcing every kotlin-stdlib down to 1.8.22 would downgrade those.
-configurations.all {
-    resolutionStrategy.eachDependency { details ->
-        if (details.requested.group == 'org.jetbrains.kotlin'
-                && details.requested.name.startsWith('kotlin-stdlib')
-                && details.requested.version.startsWith('1.')) {
-            details.useVersion '1.8.22'
-        }
-    }
 }
 
 android {

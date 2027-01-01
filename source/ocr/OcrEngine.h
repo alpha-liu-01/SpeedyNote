@@ -3,11 +3,8 @@
 // ============================================================================
 // OcrEngine - Abstract OCR engine interface
 // ============================================================================
-// Part of the OCR Phase 1A infrastructure.
-//
-// Stateful, incremental interface modeled after Windows Ink InkAnalyzer:
-// add/remove strokes, then call analyze() to get results.
-// Concrete implementations: WindowsInkOcrEngine (Phase 1), future engines.
+// Gets strokes and gives text. Ours is the same on every system (engines/LineOcrEngine).
+// Those of Windows and macOS are only there to compare with: SPEEDYNOTE_OCR=system
 // ============================================================================
 
 #include <QString>
@@ -24,10 +21,7 @@ class OcrEngine {
 public:
     virtual ~OcrEngine() = default;
 
-    // Optional status hook. Engines may report user-facing progress (e.g. the
-    // Linux on-demand model download) through this callback, which the worker
-    // forwards to the UI via a queued signal. Invoked on the OCR worker thread,
-    // so the callback must be thread-safe (the worker just emits a signal).
+    // Optional status hook: something for the user. Called on the reader's thread.
     using StatusCallback = std::function<void(const QString&)>;
     void setStatusCallback(StatusCallback cb) { m_statusCallback = std::move(cb); }
 
@@ -38,8 +32,7 @@ public:
     virtual QStringList availableLanguages() const = 0;
     /// Subset of availableLanguages() whose recognizer data is already present
     /// locally (no download needed). Default: every available language is
-    /// considered ready. Engines with on-demand model downloads (e.g. Linux
-    /// PaddleOCR) override this so the UI can flag languages that need fetching.
+    /// considered ready.
     virtual QStringList downloadedLanguages() const { return availableLanguages(); }
     virtual void setLanguage(const QString& recognizerName) = 0;
     virtual QString language() const = 0;
@@ -74,11 +67,20 @@ public:
             // PdfTextBox). Empty when the engine cannot provide char geometry;
             // consumers then fall back to boundingRect.
             QVector<QRectF> charBoundingBoxes;
+            float sure = -1;     ///< 0 to 1. Less: only known for all of it (confidence)
+            QStringList others;  ///< What else it may be, the likeliest first
         };
         QVector<WordSegment> wordSegments;
     };
 
     virtual QVector<Result> analyze() = 0;
+
+    /// Asked every now and then while a line is read, which can take a second: it may wait for
+    /// the pen there. False: the line isn't wanted any more, and analyze() gives nothing
+    virtual void setPause(std::function<bool()>) {}
+
+    /// Nothing has been read for a while: gives back what takes much memory
+    virtual void rest() {}
 
     /// What went wrong since the last call, or empty. A page without text is no
     /// failure; with one, what analyze() gave is incomplete and must not replace

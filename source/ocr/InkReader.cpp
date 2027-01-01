@@ -69,6 +69,17 @@ struct InkReader::Line {
     }
 };
 
+InkReader::InkReader(QObject* parent) : QObject(parent)
+{
+    m_idle.setSingleShot(true);
+    m_idle.setInterval(60000);
+    connect(&m_idle, &QTimer::timeout, this, [this] {
+        if (m_engine) {
+            m_engine->rest();
+        }
+    });
+}
+
 // ============================================================================
 // Other threads
 // ============================================================================
@@ -121,6 +132,7 @@ void InkReader::setEngine(std::unique_ptr<OcrEngine> engine)
         emit engineReady(false, QString());
         return;
     }
+    m_engine->setPause([this] { return waitForPen(); });
     m_engine->setStatusCallback([this](const QString& text) { emit message(text); });
     emit languages(m_engine->availableLanguages(), m_engine->downloadedLanguages(), m_engine->supportsAutoLanguageDetection());
     emit engineReady(m_engine->isAvailable(), name());
@@ -198,6 +210,7 @@ void InkReader::goOn()
     }
     m_loaded.clear();  // or the page would be copied when the pen comes down
     m_job.containers.clear();
+    m_idle.start();
     if (!isCancelled()) {
         emit done(result);
     }
@@ -999,6 +1012,9 @@ QVector<InkWord> InkReader::readSegment(const Line& line, const QVector<int>& st
         result.failure = failure;
         return {};
     }
+    if (isCancelled()) {
+        return {};  // only a part of it may have been read
+    }
     ++result.lines;
     std::stable_sort(texts.begin(), texts.end(), [](const OcrEngine::Result& a, const OcrEngine::Result& b) { return a.boundingRect.left() < b.boundingRect.left(); });
 
@@ -1014,7 +1030,9 @@ QVector<InkWord> InkReader::readSegment(const Line& line, const QVector<int>& st
         // Where the engine sees each character, without spaces
         QVector<Span> characters;
         QString seen;
+        QHash<qsizetype, const OcrEngine::Result::WordSegment*> segmentAt;
         for (const auto& segment : text.wordSegments) {
+            segmentAt.insert(seen.size(), &segment);
             const QRectF& box = segment.boundingRect;
             const bool each = segment.charBoundingBoxes.size() == segment.text.size();
             for (qsizetype k = 0; k < segment.text.size(); ++k) {
@@ -1084,8 +1102,13 @@ QVector<InkWord> InkReader::readSegment(const Line& line, const QVector<int>& st
                 }
                 word.cuts.append(word.to);
             }
+            const auto* segment = hasPlaces ? segmentAt.value(at) : nullptr;
             at += size;
             word.sure = m_engine->providesConfidence() ? double(text.confidence) : 1;
+            if (segment && segment->sure >= 0 && segment->text == word.text.trimmed()) {
+                word.sure = double(segment->sure);
+                word.others = segment->others;
+            }
             words.append(word);
         }
     }

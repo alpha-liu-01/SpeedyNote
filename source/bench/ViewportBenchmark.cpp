@@ -1712,7 +1712,7 @@ QString buildPanNotebook(const QString& root, const QString& kind)
             }
         }
     }
-    doc->ocrAutoRecognize = BenchReader::costMs() > 0;
+    doc->ocrAutoRecognize = BenchReader::isOn();
     return doc->saveBundle(bundle) ? bundle : QString();
 }
 

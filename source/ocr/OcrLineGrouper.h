@@ -4,7 +4,7 @@
 // OcrLineGrouper - Group strokes into lines by Y-midpoint gap detection
 // ============================================================================
 // Shared utility for OCR engines that need to split strokes into text lines
-// before recognition (e.g. MlKitOcrEngine).
+// before recognition (Apple Vision, which is only there to compare with).
 // ============================================================================
 
 #include "../strokes/VectorStroke.h"

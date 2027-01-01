@@ -22,6 +22,7 @@
 #include "../core/Page.h"
 #include "../objects/LinkObject.h"
 #include "../objects/TextBoxObject.h"
+#include "../text/PlainLetters.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -277,6 +278,46 @@ inline bool runNoteTests()
     return ok;
 }
 
+/// Dots and accents don't matter, in what was typed and in what was written by hand
+inline bool runAccentTests()
+{
+    qDebug() << "--- a and \u00e4 ---";
+    bool ok = check(plainLetters(QStringLiteral("\u00c4rger \u00fcber caf\u00e9, \u01d6, \u00df \u304c \u0439 \u4e2d"))
+                        == QStringLiteral("Arger uber cafe, u, \u00df \u304c \u0439 \u4e2d"), "only Latin letters lose their dots");
+    auto doc = Document::createNew(QStringLiteral("Accents"));
+    addTextBox(doc->page(0), QStringLiteral("Gr\u00fc\u00dfe aus dem Caf\u00e9"));
+    VectorStroke stroke;
+    stroke.id = QStringLiteral("ink");
+    stroke.points = {{{100, 400}, 1}, {{300, 400}, 1}};
+    stroke.updateBoundingBox();
+    doc->page(0)->vectorLayers[0]->addStroke(stroke);
+    InkLine line;
+    line.at = {100, 400};
+    line.top = -15;
+    line.bottom = 15;
+    line.strokes = {stroke.id};
+    InkWord word;
+    word.text = QStringLiteral("K\u00fcche");
+    word.to = 100;
+    line.words.append(word);
+    word.text = QStringLiteral("Tur");  // without its dots
+    word.from = 120;
+    word.to = 200;
+    line.words.append(word);
+    doc->page(0)->inkText.lines = {line};
+    PdfSearchEngine engine;
+    engine.setDocument(doc.get());
+    const auto count = [&](const QString& text, bool whole) { return scan(engine, text, 0, whole).total; };
+    ok &= check(count(QStringLiteral("grusse"), false) == 0 && count(QStringLiteral("gru\u00dfe"), true) == 1, "typed: u finds \u00fc, as a whole word too");
+    ok &= check(count(QStringLiteral("cafe"), true) == 1 && count(QStringLiteral("caf\u00e9"), false) == 1, "typed: caf\u00e9");
+    ok &= check(count(QStringLiteral("kuche"), true) == 1 && count(QStringLiteral("k\u00fcche"), false) == 1, "written: u finds \u00fc");
+    ok &= check(count(QStringLiteral("t\u00fcr"), true) == 1, "written: \u00fc finds the u whose dots weren't read");
+    ok &= check(count(QStringLiteral("kuch"), true) == 0, "but not as a part, if it is to be a whole word");
+    engine.cancelAndWait();
+    engine.setDocument(nullptr);
+    return ok;
+}
+
 inline bool runAllTests()
 {
     qDebug() << "";
@@ -404,6 +445,7 @@ inline bool runAllTests()
     }
 
     ok &= runNoteTests();
+    ok &= runAccentTests();
 
     qDebug() << "";
     qDebug() << (ok ? "✅ PdfSearchEngine tests passed" : "❌ PdfSearchEngine tests failed");

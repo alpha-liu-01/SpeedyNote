@@ -239,6 +239,12 @@ inline QString joined(QVector<OcrEngine::Result> parts)
     return text.trimmed();
 }
 
+/// OCR_ONLY_GIVEN=1: only the lines that are given, a third of the time. For comparing devices
+inline bool onlyGiven()
+{
+    return qEnvironmentVariableIsSet("OCR_ONLY_GIVEN");
+}
+
 inline Sum readPage(OcrEngine& engine, const Page& page, QJsonArray& details)
 {
     Sum sum;
@@ -246,9 +252,33 @@ inline Sum readPage(OcrEngine& engine, const Page& page, QJsonArray& details)
     for (const VectorStroke& stroke : page.strokes)
         byId.insert(stroke.id, &stroke);
 
+    // And those that the network finds. Like the app, it also says how a line has to be turned
+    QElapsedTimer timer;
+    timer.start();
+    const QVector<InkLineFinder::Line> lines = InkLineFinder().find(page.strokes);
+    sum.msNet = double(timer.nsecsElapsed()) / 1e6;
+    QHash<QString, double> slopeOf;
+    for (const InkLineFinder::Line& line : lines) {
+        for (const int i : line.strokes)
+            slopeOf.insert(page.strokes[i].id, line.slope);
+    }
+    const auto level = [&](QVector<VectorStroke> ink) {
+        QVector<double> slopes;
+        for (const VectorStroke& stroke : std::as_const(ink))
+            slopes.append(slopeOf.value(stroke.id, 0));
+        std::sort(slopes.begin(), slopes.end());
+        const double slope = slopes.isEmpty() ? 0 : slopes[slopes.size() / 2];
+        const double along = 1 / std::sqrt(1 + slope * slope), across = slope * along;
+        for (VectorStroke& stroke : ink) {
+            for (StrokePoint& point : stroke.points)
+                point.pos = {point.pos.x() * along + point.pos.y() * across, point.pos.y() * along - point.pos.x() * across};
+            stroke.updateBoundingBox();
+        }
+        return ink;
+    };
+
     // Lines that are given
     QVector<QString> given(page.lines.size());
-    QElapsedTimer timer;
     engine.setOneLine(true);
     for (int i = 0; i < page.lines.size(); ++i) {
         QVector<VectorStroke> ink;
@@ -258,11 +288,22 @@ inline Sum readPage(OcrEngine& engine, const Page& page, QJsonArray& details)
         }
         engine.clearStrokes();
         timer.start();
-        engine.addStrokes(ink);
+        engine.addStrokes(level(ink));
         given[i] = joined(engine.analyze());
         sum.ms += double(timer.nsecsElapsed()) / 1e6;
     }
     engine.setOneLine(false);
+
+    if (onlyGiven()) {
+        for (int i = 0; i < page.lines.size(); ++i) {
+            const QString want = plain(page.lines[i].text, page.lines[i].math);
+            sum.lines += 1;
+            sum.letters += int(want.size());
+            sum.wrongGiven += qMin(int(want.size()), distance(plain(given[i], page.lines[i].math), want));
+            details.append(QJsonObject{{"page", page.name}, {"want", page.lines[i].text}, {"given", given[i]}});
+        }
+        return sum;
+    }
 
     // Lines that are found. A canvas is read tile by tile, as the app does it
     QMap<QPair<int, int>, QVector<VectorStroke>> places;
@@ -281,21 +322,17 @@ inline Sum readPage(OcrEngine& engine, const Page& page, QJsonArray& details)
     engine.clearStrokes();
 
     // And with the lines of the network
-    InkLineFinder finder;
-    timer.start();
-    const QVector<StrokeLineGroup> lines = finder.linesOf(page.strokes);
-    sum.msNet = double(timer.nsecsElapsed()) / 1e6;
     QVector<OcrEngine::Result> byNetwork;
     engine.setOneLine(true);
-    for (const StrokeLineGroup& line : lines) {
+    for (const InkLineFinder::Line& line : lines) {
         QVector<VectorStroke> ink;
         OcrEngine::Result result;
-        for (const int i : line.strokeIndices) {
+        for (const int i : line.strokes) {
             ink.append(page.strokes[i]);
             result.sourceStrokeIds.append(page.strokes[i].id);
         }
         engine.clearStrokes();
-        engine.addStrokes(ink);
+        engine.addStrokes(level(ink));
         result.text = joined(engine.analyze());
         byNetwork.append(result);
     }
@@ -396,7 +433,11 @@ inline int run(const QString& folder, const QString& resultFile)
             used[page.lang] = languageFor(page.lang, languages);
             engine->setLanguage(used[page.lang].isEmpty() ? QStringLiteral("auto") : used[page.lang]);
             QJsonArray warm;
+            QElapsedTimer timer;
+            timer.start();
             readPage(*engine, page, warm);  // the first time it loads its model
+            if (used.size() == 1)
+                text += QStringLiteral("the first page with loading: %1 ms, %2 lines\n").arg(timer.elapsed()).arg(page.lines.size());
         }
         const Sum sum = readPage(*engine, page, details);
         const QString failure = engine->takeFailure();

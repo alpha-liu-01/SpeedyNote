@@ -13,7 +13,6 @@ permissions:
 env:
   QT_VERSION: 6.9.3
   MUPDF_VERSION: 1.24.10
-  MLKIT_VERSION: 8.0.0
 
 jobs:
   build-ios:
@@ -201,36 +200,6 @@ jobs:
       - name: Build MuPDF for device (skipped on cache hit)
         if: steps.cache-mupdf.outputs.cache-hit != 'true'
         run: ./ios/build-mupdf.sh
-
-      # -----------------------------------------------------------------------
-      # ML Kit Digital Ink xcframeworks (~93 MB).
-      #
-      # CMakeLists.txt forces SPEEDYNOTE_ENABLE_MLKIT_INK_OCR ON for iOS and
-      # only warns (turning OCR back off) if the frameworks are missing, so a
-      # silent cache/fetch failure would ship a build without handwriting OCR.
-      # The presence check below makes that a hard error instead.
-      # -----------------------------------------------------------------------
-      - name: Restore ML Kit cache
-        id: cache-mlkit
-        uses: actions/cache@v4
-        with:
-          path: ios/mlkit-build
-          key: ios-mlkit-${{ env.MLKIT_VERSION }}-xcode${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('ios/fetch-mlkit.sh') }}
-
-      - name: Fetch ML Kit frameworks (skipped on cache hit)
-        if: steps.cache-mlkit.outputs.cache-hit != 'true'
-        run: ./ios/fetch-mlkit.sh
-
-      - name: Verify ML Kit frameworks are present
-        run: |
-          set -euo pipefail
-          COUNT=$(find ios/mlkit-build/Frameworks -maxdepth 1 -name '*.xcframework' 2>/dev/null | wc -l | tr -d ' ')
-          echo "xcframeworks: ${COUNT}"
-          if [ "${COUNT}" -eq 0 ]; then
-            echo "ERROR: no ML Kit xcframeworks; the build would silently drop handwriting OCR."
-            exit 1
-          fi
-          ls -1 ios/mlkit-build/Frameworks
 
       # -----------------------------------------------------------------------
       # Ad-hoc device build. With no TEAM_ID the script builds Release, passes

@@ -428,7 +428,7 @@ private:
             check(turn(30, 120) < 1, "not beyond the end");
             stage.click("part language");
             Q::pump(200);
-            check(find(stage, "option app/language") && find(stage, "option app/handwriting"), "the languages have a page");
+            check(find(stage, "option app/language") && !find(stage, "option app/handwriting"), "the language has a page, and the handwriting needs none");
         }
         for (const char* part : {"books", "about", "look", "pen"}) {
             stage.click(qPrintable(QStringLiteral("part ") + QLatin1String(part)));

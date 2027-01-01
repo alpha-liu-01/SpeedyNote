@@ -1,15 +1,12 @@
 #pragma once
 
 // ============================================================================
-// RasterOcrEngine - Shared base for image/raster-based OCR backends
+// RasterOcrEngine - what an engine of a system needs to read from pictures
 // ============================================================================
-// Part of the OCR Phase 4 (macOS + Linux) raster pipeline.
-//
-// Platforms without a native vector/stroke recognizer (macOS Vision,
-// Linux PaddleOCR/ONNX) recognize from images instead of stroke sequences.
-// This base class owns everything platform-agnostic:
-//   - the stroke buffer (mirrors MlKitOcrEngine)
-//   - line grouping (reuses OcrLineGrouper, like the ML Kit path)
+// Only for Apple Vision, which is there to compare with (SPEEDYNOTE_OCR=system). The app's own
+// engine draws its pictures itself, see LinePicture. This class has:
+//   - the strokes
+//   - line grouping (OcrLineGrouper)
 //   - normalized rasterization (OcrStrokeRasterizer)
 //   - a line-signature cache that gives raster engines incremental-like
 //     behavior: only changed lines are re-rendered/re-recognized (QA Q2.x)

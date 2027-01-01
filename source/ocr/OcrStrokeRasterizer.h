@@ -6,7 +6,7 @@
 // Part of the OCR Phase 4A raster pipeline.
 //
 // Renders a group of vector strokes into a clean, normalized monochrome image
-// strip suitable for image-OCR backends (Apple Vision, PaddleOCR/ONNX). Because
+// strip suitable for image-OCR backends (Apple Vision). Because
 // we control the rasterization end to end, the page<->image transform is exact
 // and invertible (RasterTransform), so recognized geometry in image space can be
 // mapped straight back to canvas coordinates.

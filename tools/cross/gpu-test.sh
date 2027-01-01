@@ -17,7 +17,6 @@ export CCACHE_DIR=/ccache
 if [ ! -f "$BUILD/build.ninja" ]; then
     cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DENABLE_DEBUG_OUTPUT=ON -DSPEEDYNOTE_GPU_CANVAS=ON \
-        -DSPEEDYNOTE_ENABLE_PADDLE_OCR=OFF \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache || exit 1
 fi
 cmake --build "$BUILD" --parallel "$(nproc)" || exit 1

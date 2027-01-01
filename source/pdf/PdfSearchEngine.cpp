@@ -9,6 +9,7 @@
 #include "../ocr/InkOnCanvas.h"
 #include "../objects/TextBoxObject.h"
 #include "../objects/LinkObject.h"
+#include "../text/PlainLetters.h"
 
 #include <QDebug>
 #include <QSet>
@@ -235,11 +236,12 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchItem(const SearchSnapshot& snap, 
             
             Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
             
+            const QString plainPage = plainLetters(pageText), plainText = plainLetters(text);
             int searchPos = 0;
             int matchIndex = 0;
             
             while (searchPos < pageText.length()) {
-                int foundPos = static_cast<int>(pageText.indexOf(text, searchPos, cs));
+                int foundPos = static_cast<int>(plainPage.indexOf(plainText, searchPos, cs));
                 if (foundPos < 0) {
                     break;
                 }
@@ -352,8 +354,9 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchInk(
         return at >= 0 && at < all.size() && (all.at(at).isLetterOrNumber() || all.at(at) == QLatin1Char('_'));
     };
     const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const QString plainAll = plainLetters(all), plainText = plainLetters(text);
     int line = 0;
-    for (qsizetype at = all.indexOf(text, 0, cs); at >= 0; at = all.indexOf(text, at + 1, cs)) {
+    for (qsizetype at = plainAll.indexOf(plainText, 0, cs); at >= 0; at = plainAll.indexOf(plainText, at + 1, cs)) {
         const qsizetype end = at + text.size();
         if (wholeWord && (isLetter(at - 1) || isLetter(end))) {
             continue;
@@ -430,7 +433,7 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchTextInputs(
             match.tileY = tileY;
             if (matches.isEmpty()) {
                 const QString all = StyledText::words(*layout->document);
-                const int at = int(all.indexOf(text, 0, caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive));
+                const int at = int(plainLetters(all).indexOf(plainLetters(text), 0, caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive));
                 match.around = textAround(all, qMax(0, at), int(text.length()));
             }
             matches.append(match);
@@ -449,13 +452,15 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchNotes(const SearchSnapshot& snap,
                                                      bool caseSensitive, bool wholeWord, int matchIndexOffset)
 {
     const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const QString plainText = plainLetters(text);
     const auto find = [&](const QString& in) {
+        const QString plain = plainLetters(in);
         const auto isPart = [&in](qsizetype at) {
             return at >= 0 && at < in.size() && (in[at].isLetterOrNumber() || in[at] == QLatin1Char('_'));
         };
-        qsizetype at = in.indexOf(text, 0, cs);
+        qsizetype at = plain.indexOf(plainText, 0, cs);
         while (at >= 0 && wholeWord && (isPart(at - 1) || isPart(at + text.size()))) {
-            at = in.indexOf(text, at + 1, cs);
+            at = plain.indexOf(plainText, at + 1, cs);
         }
         return int(at);
     };

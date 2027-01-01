@@ -7,7 +7,11 @@
 > **State, January 2027:** a small network finds the lines (`ocr/InkLines`), on pages and across the tiles of a canvas
 > (`ocr/InkReader`). The ink knows its text: it can be selected, copied, searched and corrected where it was written, there
 > are no text boxes for it any more, and grid mode is gone. What is saved is in [FORMAT_V4.md](../FORMAT_V4.md#recognized-handwriting).
-> What follows describes how it was before. Next: one engine on every system.
+> One engine reads on every system, and it is part of the app: PP-OCRv6 small, run by ncnn (`ocr/LineReader`). The line is
+> drawn for it from the strokes (`ocr/LinePicture`): straightened, and with its height taken from the small letters, so that an
+> "o" stays smaller than an "O". It is never squashed; long lines are cut between words. ML Kit and ONNX Runtime are gone.
+> Windows Ink and Apple Vision are only used for comparing (`SPEEDYNOTE_OCR=system`).
+> What follows describes how it was before. Next: reading by itself in new notebooks, and more languages.
 
 ---
 

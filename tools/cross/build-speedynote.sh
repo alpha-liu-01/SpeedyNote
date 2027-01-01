@@ -23,7 +23,6 @@ if [ ! -f "$BUILD/CMakeCache.txt" ]; then
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         -DENABLE_BENCHMARK=ON \
-        -DSPEEDYNOTE_ENABLE_PADDLE_OCR=OFF \
         "$@"
 fi
 

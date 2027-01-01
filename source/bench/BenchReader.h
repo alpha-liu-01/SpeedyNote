@@ -5,6 +5,7 @@
 // ============================================================================
 // SPEEDYNOTE_BENCH_READ=150 (ms of work for each line): everything that is written during the
 // benchmark is read at once. So it shows what that costs the pen, on every device the same.
+// SPEEDYNOTE_BENCH_READ=real: the same with the engine of the app
 // ============================================================================
 
 #include "../ocr/OcrEngine.h"
@@ -18,6 +19,7 @@
 class BenchReader final : public OcrEngine {
 public:
     static int costMs() { return qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_READ"); }
+    static bool isOn() { return costMs() > 0 || qgetenv("SPEEDYNOTE_BENCH_READ") == "real"; }
     static inline std::atomic<int> lines{0};
 
     QString engineId() const override { return QStringLiteral("bench"); }

@@ -2,7 +2,7 @@
 #
 # Qt's qt-cmake takes /Applications/CMake.app if there is one, however old, and else
 # the first in PATH. Older ones than 3.29 list Qt's frameworks several times, which
-# ends in duplicate symbols when ML Kit is linked (see CMakeLists.txt).
+# ended in duplicate symbols before.
 
 CMAKE=""
 _found=""

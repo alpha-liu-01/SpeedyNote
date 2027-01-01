@@ -32,6 +32,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QSet>
+#include <QTimer>
 #include <QWaitCondition>
 
 #include <atomic>
@@ -74,7 +75,7 @@ public:
         QString failure;                      ///< If not empty, nothing is different
     };
 
-    explicit InkReader(QObject* parent = nullptr) : QObject(parent) {}
+    explicit InkReader(QObject* parent = nullptr);
 
     // ---- From any thread
     /// While the pen is down. What is being read is finished, then it waits.
@@ -122,6 +123,7 @@ private:
     QString name() const;                 ///< Of what reads: a newer one reads everything again
 
     std::unique_ptr<OcrEngine> m_engine;
+    QTimer m_idle{this};                  ///< When nothing was read for a while, the engine rests
     Job m_job;
     std::map<Tile, Container> m_loaded;   ///< Of this job
     QSet<Tile> m_absent;

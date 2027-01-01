@@ -27,7 +27,7 @@ QtObject {
             { name: qsTr("Fingers"), rows: [
                 { kind: "few", key: "touchGestureMode", name: qsTr("Fingers can"), choices: [[2, qsTr("Move, zoom")], [1, qsTr("Up, down")], [0, qsTr("Nothing")]], words: "touch gestures pinch" },
                 { kind: "switch", key: "touch/fingerDraws", name: qsTr("Write with one finger"), note: qsTr("Two fingers move the page. When a pen comes near, one finger moves it again."), words: "draw touch" },
-                { kind: "switch", key: "palmRejection/enabled", name: qsTr("Ignore the palm"), note: qsTr("Fingers do nothing while the pen is near."), words: "rejection touch" },
+                { kind: "switch", key: "palmRejection/enabled", name: qsTr("Ignore the palm"), note: qsTr("Fingers do nothing while the pen is near."), words: "palm rejection touch" },
                 { kind: "slider", key: "palmRejection/delayMs", name: qsTr("And for this long afterwards"), from: 0, to: 2000, step: 100, unit: "ms", needs: "palmRejection/enabled", words: "palm delay" } ] },
             { name: qsTr("Mouse"), rows: [
                 { kind: "slider", key: "tools/wheelScrollSpeed", name: qsTr("Speed of the wheel"), from: 10, to: 200, step: 10, unit: "px", words: "scroll" },
@@ -48,11 +48,11 @@ QtObject {
             { name: qsTr("PDFs"), rows: [
                 { kind: "switch", key: "display/pdfDarkMode", name: qsTr("Darken PDF pages in dark mode"), words: "invert" },
                 { kind: "switch", key: "display/skipImageMasking", name: qsTr("Pictures in them too"), needs: "display/pdfDarkMode", words: "invert images pdf" } ] } ] },
-        { id: "language", icon: "language", name: qsTr("Language"), about: qsTr("Of the app, and of the handwriting"), groups: [
+        { id: "language", icon: "language", name: qsTr("Language"), about: Ocr.languages.length > 0 ? qsTr("Of the app, and of the handwriting") : qsTr("Of the app"), groups: [
             { name: "", rows: [
-                { kind: "one", key: "app/language", name: qsTr("Language of the app"), note: qsTr("After the next start."), words: "language system english translation" } ] },
+                { kind: "one", key: "app/language", name: qsTr("Language of the app"), note: qsTr("After the next start."), words: "language system english translation" } ] } ].concat(Ocr.languages.length === 0 ? [] : [      // ours needs no choice
             { name: qsTr("Handwriting"), rows: [
-                { kind: "one", key: "app/handwriting", name: qsTr("Language of the handwriting"), note: Options.handwritingHint() || qsTr("A notebook can have another one."), words: "ocr recognition language" } ] } ] },
+                { kind: "one", key: "app/handwriting", name: qsTr("Language of the handwriting"), note: Options.handwritingHint() || qsTr("A notebook can have another one."), words: "ocr recognition language" } ] } ]) },
         { id: "paper", icon: "paper", name: qsTr("New notebooks"), about: qsTr("Page size, lines, colours"), groups: [
             { name: "", rows: [
                 { kind: "paper", words: "page background" } ] },

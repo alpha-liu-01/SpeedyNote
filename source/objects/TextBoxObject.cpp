@@ -2,6 +2,7 @@
 #include "../core/DarkPaper.h"
 #include "../core/UnknownFields.h"
 #include "../core/DarkModeUtils.h"
+#include "../text/PlainLetters.h"
 #include "../text/QuietDocument.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -439,31 +440,28 @@ QVector<QRectF> TextBoxLayoutResult::findTextRects(
     if (!document || query.isEmpty())
         return rects;
 
-    QTextDocument::FindFlags flags;
-    if (caseSensitive)
-        flags |= QTextDocument::FindCaseSensitively;
-    if (wholeWord)
-        flags |= QTextDocument::FindWholeWords;
-
-    QTextCursor cursor(document.get());
-    while (true) {
-        cursor = document->find(query, cursor, flags);
-        if (cursor.isNull())
-            break;
-
-        QRectF rect = documentRangeRect(*document, cursor.selectionStart(),
-                                        cursor.selectionEnd());
-        if (!rect.isNull()) {
-            rect = QRectF(
-                contentRect.left() + rect.left() * renderScale,
-                contentRect.top() + rect.top() * renderScale,
-                rect.width() * renderScale,
-                rect.height() * renderScale);
-            rects.append(rect);
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const QString plainQuery = plainLetters(query);
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        const QString text = plainLetters(block.text().replace(QChar::Nbsp, QLatin1Char(' ')));
+        const auto isPart = [&text](qsizetype at) {
+            return at >= 0 && at < text.size() && (text.at(at).isLetterOrNumber() || text.at(at) == QLatin1Char('_'));
+        };
+        qsizetype at = text.indexOf(plainQuery, 0, cs);
+        while (at >= 0) {
+            const qsizetype end = at + plainQuery.size();
+            if (wholeWord && (isPart(at - 1) || isPart(end))) {
+                at = text.indexOf(plainQuery, at + 1, cs);
+                continue;
+            }
+            const QRectF rect = documentRangeRect(*document, block.position() + int(at), block.position() + int(end));
+            if (!rect.isNull()) {
+                rects.append(QRectF(contentRect.topLeft() + rect.topLeft() * renderScale, rect.size() * renderScale));
+            }
+            at = text.indexOf(plainQuery, end, cs);
         }
     }
     // A formula is found by its LaTeX
-    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
     for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
         for (auto it = block.begin(); !it.atEnd(); ++it) {
             const QTextFragment f = it.fragment();
