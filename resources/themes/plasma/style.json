@@ -1,0 +1,18 @@
+{
+    "format": 1,
+    "name": "Plasma",
+    "font": ["Noto Sans"],
+    "fontSize": 14, "strong": 600, "iconSize": 22,
+    "corners": { "surface": 5, "tray": 5, "sheet": 5, "button": 5, "field": 5, "item": 5, "chip": 5, "tile": 5, "track": 5, "tab": 5 },
+    "looks": { "knob": "full", "tabs": "joined", "choice": "track", "choiceBar": false, "outlines": true, "fieldOutline": true, "trackOutline": true, "systemColors": true },
+    "colors": {
+        "light": { "around": "#d3d5d7", "surface": "#eff0f1", "bar": "#dee0e2", "side": "#eff0f1", "page": "#ffffff", "sunken": "#fcfcfc", "text": "#232629", "dim": "#566370", "outline": "#c4c6c8",
+                   "accent": "#3daee9", "accentText": "#1f6fa5", "accentInk": "#ffffff", "chosen": "#badcef", "chosenInk": "#232629", "danger": "#c3303f" },
+        "dark": { "around": "#1b1e20", "surface": "#292c30", "bar": "#292c30", "side": "#202326", "page": "#141618", "sunken": "#141618", "text": "#fcfcfc", "dim": "#a1a9b1", "outline": "#535659",
+                  "accent": "#3daee9", "accentText": "#5bbdf0", "accentInk": "#ffffff", "chosen": "#2b5168", "chosenInk": "#fcfcfc", "danger": "#f0707c" }
+    },
+    "shadows": {
+        "light": { "low": [[1, 3, 0, 14], [2, 8, 0, 8]], "high": [[1, 4, 0, 14], [6, 22, 0, 18]] },
+        "dark": { "low": [[1, 3, 0, 40], [2, 8, 0, 24]], "high": [[1, 4, 0, 40], [6, 22, 0, 45]] }
+    }
+}

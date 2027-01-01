@@ -680,6 +680,9 @@ void WordEditor::edit(const std::function<void()>& change, How how)
         }
     }
     changed |= m_open && followFormula();
+    if (changed) {
+        StyledText::centerFormulas(doc, m_base);
+    }
     m_runAt = m_input->cursorPosition();
     --m_busy;
     if (!m_open) {
@@ -698,6 +701,9 @@ void WordEditor::tellChanged()
     m_keptBefore = -1;
     m_typedFrom = m_typedTo = -1;
     m_run = How::Look;
+    ++m_busy;
+    StyledText::centerFormulas(*m_input->doc(), m_base);
+    --m_busy;
     putOnLines();
     onChanged();
     put();
@@ -844,6 +850,13 @@ void WordEditor::afterTyping(int from, int to, bool inFormula)
     if (!m_plain && to > from && !inFormula) {
         shortcuts(to);
     }
+    if (!inFormula && !m_formula) {
+        const int letters = doc.characterCount();
+        giveOwnLine(doc.findBlock(m_input->cursorPosition()));
+        if (doc.characterCount() != letters) {
+            m_typedFrom = m_typedTo = -1;
+        }
+    }
 }
 
 /// Paragraphs that were joined or split may have got words that look like another heading,
@@ -900,6 +913,9 @@ void WordEditor::shortcuts(int at)
         return;
     }
     const TextParagraph is = StyledText::paragraph(block);
+    if (endsOwnFormula(at)) {
+        return;
+    }
     if (before.endsWith(QLatin1Char('$'))) {
         static const QRegularExpression dollars(QStringLiteral("(?<![\\\\$])(\\$\\$?)(?![\\s$])([^$\\x{FFFC}\\x{2028}]*[^\\s\\\\$\\x{FFFC}\\x{2028}])\\1$"));
         static const QRegularExpression amount(QStringLiteral("^[\\d\\s.,:;!?/-]*$"));
@@ -923,6 +939,9 @@ void WordEditor::shortcuts(int at)
             m_typedFrom = m_typedTo = -1;
         }
         return;
+    }
+    if ((before.endsWith(QLatin1Char(' ')) || before.endsWith(QLatin1Char('*'))) && beginOfOwn(block).isValid()) {
+        return;  // "- " is a minus there
     }
     if (before.endsWith(QLatin1Char(' '))) {
         static const QRegularExpression start(QStringLiteral("^(?:([-*+\\x{2022}])|(\\d{1,6})[.)]|(#{1,6})|\\[([ xX]?)\\]) $"));
@@ -982,6 +1001,151 @@ void WordEditor::shortcuts(int at)
         m_next = was;  // and it ends here
         m_nextAt = end;
         m_typedFrom = m_typedTo = -1;
+    }
+}
+
+QTextBlock WordEditor::beginOfOwn(const QTextBlock& block)
+{
+    constexpr int kMostLines = 50;
+    const QLatin1String signs("$$");
+    QTextBlock up = block.previous();
+    for (int i = 0; i < kMostLines && up.isValid(); ++i, up = up.previous()) {
+        const QString line = up.text().trimmed();
+        if (line.isEmpty() || line.contains(QChar::ObjectReplacementCharacter) || up.textList()) {
+            return {};  // LaTeX doesn't go on after an empty line either
+        }
+        if (line.startsWith(signs)) {
+            return line.count(QLatin1Char('$')) == 2 ? up : QTextBlock();
+        }
+        if (line.contains(QLatin1Char('$'))) {
+            return {};
+        }
+    }
+    return {};
+}
+
+/// `$$` typed behind what another one began, in this line or further up
+bool WordEditor::endsOwnFormula(int at)
+{
+    QTextDocument& doc = *m_input->doc();
+    const QTextBlock block = doc.findBlock(at);
+    const QString before = block.text().left(at - block.position());
+    if (!before.endsWith(QLatin1String("$$")) || before.endsWith(QLatin1String("\\$$"))) {
+        return false;
+    }
+    static const QRegularExpression inLine(QStringLiteral("(?<![\\\\$])\\$\\$(?!\\$)([^$\\x{FFFC}\\x{2028}]+)\\$\\$$"));
+    TextPiece piece;
+    int from = -1;
+    if (const QRegularExpressionMatch m = inLine.match(before); m.hasMatch()) {
+        piece.text = m.captured(1);
+        from = block.position() + int(m.capturedStart(0));
+    } else if (const QTextBlock first = beginOfOwn(block); first.isValid() && before.count(QLatin1Char('$')) == 2
+               && !before.contains(QChar::ObjectReplacementCharacter)) {
+        QStringList lines;
+        for (QTextBlock line = first; line.isValid() && line != block; line = line.next()) {
+            lines += line.text();
+        }
+        lines += before.chopped(2);
+        piece.text = lines.join(QLatin1Char(' ')).replace(QChar(QChar::LineSeparator), QLatin1Char(' '));
+        from = first.position() + int(first.text().indexOf(QLatin1String("$$")));
+        piece.text.remove(0, from - first.position() + 2);
+    }
+    piece.text = piece.text.simplified();
+    static const QRegularExpression amount(QStringLiteral("^[\\d\\s.,:;!?/-]*$"));
+    if (from < 0 || amount.match(piece.text).hasMatch() || !Formula::of(piece.text, true)->isGood()) {
+        return false;
+    }
+    keep(step());
+    QTextCursor c(&doc);
+    c.beginEditBlock();
+    c.setPosition(from);
+    c.setPosition(at, QTextCursor::KeepAnchor);
+    TextPiece look = StyledText::look(c.charFormat());
+    look.text = piece.text;
+    look.formula = TextPiece::Formula::Own;
+    c.removeSelectedText();
+    StyledText::insertPiece(c, look, StyledText::heading(c.block()), m_base);
+    c.endEditBlock();
+    giveOwnLine(c.block());
+    m_typedFrom = m_typedTo = -1;
+    return true;
+}
+
+/// Words beside a formula between `$$` go to the line above or below it.
+void WordEditor::giveOwnLine(const QTextBlock& block)
+{
+    if (m_plain || block.length() <= 2 || StyledText::hasOnlyFormula(block)) {
+        return;
+    }
+    const auto ownAt = [](const QTextBlock& block, int from) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment f = it.fragment();
+            if (StyledText::isFormula(f.charFormat()) && StyledText::formulaOf(f.charFormat()).formula == TextPiece::Formula::Own
+                && f.position() + f.length() > from) {
+                return qMax(from, f.position());
+            }
+        }
+        return -1;
+    };
+    QTextDocument& doc = *m_input->doc();
+    const TextParagraph p = StyledText::paragraph(block);
+    const bool splits = p.list == TextParagraph::List::No && p.heading == 0;
+    const QChar line(QChar::LineSeparator), space(QLatin1Char(' '));
+    int cursor = m_input->cursorPosition();
+    if (hasSelection()) {
+        return;
+    }
+    QTextCursor c(&doc);
+    bool begun = false;
+    // Takes @p take letters away at @p at and begins a line there. The cursor stays with the words it is at.
+    const auto part = [&](int at, int take, bool stays) {
+        if (!begun) {
+            c.beginEditBlock();
+            begun = true;
+        }
+        c.setPosition(at);
+        c.setPosition(at + take, QTextCursor::KeepAnchor);
+        const QTextCharFormat look = c.charFormat();
+        const QTextCharFormat format = StyledText::isFormula(look) ? StyledText::charFormat(TextPiece(), p.heading, m_base) : look;
+        c.removeSelectedText();
+        cursor = cursor <= at ? cursor : qMax(at, cursor - take);
+        const bool moves = cursor > at || (cursor == at && !stays);
+        if (splits) {
+            c.insertBlock(c.blockFormat(), format);
+        } else {
+            c.insertText(QString(line), format);
+        }
+        cursor += moves ? 1 : 0;
+    };
+    QTextBlock now = block;
+    int from = now.position();
+    for (int at = ownAt(now, from); at >= 0; at = ownAt(now, from)) {
+        const auto letter = [&](int i) { return doc.characterAt(i); };
+        if (at > now.position() && (splits || letter(at - 1) != line)) {
+            int first = at;
+            while (first > now.position() && (letter(first - 1) == space || (splits && letter(first - 1) == line))) {
+                --first;
+            }
+            const int before = doc.characterCount();
+            part(first, at - first, true);
+            at += doc.characterCount() - before;
+        }
+        now = doc.findBlock(at);
+        from = at + 1;
+        const int end = now.position() + now.length() - 1;
+        if (from < end && (splits || letter(from) != line)) {
+            int last = from;
+            while (last < end && (letter(last) == space || (splits && letter(last) == line))) {
+                ++last;
+            }
+            part(from, last - from, false);
+            now = doc.findBlock(from + 1);
+            from += 1;
+        }
+    }
+    if (begun) {
+        c.endEditBlock();
+        select(cursor, cursor);
     }
 }
 
@@ -1133,6 +1297,9 @@ void WordEditor::closeFormula(const Open& open)
             : end >= open.from + open.edge() ? open.from + length : qMin(end, open.from);
     }
     select(ends[0], ends[1]);
+    if (open.piece.formula == TextPiece::Formula::Own) {
+        giveOwnLine(m_input->doc()->findBlock(open.from));
+    }
 }
 
 bool WordEditor::followFormula()
@@ -1319,6 +1486,35 @@ bool WordEditor::endsFormula()
 QString WordEditor::latex() const { return openNow().piece.text; }
 bool WordEditor::isFormulaOwn() const { return openNow().piece.formula == TextPiece::Formula::Own; }
 
+void WordEditor::setFormulaOwn(bool own)
+{
+    if (m_plain) {
+        return;
+    }
+    finishComposing();
+    edit([&] {
+        if (!m_formula) {
+            beginFormula();
+        }
+        const Open open = openNow();
+        if (!open.number || isFormulaOwn() == own) {
+            return;
+        }
+        const int in = qBound(0, m_input->cursorPosition() - open.from - open.edge(), int(open.piece.text.size()));
+        TextPiece piece = open.piece;
+        piece.formula = own ? TextPiece::Formula::Own : TextPiece::Formula::Line;
+        QTextCursor c(m_input->doc());
+        c.beginEditBlock();
+        c.setPosition(open.from);
+        c.setPosition(open.to, QTextCursor::KeepAnchor);
+        c.removeSelectedText();
+        const int from = newFormula(c, piece);
+        c.endEditBlock();
+        const int at = from + openNow().edge() + in;
+        select(at, at);
+    });
+}
+
 void WordEditor::formula()
 {
     if (m_plain) {
@@ -1459,7 +1655,7 @@ QStringList WordEditor::names()
             QStringLiteral("text.heading_3"), QStringLiteral("text.points"), QStringLiteral("text.numbers"),
             QStringLiteral("text.boxes"), QStringLiteral("text.deeper"), QStringLiteral("text.less_deep"),
             QStringLiteral("text.left"), QStringLiteral("text.center"), QStringLiteral("text.right"),
-            QStringLiteral("text.larger"), QStringLiteral("text.smaller"), QStringLiteral("text.formula"),
+            QStringLiteral("text.larger"), QStringLiteral("text.smaller"), QStringLiteral("text.formula"), QStringLiteral("text.formula_own"),
             QStringLiteral("text.done")};
 }
 
@@ -1512,6 +1708,7 @@ bool WordEditor::act(const QString& name)
         {QStringLiteral("text.larger"), [](WordEditor& e) { e.setSize(e.stepSize(1)); }},
         {QStringLiteral("text.smaller"), [](WordEditor& e) { e.setSize(e.stepSize(-1)); }},
         {QStringLiteral("text.formula"), [](WordEditor& e) { e.formula(); }},
+        {QStringLiteral("text.formula_own"), [](WordEditor& e) { e.setFormulaOwn(!e.inFormula() || !e.isFormulaOwn()); }},
         {QStringLiteral("text.done"), [](WordEditor& e) { e.onDone(); }},
     };
     const auto found = all.constFind(name);
@@ -1728,6 +1925,12 @@ bool WordEditor::backspace()
     c.setPosition(at);
     if (!c.atBlockStart() && StyledText::isFormula(c.charFormat())) {
         openFormula(at - 1, true);
+        return true;
+    }
+    // From the words below one, which can't join it
+    if (c.atBlockStart() && c.block().length() > 1 && StyledText::hasOnlyFormula(c.block().previous())
+        && !StyledText::hasOnlyFormula(c.block()) && c.block().previous().length() == 2) {
+        openFormula(at - 2, true);
         return true;
     }
     return false;
@@ -1974,13 +2177,21 @@ void WordEditor::setList(TextParagraph::List list)
     });
 }
 
+TextAlignment WordEditor::align() const
+{
+    const QTextBlock block = m_input->doc()->findBlock(m_input->selectionStart());
+    return StyledText::paragraph(block).align.value_or(StyledText::usualAlign(block, m_base));
+}
+
 void WordEditor::setAlign(TextAlignment align)
 {
     if (isNote()) {
         return;
     }
-    changeParagraphs([this, align](TextParagraph& p, int) {
-        p.align = align == m_base.align ? std::nullopt : std::optional(align);
+    QTextDocument& doc = *m_input->doc();
+    changeParagraphs([&, align](TextParagraph& p, int index) {
+        const QTextBlock block = doc.findBlockByNumber(doc.findBlock(m_input->selectionStart()).blockNumber() + index);
+        p.align = align == StyledText::usualAlign(block, m_base) ? std::nullopt : std::optional(align);
     });
 }
 
@@ -2035,7 +2246,17 @@ StyledText WordEditor::fromMime(const QMimeData* data, bool plain)
             return text;
         }
     }
-    return data->hasText() ? StyledText::fromPlain(data->text()) : StyledText();
+    if (!data->hasText()) {
+        return {};
+    }
+    // Written in LaTeX somewhere else. "$HOME:$PATH" isn't.
+    static const QRegularExpression latex(QStringLiteral("\\$[^$]*(?:\\\\[a-zA-Z{]|\\^|_\\{)|\\$\\$[^$]+\\$\\$"));
+    if (!plain && latex.match(data->text()).hasMatch()) {
+        QStringList formulas;
+        const QString rest = StyledText::withoutFormulas(data->text(), formulas);
+        return StyledText::fromPlain(rest).withFormulas(formulas);
+    }
+    return StyledText::fromPlain(data->text());
 }
 
 void WordEditor::copy()
@@ -2097,6 +2318,8 @@ void WordEditor::insert(const StyledText& given)
         text.insert(c, m_base);
         m_input->setCursorPosition(c.position());
         tidy(from, c.position());
+        giveOwnLine(m_input->doc()->findBlock(c.position()));
+        giveOwnLine(m_input->doc()->findBlock(from));
     });
 }
 

@@ -107,9 +107,20 @@ user preference: "System engine" or "Built-in engine".
 **The wish of the community (Dec 2026):** write anywhere, at any size, and it is read. Today this is only reliable with one character in
 each square of a grid, which nobody likes to write in.
 
+**Where the complaints come from** (the maintainer, 2026-12-31): mainly Linux and Android. Debian and Arch Linux; plain Android, several
+Samsung One UI versions, and a HarmonyOS 4 that runs only the Android build. Reading works best on Windows, but that engine exists only
+there, which is no base to build on. So:
+
+- **The aim is one engine of our own on every system (O5), in 2.0.0.** It is the default wherever it reads better than what the system
+  has, on the O1 pages. The engines of the systems stay as a choice.
+- It has to work without Google services, without a network and on a slow tablet. Its size in the packages counts, too.
+- Which model it uses is decided by O1. Linux already has one through ONNX Runtime (PP-OCRv5 mobile), which is the first candidate.
+- **If no model is good enough by then,** O6 still helps every engine, and 2.0.0 says plainly what it can and can't read.
+
 **O1, small.** 20 to 30 pages by several people, in Chinese, English and both mixed: neat and fast, small and large, slanted, on
 blank, lined and squared paper. Each with its right text and where its lines are. Only from people who agree; what may not be
-published stays out of the repository. For every engine two numbers: mistakes with **our** lines, and with the lines given **by hand**.
+published stays out of the repository. The maintainer asks in the group and says when there are pages; until then O6 is built and tested with
+strokes that are made up or recorded on our own devices. For every engine two numbers: mistakes with **our** lines, and with the lines given **by hand**.
 The difference is what O6 can win. What is left is the engine itself (O2 to O4).
 
 **O6, lines and characters from the strokes.**
@@ -135,4 +146,4 @@ without a single mistake, so it isn't perfect either. A commercial engine such a
 | O2 | Preprocessing fixes | S–M | Linux Latin CER improves measurably on O1, with no regression on macOS Vision (they share the rasterizer) |
 | O3 | Beam search and lexicon | M | Further CER drop on Latin |
 | O4 | Model evaluation and selection | M | A decision record. Optional model downloads wired through the existing on-demand downloader. |
-| O5 | Built-in engine on Android without GMS and on HarmonyOS | M | OCR available on those devices |
+| O5 | One engine of our own on every system (§3). In 2.0.0 | L | Linux, Android with and without Google services, Windows and macOS read the O1 pages with it, equally well |

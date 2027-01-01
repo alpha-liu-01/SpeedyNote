@@ -6,12 +6,14 @@
 | `adwaita/icons`: eraser, lasso, hand, text, note, pin, layers, front | [GNOME icon development kit](https://gitlab.gnome.org/Teams/Design/icon-development-kit) | CC0 |
 | `adwaita/icons`: marker, highlighter, laser, line, shapes, arrow, rectangle, ellipse, triangle, polygon, boxes, formula, text-color, text-style | SpeedyNote | GPL 3 |
 | `material/icons` | [Material Symbols](https://github.com/google/material-design-icons), Google | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| `plasma/icons` | [Breeze icons](https://invent.kde.org/frameworks/breeze-icons), KDE: Uri Herrera, Noah Davis, Niccolò Venerandi and others | [LGPL 3 or later](https://www.gnu.org/licenses/lgpl-3.0.html), with [KDE's clarification](https://invent.kde.org/frameworks/breeze-icons/-/blob/master/COPYING-ICONS) for icons |
 | `winui/icons` | [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons), Microsoft | MIT, below |
 
 `apple` has no icons of its own. It names SF Symbols, which macOS and iPadOS draw for the app while it runs. Apple allows
 these only in apps for its own systems, so neither the symbols nor pictures of them may be put into this folder.
 
-Changes: some were renamed, and their colour was set to the one that SpeedyNote replaces.
+Changes: some were renamed, and their colour was set to the one that SpeedyNote replaces. In those of Breeze, colours moved from CSS into
+attributes.
 
 ## Fluent UI System Icons
 

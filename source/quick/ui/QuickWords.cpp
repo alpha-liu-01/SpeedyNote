@@ -195,6 +195,7 @@ void QuickWords::registerActions()
         {"larger", "Ctrl+Shift+.", tr("Larger")},
         {"smaller", "Ctrl+Shift+,", tr("Smaller")},
         {"formula", "Ctrl+M", tr("Formula")},
+        {"formula_own", "Ctrl+Shift+M", tr("Formula on a Line of Its Own")},
         {"done", "Ctrl+Return", tr("Done")},
     };
     for (const auto& action : actions) {
@@ -359,6 +360,7 @@ QVariantMap QuickWords::lookOf(const QString& of) const
             return mapOf({}, {}, {});
         }
         QVariantMap map = mapOf(m_editor->look(), m_editor->paragraph(), m_editor->base());
+        map.insert(QStringLiteral("align"), QLatin1String(kAligns[int(m_editor->align())]));
         map.insert(QStringLiteral("marked"), m_editor->hasSelection());
         map.insert(QStringLiteral("formula"), m_editor->inFormula());
         map.insert(QStringLiteral("latex"), m_editor->latex());

@@ -21,7 +21,7 @@ OCR engines, the CLI and the test suites all carry over. What changes:
 |---|---|---|
 | Low frame rate on high-DPI / 120 Hz Android | GPU canvas (QRhi) with ink as retained GPU geometry, a tiled PDF pyramid, and vsync-paced gestures. The CPU renderer stays as a fallback. | [R: Rendering](03_RENDERING.md) |
 | UI looks dated, especially on mobile | **A remake, not a reskin:** one window for the whole app, a design system (tokens, SVG icons, ThemeManager), new canvas chrome, adaptive layouts, and motion that runs on the GPU. **Built with Qt Quick** ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)). | [U: UI & Platform](04_UI_AND_PLATFORM.md) |
-| Handwriting recognition is only reliable in the squares of a grid, and worst on Linux | Find the lines and characters without help from the paper (2.0). An eval harness, preprocessing fixes, LM decoding, and model upgrades chosen by measurement. A portable engine for Android without GMS and for HarmonyOS (2.1). | [O: OCR](05_OCR.md) |
+| Handwriting recognition is only reliable in the squares of a grid, and worst on Linux | Find the lines and characters without help from the paper (2.0). An eval harness, preprocessing fixes, LM decoding, and model upgrades chosen by measurement. One portable engine of our own on every system (2.0). | [O: OCR](05_OCR.md) |
 | No GUI sync | Sync-safe bundle format v4, page-level 3-way merge, folder-sync support, then built-in WebDAV. Experimental in 2.0. | [S: Sync](06_SYNC.md) |
 | Android performs and looks worst, yet is ≈ 52% of downloads | Android becomes the **primary reference platform**. `PlatformServices` handles system integration (insets, back, stylus buttons, accent, icons), with tiered polish per platform. | [P: Platforms](07_PLATFORMS.md) |
 | Missing features, and existing ones with gaps | Autosave, one notebook in two views, more page layouts, templates, new tools, converters, complete PDF export. | [F and E: Features](08_FEATURES.md) |
@@ -83,7 +83,7 @@ to 6.12.1 (`docs/ANDROID_BUG_TRACKING.md`).
                                                 P1 touch, A2, A4   A8, A10, W1–W3,
                                                                    I1, I2)
  Sync                                           S3b (CLI only)                      S3b (GUI)
- OCR                                                                                O1, O6, O2     O3, O4, O5
+ OCR                                                                                O1, O6, O5, O2  O3, O4
  Asked for                                                                          F8b, U8, #406
 ```
 
@@ -183,11 +183,12 @@ short (§6). Each phase ends with something the group can try.
 1. **What the group asked for, the small ones.**
    - **#406** by KevinElvis119: drag tabs on phones, lock the zoom, keep pages centred, hide the tab bar, the whole screen on Android.
      The setting for the orientation of the screen waits for a test on a tablet with Android 16.
-   - **F8b, formulas as people know them from LaTeX** ([08 §2](08_FEATURES.md#2-new-features)): `$…$` in the line, `$$…$$` always on
+   - **F8b, formulas as people know them from LaTeX** (built 2026-12-31; [08 §2](08_FEATURES.md#2-new-features)): `$…$` in the line, `$$…$$` always on
      a line of its own and centred, also when it is typed over several lines. Tall formulas no longer run into the next line.
-   - **U8, a style for Plasma** ([04 §3](04_UI_AND_PLATFORM.md#styles)), chosen by itself there.
+   - **U8, a style for Plasma** (built 2026-12-31; [04 §3](04_UI_AND_PLATFORM.md#styles)), chosen by itself there.
 2. **OCR that needs no grid** ([05 §3](05_OCR.md#3-what-20-does-reading-without-a-grid)): **O1** in a small form (what is
-   right is measured, not guessed), then **O6** (finding lines and characters from the strokes), then what of **O2** the numbers ask for.
+   right is measured, not guessed), then **O6** (finding lines and characters from the strokes), **O5** (one engine of our own on every system, the default
+   wherever it reads better than the system's), then what of **O2** the numbers ask for. Most complaints come from Linux and Android.
    The least certain part of 2.0: how good it gets is known only after O1.
 3. **Sync in the app**: **S3a** and the GUI of **S3b**, WebDAV with automatic sync, labelled *Experimental*. It is a setting of a
    notes folder (F11). With it folder access on Android and iPad (**A9**, **I3**).
@@ -203,12 +204,12 @@ short (§6). Each phase ends with something the group can try.
 - Opacity and lock of layers: both are in the file and are drawn, but had no switch in the old UI either.
 - **F12**: things beside the page. More than two panes (F4). Handwritten formulas to LaTeX (OCR).
 - Preview of the back gesture on Android 13 and newer. Qt has nothing for it yet.
-- **O4, O5, A11**, a possible App Store release (D16), HarmonyOS on official Qt.
+- **O4, A11**, a possible App Store release (D16), HarmonyOS on official Qt.
 
 ### OCR
 **Changed on December 31, 2026:** O1 and O6 belong to 2.0.0 now, because that is what the community misses most. O3 (decoding with a
-language model), O4 (other models) and O5 (a built-in engine for Android without Google services and for HarmonyOS) come after 2.0,
-unless O1 shows that one of them is what counts. Issue #380 (OCR does nothing in the Flatpak): the Flatpak reads and finds the text,
+language model) and O4 (other models) come after 2.0, unless O1 shows that one of them is what counts. O5 was among them until the same
+day: the engine that reads best runs only on Windows, and what works on one system only can't be the answer. Issue #380 (OCR does nothing in the Flatpak): the Flatpak reads and finds the text,
 but nobody was told. The new UI says what was found and shows it.
 
 ## 4. The 1.x branch and early fixes

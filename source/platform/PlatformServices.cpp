@@ -98,6 +98,7 @@ QColor PlatformServices::accent() const { return {}; }
 
 std::optional<bool> PlatformServices::isDark() const { return {}; }
 
+PlatformServices::Scheme PlatformServices::scheme() const { return {}; }
 PlatformServices::Contrast PlatformServices::contrast() const { return {}; }
 
 QImage PlatformServices::symbol(const QString&, const QColor&, int) const { return {}; }

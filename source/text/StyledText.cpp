@@ -586,6 +586,10 @@ QString StyledText::toMarkdown() const
         if (p.heading > 0 && !words.isEmpty()) {
             before += QString(p.heading, QLatin1Char('#')) + QLatin1Char(' ');
         }
+        if (list || p.heading > 0) {
+            // In one line, or it would be several entries when it is read. There they get their lines back.
+            words.replace(QStringLiteral("\u2028$$"), QLatin1String(" $$")).replace(QStringLiteral("$$\u2028"), QLatin1String("$$ "));
+        }
         // A list ends with an empty line, or the next words belonged to its last entry
         if (inList && !list && !words.isEmpty() && !lines.last().isEmpty()) {
             lines.append(QString());
@@ -701,7 +705,62 @@ StyledText StyledText::withFormulas(const QStringList& formulas) const
             append(paragraph.pieces, rest);
         }
     }
-    return StyledText(all);
+    return StyledText(all).withOwnLines();
+}
+
+StyledText StyledText::withOwnLines() const
+{
+    const auto isOwn = [](const TextPiece& piece) { return piece.formula == TextPiece::Formula::Own; };
+    if (std::none_of(m_paragraphs.begin(), m_paragraphs.end(), [&](const TextParagraph& p) {
+            return p.pieces.size() > 1 && std::any_of(p.pieces.begin(), p.pieces.end(), isOwn);
+        })) {
+        return *this;
+    }
+    QList<TextParagraph> all;
+    for (const TextParagraph& p : m_paragraphs) {
+        const bool splits = p.list == TextParagraph::List::No && p.heading == 0;
+        TextParagraph part = p;
+        part.pieces.clear();
+        bool behind = false;     // one of them
+        for (TextPiece piece : p.pieces) {
+            const bool own = isOwn(piece);
+            if (piece.formula == TextPiece::Formula::No && behind) {
+                while (piece.text.startsWith(QLatin1Char(' ')) || (splits && piece.text.startsWith(kLineBreak))) {
+                    piece.text.remove(0, 1);
+                }
+            }
+            if (piece.formula == TextPiece::Formula::No && piece.text.isEmpty()) {
+                continue;
+            }
+            const bool after = !part.pieces.isEmpty() && isOwn(part.pieces.last());
+            if ((own || after) && !part.pieces.isEmpty()) {
+                TextPiece& last = part.pieces.last();
+                if (last.formula == TextPiece::Formula::No) {
+                    while (last.text.endsWith(QLatin1Char(' ')) || (splits && last.text.endsWith(kLineBreak))) {
+                        last.text.chop(1);
+                    }
+                    if (last.text.isEmpty()) {
+                        part.pieces.removeLast();
+                    }
+                }
+                if (splits) {
+                    if (!part.pieces.isEmpty()) {
+                        all.append(part);
+                    }
+                    part.pieces.clear();
+                } else if (!part.pieces.isEmpty() && !(part.pieces.last().text.endsWith(kLineBreak) && !after)
+                           && !(piece.formula == TextPiece::Formula::No && piece.text.startsWith(kLineBreak))) {
+                    TextPiece line = own ? TextPiece() : piece;
+                    line.text = kLineBreak;
+                    append(part.pieces, line);
+                }
+            }
+            append(part.pieces, piece);
+            behind = own;
+        }
+        all.append(part);
+    }
+    return StyledText(all, m_other);
 }
 
 StyledText StyledText::fromPlain(const QString& text)
@@ -901,6 +960,61 @@ QString StyledText::words(const QTextDocument& document)
     return all;
 }
 
+bool StyledText::hasOnlyFormula(const QTextBlock& block)
+{
+    if (block.length() <= 1 || block.textList() || heading(block) > 0) {
+        return false;
+    }
+    int number = 0;
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const QTextCharFormat f = it.fragment().charFormat();
+        if (f.intProperty(kFormula) != int(TextPiece::Formula::Own)) {
+            return false;
+        }
+        if (isFormula(f)) {
+            return block.length() == 2;
+        }
+        if (number != 0 && number != openFormula(f)) {
+            return false;
+        }
+        number = openFormula(f);
+    }
+    return number != 0;
+}
+
+TextAlignment StyledText::usualAlign(const QTextBlock& block, const TextBase& base)
+{
+    return hasOnlyFormula(block) ? TextAlignment::Center : base.align;
+}
+
+bool StyledText::centerFormulas(QTextDocument& document, const TextBase& base)
+{
+    QTextCursor cursor(&document);
+    bool changed = false;
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        const QTextBlockFormat f = block.blockFormat();
+        if (f.hasProperty(kOwnAlign)) {
+            continue;
+        }
+        const Qt::Alignment wanted = qtAlignment(usualAlign(block, base));
+        if (f.alignment() == wanted) {
+            continue;
+        }
+        if (!changed) {
+            cursor.beginEditBlock();
+        }
+        changed = true;
+        cursor.setPosition(block.position());
+        QTextBlockFormat align;
+        align.setAlignment(wanted);
+        cursor.mergeBlockFormat(align);
+    }
+    if (changed) {
+        cursor.endEditBlock();
+    }
+    return changed;
+}
+
 int StyledText::heading(const QTextBlock& block) { return block.blockFormat().headingLevel(); }
 
 QTextBlockFormat StyledText::blockFormat(const TextParagraph& p, const TextBase& base)
@@ -912,7 +1026,9 @@ QTextBlockFormat StyledText::blockFormat(const TextParagraph& p, const TextBase&
     if (p.align) {
         f.setProperty(kOwnAlign, int(*p.align));
     }
-    f.setAlignment(qtAlignment(p.align.value_or(base.align)));
+    const bool alone = p.pieces.size() == 1 && p.pieces.first().formula == TextPiece::Formula::Own
+        && p.list == TextParagraph::List::No && p.heading == 0;
+    f.setAlignment(qtAlignment(p.align.value_or(alone ? TextAlignment::Center : base.align)));
     if (p.list == TextParagraph::List::No && p.indent > 0) {
         f.setIndent(p.indent);
     }
@@ -1093,12 +1209,15 @@ namespace {
 constexpr qreal kBase = 0.8;          ///< Where Qt puts the base line in a line of fixed height
 constexpr qreal kAboveLine = 0.5;     ///< The paper's line isn't covered: half of its width
 constexpr qreal kBelowBase = 0.3;     ///< Room for what is below the last base line, in lines
+constexpr qreal kApart = 0.1;         ///< Between two formulas, in lines
 constexpr qreal kNoMargin = -100000;  ///< Of two margins Qt takes the larger one
 
 /// What a paragraph needs beside one line for each of its lines
 struct Extra {
     int up = 0, down = 0;   ///< For each of them
     int before = 0;         ///< Once
+    qreal over = 0.0, under = 0.0;  ///< How far something reaches from its base line, in lines
+    bool formulas = false;
     qreal middle = 0.0;     ///< Of a formula alone: its base line isn't on one, but this much below where it would be
     /// Of its upper edge, from where its lines on the paper begin
     qreal shift(qreal lines) const { return ((1 - kBase) * up - kBase * down) * lines + middle; }
@@ -1111,6 +1230,8 @@ Extra extraOf(const QTextBlock& block, const TextBase& base, qreal room)
     const auto letters = [&](const QTextCharFormat& f) {
         const qreal size = f.hasProperty(QTextFormat::FontPixelSize) ? f.intProperty(QTextFormat::FontPixelSize) : base.size;
         extra.up = qMax(extra.up, more(size / base.lines - 1.0));
+        extra.over = qMax(extra.over, 0.72 * size / base.lines);
+        extra.under = qMax(extra.under, 0.22 * size / base.lines);
     };
     for (auto it = block.begin(); !it.atEnd(); ++it) {
         const QTextCharFormat f = it.fragment().charFormat();
@@ -1119,8 +1240,12 @@ Extra extraOf(const QTextBlock& block, const TextBase& base, qreal room)
             continue;
         }
         const FormulasInText::Measures m = FormulasInText::measure(f, room);
-        extra.up = qMax(extra.up, more(m.formula->height() * m.size * m.scale / base.lines - 0.85));
-        extra.down = qMax(extra.down, more(m.formula->depth() * m.size * m.scale / base.lines - 0.42));
+        const qreal over = m.formula->height() * m.size * m.scale / base.lines, under = m.formula->depth() * m.size * m.scale / base.lines;
+        extra.up = qMax(extra.up, more(over - 0.85));
+        extra.down = qMax(extra.down, more(under - 0.42));
+        extra.over = qMax(extra.over, over);
+        extra.under = qMax(extra.under, under);
+        extra.formulas = true;
     }
     if (block.length() <= 1) {
         letters(block.charFormat());
@@ -1137,7 +1262,12 @@ Extra extraOf(const QTextBlock& block, const TextBase& base, qreal room)
             extra.down = 0;
             const qreal wanted = (before + (extra.up + 1) * line + after + up - down) / 2.0;
             extra.middle = wanted - (extra.up + 1 - (1 - kBase)) * line;
+            extra.over -= extra.middle / line;
+            extra.under += extra.middle / line;
         }
+    }
+    if (extra.formulas && block.layout()->lineCount() > 1) {
+        extra.up += more(extra.over + extra.under + kApart - (1 + extra.up + extra.down));  // one below the other
     }
     const int heading = StyledText::heading(block);
     const QTextBlock above = block.previous();
@@ -1147,6 +1277,7 @@ Extra extraOf(const QTextBlock& block, const TextBase& base, qreal room)
 
 struct Ends {
     Extra first, last;
+    bool formulas = false;
 };
 
 Ends setLineHeights(QTextDocument& document, const TextBase& base)
@@ -1156,8 +1287,14 @@ Ends setLineHeights(QTextDocument& document, const TextBase& base)
     cursor.beginEditBlock();
     Extra above;
     for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
-        const Extra extra = extraOf(block, base, document.textWidth());
+        Extra extra = extraOf(block, base, document.textWidth());
         const bool first = block == document.begin();
+        if (!first && (extra.formulas || above.formulas)) {
+            // Each has room among words, but two of them may need it at the same place
+            const qreal there = 1 + extra.up + extra.before + above.down;
+            extra.up += qBound(0, int(std::ceil(above.under + extra.over + kApart - there - 0.02)), 50);
+        }
+        ends.formulas = ends.formulas || extra.formulas;
         ends.last = extra;
         if (first) {
             ends.first = extra;
@@ -1183,8 +1320,13 @@ Ends setLineHeights(QTextDocument& document, const TextBase& base)
 
 StyledText::OnLines StyledText::putOnLines(QTextDocument& document, const TextBase& base)
 {
-    const Ends ends = setLineHeights(document, base);
-    const qreal height = document.documentLayout()->documentSize().height();
+    Ends ends = setLineHeights(document, base);
+    qreal height = document.documentLayout()->documentSize().height();
+    if (ends.formulas) {
+        // Only now it is known which paragraphs have several lines
+        ends = setLineHeights(document, base);
+        height = document.documentLayout()->documentSize().height();
+    }
     straighten(document);
     const qreal first = ends.first.shift(base.lines), last = ends.last.shift(base.lines);
     const int lines = qMax(1, qRound((height + first - last) / base.lines));

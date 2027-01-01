@@ -21,7 +21,7 @@
 | F6 | Shape tool | U1, S1 | beta1 | M |
 | F7 | Laser pointer | U1 | alpha3 | S |
 | F8 | New text tool, with formulas | S1, U4 | beta1 | L |
-| F8b | Formulas as in LaTeX: `$$…$$` on its own line | F8 | 2.0.0 | S |
+| F8b | Formulas as in LaTeX: `$$…$$` on its own line. **Built** | F8 | 2.0.0 | S |
 | F9 | Converters from other apps | S1 | Xournal++ any time after alpha2, others 2.1+ | S–M each |
 | F10 | Extensions | F5a, F9, N2 | 2.1+ | see §4 |
 | F11 | One notes folder, real folders, "Move to" and "Save a copy" | F1, U7 | beta1 | M |
@@ -101,8 +101,10 @@ select a word and make it bold (#354), and Markdown can't express colours and si
   fractions, roots, sums and Greek letters for those without a keyboard. Drawn as shapes, also in the exported PDF.
 - **F8b, formulas as people know them from LaTeX** (asked for by the community, Dec 2026). `$…$` stands in the line. `$$…$$` always gets
   a line of its own, large and centred, also in the middle of a sentence, and also typed over several lines (`$$`, Enter, the formula,
-  Enter, `$$`). Now it stays in the sentence, isn't centred, and is not found over several lines. The *fx* button offers both. A formula
-  that is higher than a line of the paper takes as many as it needs; now it runs into the next one.
+  Enter, `$$`). A formula higher than a line of the paper takes as many as it needs, also below another high one.
+  **Built on December 31, 2026.** "On a line of its own" is a button in the formula bar and `Ctrl+Shift+M`. In lists and headings the
+  formula gets a line inside the entry. An alignment set by hand wins over the middle. LaTeX pasted as plain text becomes formulas, too.
+  In text boxes from beta1 a formula that already stands alone is centred now; one within a sentence stays there until that paragraph is edited.
 - **Tap and type.** The text tool is always in sight, also on phones, and no rectangle has to be drawn first. On a phone,
   new notebooks are canvases without edges, so that text has its normal size; a page comes closer while typing.
 - Text input on Android is the weakest point of Qt Widgets. Try it there **first**, as part of

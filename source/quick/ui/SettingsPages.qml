@@ -34,7 +34,7 @@ QtObject {
                 { kind: "switch", key: "tools/panOutsidePages", name: qsTr("Drag next to the page to move it"), note: qsTr("Works with a pen too."), words: "pan empty space" } ] } ] },
         { id: "look", icon: "look", name: qsTr("Appearance"), about: qsTr("Style, dark mode, layout"), groups: [
             { name: qsTr("Style"), rows: [
-                { kind: "styles", key: "theme/style", words: "style theme look adwaita winui material" },
+                { kind: "styles", key: "theme/style", words: "style theme look adwaita winui material plasma breeze" },
                 { kind: "few", key: "theme/look", name: qsTr("Light or dark"), choices: [["system", qsTr("System")], ["light", qsTr("Light")], ["dark", qsTr("Dark")]], words: "mode theme" },
                 { kind: "few", key: "useCustomAccentColor", name: qsTr("Accent colour"), choices: [[false, qsTr("The system's")], [true, qsTr("My own")]], words: "color" },
                 { kind: "colors", key: "customAccentColor", name: qsTr("My own"), needs: "useCustomAccentColor", choices: ["#3584e4", "#21a0a0", "#3a944a", "#c88800", "#ed5b00", "#e62d42", "#d56199", "#9141ac"], words: "accent color" },

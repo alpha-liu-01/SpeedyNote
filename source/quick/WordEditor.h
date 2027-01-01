@@ -65,6 +65,7 @@ public:
     // ----- The look of what is selected, or of what is typed next -----
     TextPiece look() const;
     TextParagraph paragraph() const;
+    TextAlignment align() const;
     const TextBase& base() const { return m_base; }
     void setBold(bool on);
     void setItalic(bool on);
@@ -87,6 +88,8 @@ public:
     bool inFormula() const { return m_formula != 0; }
     QString latex() const;
     bool isFormulaOwn() const;
+    /// On a line of its own (`$$`), or among the words (`$`). Without a formula it begins one.
+    void setFormulaOwn(bool own);
     /// Begins one, with what is selected; or leaves the one that the cursor is in.
     void formula();
     /// Into the formula, or into a new one. The cursor, or what is selected, goes where "|" is.
@@ -160,6 +163,10 @@ private:
     void edit(const std::function<void()>& change, How how = How::Other);
     void afterTyping(int from, int to, bool inFormula);
     void shortcuts(int at);
+    bool endsOwnFormula(int at);
+    /// What a `$$` in a line above began, up to @p block. Its first one, or none.
+    static QTextBlock beginOfOwn(const QTextBlock& block);
+    void giveOwnLine(const QTextBlock& block);
     void tidy(int from, int to);
     void changeLook(const std::function<void(TextPiece&)>& change);
     void changeParagraphs(const std::function<void(TextParagraph&, int index)>& change);

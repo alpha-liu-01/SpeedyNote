@@ -1,5 +1,5 @@
 // ============================================================================
-// LinuxServices - The accent colour of KDE, GNOME and others, and whether it is dark
+// LinuxServices - The accent colour of KDE, GNOME and others, Plasma's colour scheme, and whether it is dark
 // ============================================================================
 // They all say it through the desktop portal, which also works inside a Flatpak. Qt asks
 // there for light or dark as well, but only on some desktops: not on Sway, for example.
@@ -15,8 +15,10 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusVariant>
 #include <QMap>
+#include <QTimer>
 
 #include <optional>
+#include <tuple>
 #include <utility>
 
 namespace {
@@ -27,9 +29,34 @@ const QString kSettings = QStringLiteral("org.freedesktop.portal.Settings");
 const QString kGroup = QStringLiteral("org.freedesktop.appearance");
 const QString kAccent = QStringLiteral("accent-color");
 const QString kScheme = QStringLiteral("color-scheme");
+/// Only Plasma's portal has these. They are what is in ~/.config/kdeglobals.
+const QString kPlasma = QStringLiteral("org.kde.kdeglobals.");
+const QString kColors = kPlasma + QStringLiteral("Colors:");
+const QString kGeneral = kPlasma + QStringLiteral("General");
 using Groups = QMap<QString, QVariantMap>;
 /// The start waits so long for the answer, in ms, or the first picture would have another colour
 constexpr int kPatience = 150;
+
+/// Each colour of a scheme is told on its own. In ms
+constexpr int kAllOfThem = 80;
+
+/// "61,174,233", maybe with a fourth number, or "#3daee9"
+QColor colorFromText(const QString& text)
+{
+    const QStringList parts = text.split(QLatin1Char(','));
+    if (parts.size() < 3) {
+        return QColor(text);
+    }
+    int values[3] = {};
+    for (int i = 0; i < 3; ++i) {
+        bool ok = false;
+        values[i] = parts[i].trimmed().toInt(&ok);
+        if (!ok || values[i] < 0 || values[i] > 255) {
+            return {};
+        }
+    }
+    return QColor(values[0], values[1], values[2]);
+}
 
 /// Three numbers from 0 to 1. Others mean that the user has chosen none.
 QColor colorFrom(const QVariant& value)
@@ -62,25 +89,24 @@ public:
         }
         bus.connect(kService, kPath, kSettings, QStringLiteral("SettingChanged"), this,
                     SLOT(settingChanged(QString, QString, QDBusVariant)));
-        QDBusMessage call = QDBusMessage::createMethodCall(kService, kPath, kSettings, QStringLiteral("ReadAll"));
-        call << QStringList{kGroup};
-        const QDBusMessage answer = bus.call(call, QDBus::Block, kPatience);
+        // Plasma says this when another scheme has been chosen, outside of a Flatpak
+        bus.connect(QString(), QStringLiteral("/KGlobalSettings"), QStringLiteral("org.kde.KGlobalSettings"),
+                    QStringLiteral("notifyChange"), this, SLOT(readLater()));
+        m_later.setSingleShot(true);
+        m_later.setInterval(kAllOfThem);
+        connect(&m_later, &QTimer::timeout, this, &LinuxServices::ask);
+        const QDBusMessage answer = bus.call(question(), QDBus::Block, kPatience);
         if (answer.type() == QDBusMessage::ReplyMessage) {
             take(answer);
         } else if (answer.errorName() == QLatin1String("org.freedesktop.DBus.Error.NoReply")) {
             // It is only slow, maybe because it is being started
-            auto* const later = new QDBusPendingCallWatcher(bus.asyncCall(call), this);
-            connect(later, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* watcher) {
-                if (!watcher->isError() && take(watcher->reply())) {
-                    emit lookChanged();
-                }
-                watcher->deleteLater();
-            });
+            ask();
         }
     }
 
     QColor accent() const override { return m_accent; }
     std::optional<bool> isDark() const override { return m_dark; }
+    Scheme scheme() const override { return m_scheme; }
 
 private slots:
     void settingChanged(const QString& group, const QString& key, const QDBusVariant& value)
@@ -88,14 +114,64 @@ private slots:
         if (group == kGroup && set(key, value.variant())) {
             emit lookChanged();
         }
+        if (group.startsWith(kPlasma) || (group == kGroup && m_scheme.window.isValid())) {
+            readLater();
+        }
     }
+    void readLater() { m_later.start(); }
 
 private:
+    static QDBusMessage question()
+    {
+        QDBusMessage call = QDBusMessage::createMethodCall(kService, kPath, kSettings, QStringLiteral("ReadAll"));
+        call << QStringList{kGroup, kColors + QLatin1Char('*'), kGeneral};
+        return call;
+    }
+
+    void ask()
+    {
+        auto* const later = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(question()), this);
+        connect(later, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* watcher) {
+            if (!watcher->isError() && take(watcher->reply())) {
+                emit lookChanged();
+            }
+            watcher->deleteLater();
+        });
+    }
+
     bool take(const QDBusMessage& answer)
     {
-        const QVariantMap all = qdbus_cast<Groups>(answer.arguments().value(0)).value(kGroup);
+        const Groups groups = qdbus_cast<Groups>(answer.arguments().value(0));
+        const QVariantMap all = groups.value(kGroup);
+        const bool scheme = takeScheme(groups);
         const bool accent = set(kAccent, all.value(kAccent));
-        return set(kScheme, all.value(kScheme)) || accent;
+        return set(kScheme, all.value(kScheme)) || accent || scheme;
+    }
+
+    /// @return whether that is something new
+    bool takeScheme(const Groups& groups)
+    {
+        const auto color = [&groups](const char* of, const char* what) {
+            return colorFromText(groups.value(kColors + QLatin1String(of)).value(QLatin1String(what)).toString());
+        };
+        Scheme now;
+        now.window = color("Window", "BackgroundNormal");
+        now.text = color("Window", "ForegroundNormal");
+        now.dim = color("Window", "ForegroundInactive");
+        now.negative = color("Window", "ForegroundNegative");
+        now.view = color("View", "BackgroundNormal");
+        now.button = color("Button", "BackgroundNormal");
+        now.header = color("Header", "BackgroundNormal");
+        now.accent = color("Selection", "BackgroundNormal");
+        now.accentInk = color("Selection", "ForegroundNormal");
+        // "Noto Sans,10,-1,5,..."
+        now.font = groups.value(kGeneral).value(QStringLiteral("font")).toString().section(QLatin1Char(','), 0, 0).trimmed();
+        const auto all = [](const Scheme& s) {
+            return std::tie(s.window, s.text, s.dim, s.negative, s.view, s.button, s.header, s.accent, s.accentInk, s.font);
+        };
+        const bool other = all(now) != all(m_scheme);
+        m_scheme = now;
+        return other;
     }
 
     /// @return whether that is something new
@@ -115,6 +191,8 @@ private:
 
     QColor m_accent;
     std::optional<bool> m_dark;
+    Scheme m_scheme;
+    QTimer m_later;
 };
 
 } // namespace

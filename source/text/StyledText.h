@@ -101,6 +101,9 @@ public:
     /// Each becomes one letter, so that the rest can be read. withFormulas() puts them back.
     static QString withoutFormulas(const QString& markdown, QStringList& formulas);
     StyledText withFormulas(const QStringList& formulas) const;
+    /// What `$$` stands around has a line of its own, as in LaTeX: a paragraph, or in a list or a
+    /// heading a line of it.
+    StyledText withOwnLines() const;
     /// With @p change done to each piece. Null stays null.
     StyledText changed(const std::function<void(TextPiece&)>& change) const;
     /// With other colours, for paper that is lighter.
@@ -120,6 +123,13 @@ public:
     /// Each line of the text on one of the paper, `base.lines` apart. What is higher than that
     /// gets several, and a large heading one more above it. After every change of the text or its width.
     static OnLines putOnLines(QTextDocument& document, const TextBase& base);
+    /// A formula with a paragraph of its own is in the middle, unless that says something else.
+    /// Follows from the text, so it isn't stored. After every change. @return true if it changed something.
+    static bool centerFormulas(QTextDocument& document, const TextBase& base);
+    /// Such a paragraph, also while its formula is written
+    static bool hasOnlyFormula(const QTextBlock& block);
+    /// How it is aligned if it doesn't say so itself
+    static TextAlignment usualAlign(const QTextBlock& block, const TextBase& base);
     /// Qt leaves out of its reckoning that some fonts want more room between lines. After every layout.
     static void straighten(const QTextDocument& document);
     /// For text on lines that far apart: 20 for 32

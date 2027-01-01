@@ -200,10 +200,10 @@ phones too, but they are not the design target.
 The community asks for a Plasma look since the first builds of the new UI (Dec 2026), as Adwaita looks out of place there. Most
 of it comes free with 2.0:
 - **The Plasma look is a style** (U8, for 2.0.0) ([D6](02_ROADMAP.md#8-decisions-needed-from-the-maintainer), [04 §3](04_UI_AND_PLATFORM.md#styles)):
-  one file and icons, and a few lines that choose it on Plasma. Elsewhere on Linux the default stays Adwaita. Breeze icons were tried
-  in the mockups of beta1 for all of Linux and not chosen; for Plasma alone they are looked at again.
+  one file and icons, and a few lines that choose it on Plasma. Elsewhere on Linux the default stays Adwaita. It has Breeze's icons.
+  Built on December 31, 2026.
 - **On Plasma desktop** (cheap Linux-tier items):
-  - Follow the KDE colour scheme and accent through `QStyleHints` and the platform theme.
+  - Follow the KDE colour scheme, accent and font. Built with U8, through the desktop portal.
 - **On Plasma Mobile and postmarketOS:** the `FormFactor` Compact and Medium layouts
   and Touch density (U5) are exactly what mobile Linux needs. The **same code paths
   serve Android tablets and Linux tablets and phones**, so mobile Linux gets the

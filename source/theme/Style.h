@@ -9,7 +9,7 @@
 // are kept within limits, so no style can make the app unusable. How to make one is
 // in resources/themes/README.md.
 //
-// These come with the app: material, winui and adwaita, and on Apple's systems apple. The
+// These come with the app: material, winui, adwaita and plasma, and on Apple's systems apple. The
 // user's own are in a folder of the app's data and can't replace those.
 // ============================================================================
 
@@ -66,7 +66,7 @@ public:
 
     /// The styles there are, the app's own first.
     static QStringList available();
-    /// The one that belongs to the platform.
+    /// The one that belongs to the platform, and on Linux to the desktop.
     static QString usual();
     /// Reads a style. There always is one: with an unknown @p id it is the usual one,
     /// and problem() says so.
@@ -118,6 +118,20 @@ public:
     };
     Style withContrast(const Contrast& colors = {}) const;
 
+    /// The colours and the font that the user has chosen for the whole desktop (Plasma's colour scheme)
+    struct Scheme {
+        QColor window, view, button, header, text, dim, accent, accentInk, negative;
+        QString font;
+        bool operator==(const Scheme& o) const
+        {
+            return window == o.window && view == o.view && button == o.button && header == o.header && text == o.text
+                && dim == o.dim && accent == o.accent && accentInk == o.accentInk && negative == o.negative && font == o.font;
+        }
+    };
+    /// The same style in these, if it is one that follows them ("systemColors"). A scheme is either light or
+    /// dark; for the other one the style has its own. @p accent: another one than that of the scheme
+    Style withScheme(const Scheme& scheme, const QColor& accent = {}) const;
+
     /// Names of the same icon among those that the system has for its apps, the best first.
     /// Empty if this style has pictures only.
     QStringList symbols(const QString& name, bool filled) const;
@@ -153,4 +167,5 @@ private:
     bool m_fieldOutline = false;
     bool m_trackOutline = false;
     bool m_markedStrong = true;
+    bool m_systemColors = false;
 };

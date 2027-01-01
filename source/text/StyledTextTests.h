@@ -805,6 +805,67 @@ inline void testNotes()
         read(QString::fromUtf8(odd));
     }
     check(count(read(QStringLiteral("$$a\nb$$"))) == 1, "over two lines");
+
+    // What `$$` stands around has its own line
+    const auto lines = [&](const char* markdown) {
+        QStringList all;
+        const StyledText text = read(QString::fromUtf8(markdown));
+        for (const TextParagraph& p : text.paragraphs()) {
+            QString line;
+            for (const TextPiece& piece : p.pieces) {
+                line += piece.formula == TextPiece::Formula::Own ? QStringLiteral("[%1]").arg(piece.text) : piece.text;
+            }
+            all += line.replace(QChar(QChar::LineSeparator), QLatin1Char('|'));
+        }
+        return all.join(QLatin1Char('/'));
+    };
+    const std::pair<const char*, const char*> own[] = {
+        {"$$x$$", "[x]"}, {"so $$x$$", "so/[x]"}, {"$$x$$ so", "[x]/so"}, {"a $$x$$ b $$y$$ c", "a/[x]/b/[y]/c"}, {"$$x$$ $$y$$", "[x]/[y]"},
+        {"- a $$x$$ b", "a|[x]|b"}, {"- $$x$$ $$y$$", "[x]|[y]"}, {"a $x$ b", "a x b"}, {"# a $$x$$ b", "a|[x]|b"},
+    };
+    for (const auto& [markdown, wanted] : own) {
+        check(lines(markdown) == QLatin1String(wanted), markdown, lines(markdown));
+        const StyledText once = read(QString::fromUtf8(markdown));
+        const StyledText twice = read(once.toMarkdown());
+        check(twice == once && once.withOwnLines() == once, "again the same", QString::fromUtf8(QJsonDocument(twice.toJson({})).toJson(QJsonDocument::Compact) + "\n" + QJsonDocument(once.toJson({})).toJson(QJsonDocument::Compact)));
+    }
+
+    // Two high ones, one below the other: in two paragraphs, and in the lines of one
+    for (const char* latex : {"\\frac{\\frac{a}{b}}{\\frac{c}{d}}", "\\begin{matrix}a\\\\b\\\\c\\end{matrix}"}) {
+        TextPiece formula, words;
+        formula.text = QString::fromLatin1(latex);
+        words.text = QStringLiteral(" and some more words that need a line ");
+        for (const auto kind : {TextPiece::Formula::Line, TextPiece::Formula::Own}) {
+            formula.formula = kind;
+            TextParagraph one, wrapped;
+            one.pieces = {formula};
+            wrapped.pieces = {formula, words, formula, words, formula};
+            for (const StyledText& styled : {StyledText({one, one, one}), StyledText(QList<TextParagraph>{wrapped})}) {
+                TextBoxObject box;
+                box.textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+                box.setStyled(styled);
+                box.lineStep = 32;
+                box.fontSize = StyledText::sizeForLines(32);
+                box.reflowToWidth(260);
+                const QTextDocument& document = *box.ensureLayout()->document;
+                const std::shared_ptr<const Formula> drawn = Formula::of(formula.text, kind == TextPiece::Formula::Own);
+                QList<qreal> bases;
+                for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+                    for (int i = 0; i < block.layout()->lineCount(); ++i) {
+                        const QTextLine line = block.layout()->lineAt(i);
+                        if (block.text().mid(line.textStart(), line.textLength()).contains(QChar::ObjectReplacementCharacter)) {
+                            bases += block.layout()->position().y() + line.y() + line.ascent();
+                        }
+                    }
+                }
+                check(bases.size() >= 2, "several lines with formulas");
+                for (int i = 1; i < bases.size(); ++i) {
+                    check(bases[i] - bases[i - 1] >= (drawn->height() + drawn->depth()) * box.fontSize, "formulas don't touch each other",
+                          QStringLiteral("%1: %2 apart").arg(QLatin1String(latex)).arg(bases[i] - bases[i - 1]));
+                }
+            }
+        }
+    }
 }
 
 inline bool runAllTests()

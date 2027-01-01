@@ -122,6 +122,9 @@ void ThemeManager::refresh()
     const PlatformServices::Contrast colors = system.contrast();
     m_contrast = {colors.back, colors.text, colors.accent, colors.accentInk, colors.link};
     m_strong = findStrong(m_contrast);
+    const PlatformServices::Scheme scheme = system.scheme();
+    m_scheme = {scheme.window, scheme.view, scheme.button, scheme.header, scheme.text, scheme.dim, scheme.accent,
+                scheme.accentInk, scheme.negative, scheme.font};
     // The system's colours for strong contrast are dark or light whatever was chosen here
     m_dark = colors.back.isValid() ? colors.back.lightness() < 128 : findDark();
     m_dense = findDense();
@@ -149,7 +152,7 @@ void ThemeManager::refresh()
 
 ThemeManager::State ThemeManager::state() const
 {
-    return {m_dark, m_dense, chosenAccent(), Settings::get(Option::style), m_strong, m_contrast};
+    return {m_dark, m_dense, chosenAccent(), Settings::get(Option::style), m_strong, m_contrast, m_scheme};
 }
 
 // ===== Accent =====
@@ -167,7 +170,7 @@ QColor ThemeManager::chosenAccent()
 const Style& ThemeManager::style() const
 {
     if (!m_style) {
-        m_style = Style::load(Settings::get(Option::style)).withAccent(chosenAccent());
+        m_style = Style::load(Settings::get(Option::style)).withAccent(chosenAccent()).withScheme(m_scheme, chosenAccent());
         if (m_strong) {
             m_style = m_style->withContrast(m_contrast);
         }

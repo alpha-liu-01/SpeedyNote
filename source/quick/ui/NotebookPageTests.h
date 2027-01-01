@@ -69,7 +69,7 @@ public:
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"viewLocks", viewLocks},
             {"handwriting", handwriting}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
-            {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
+            {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"ownFormulas", ownFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
             {"notes", notes}, {"notesOnWords", notesOnWords}, {"noteLinks", noteLinks}, {"pinned", pinned}, {"pinnedOnCanvas", pinnedOnCanvas}, {"notesPhone", notesPhone},
             {"styles", styles},
         };
@@ -619,6 +619,8 @@ private:
         Q::pump(50);
         QQuickItem* preview = Q::Stage::find(stage.app.root(), QLatin1String("formulaPreview"));
         check(preview && preview->isVisible() && preview->height() > 40, "one sees what it will be");
+        const auto onText = [&] { return preview->mapRectToScene(QRectF(0, 0, preview->width(), preview->height())).intersects(editor.caret()); };
+        check(!onText(), "without being on what one writes");
         for (const char* panel : {"signGreek", "signMore"}) {
             stage.click("textBar", panel);
             Q::pump(300);
@@ -763,6 +765,122 @@ private:
         check(!wordsOf(stage).isOn() && words(stage).contains(QLatin1String("$e=mc^2$")), "left while one is written: it is one");
     }
 
+    /// `$$`: a line of its own in the middle, however it is typed
+    static void ownFormulas()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Words"), 1));
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        Q::click(stage, {600, 200});
+        Q::pump(150);
+        WordEditor& editor = editorOf(stage);
+        const QString sign(QChar::ObjectReplacementCharacter), soft(QChar::LineSeparator);
+        const auto now = [&] { return editor.document()->toPlainText(); };  // a line break is \n, too
+        const auto at = [&] { return editor.input()->property("cursorPosition").toInt(); };
+        const auto centered = [&] {
+            QString all;
+            for (QTextBlock block = editor.document()->begin(); block.isValid(); block = block.next()) {
+                all += block.blockFormat().alignment().testFlag(Qt::AlignHCenter) ? QLatin1Char('c') : QLatin1Char('-');
+            }
+            return all;
+        };
+        const auto shows = [&](const char* what, const QString& text, const QString& middle, int cursor = -1) {
+            const bool ok = now() == text && centered() == middle && (cursor < 0 || at() == cursor);
+            check(ok, what);
+            if (!ok) printf("       now \"%s\", centered %s, at %d\n", qPrintable(now()), qPrintable(centered()), at());
+        };
+        const auto clear = [&] {
+            combine(stage, Qt::Key_A);
+            Q::key(stage, Qt::Key_Backspace);
+            Q::key(stage, Qt::Key_Backspace);  // a list ends, too
+            check(now().isEmpty(), "nothing is left");
+        };
+
+        type(stage, QStringLiteral("so $$\\frac{a}{b}$$"));
+        shows("behind words it goes below them", QStringLiteral("so\n") + sign, QStringLiteral("-c"), 4);
+        type(stage, QStringLiteral(" and"));
+        shows("what follows is below it", QStringLiteral("so\n") + sign + QStringLiteral("\nand"), QStringLiteral("-c-"), 8);
+        for (int i = 0; i < 3; ++i) {
+            Q::key(stage, Qt::Key_Left);
+        }
+        Q::key(stage, Qt::Key_Backspace);
+        check(editor.inFormula() && editor.isFormulaOwn(), "Backspace below it goes into it");
+        combine(stage, Qt::Key_M);
+        clear();
+
+        type(stage, QStringLiteral("$$\n\\frac{a}{b}\n- c\n$$"));
+        shows("over several lines", sign, QStringLiteral("c"), 1);
+        check(editor.content().paragraphs().first().pieces.first().text == QLatin1String("\\frac{a}{b} - c"), "with all that is in them");
+        combine(stage, Qt::Key_Z);
+        check(now().contains(QLatin1String("\\frac{a}{b}\n- c")), "one step back it is as typed");
+        combine(stage, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        shows("and again", sign, QStringLiteral("c"));
+        clear();
+
+        type(stage, QStringLiteral("$$ x^2 $$"));
+        shows("with spaces inside", sign, QStringLiteral("c"));
+        clear();
+        type(stage, QStringLiteral("$$\n\na\n$$"));
+        check(!now().contains(sign), "an empty line ends it, as in LaTeX");
+        clear();
+        type(stage, QStringLiteral("a $$5$$ b"));
+        check(!now().contains(sign), "an amount is none");
+        clear();
+
+        type(stage, QStringLiteral("- so $$x^2$$ and"));
+        shows("in a list it stays in its item", QStringLiteral("so\n") + sign + QStringLiteral("\nand"), QStringLiteral("-"));
+        check(editor.content().paragraphs().size() == 1, "which is one paragraph");
+        clear();
+
+        // The button
+        type(stage, QStringLiteral("so $x^2$ is"));
+        for (int i = 0; i < 4; ++i) {
+            Q::key(stage, Qt::Key_Left);
+        }
+        check(editor.inFormula() && !editor.isFormulaOwn(), "among the words");
+        const auto on = [&] { return stage.in("textBar", "formulaOwn")->property("on").toBool(); };
+        check(!on() && stage.click("textBar", "formulaOwn") && editor.inFormula() && editor.isFormulaOwn() && on(), "the button makes it a large one");
+        shot(stage, "ownFormula");
+        check(editor.latex() == QLatin1String("x^2"), "of the same signs");
+        combine(stage, Qt::Key_M);
+        shows("then it has its line", QStringLiteral("so\n") + sign + QStringLiteral("\nis"), QStringLiteral("-c-"));
+        clear();
+        type(stage, QStringLiteral("$$x^2$$"));
+        Q::key(stage, Qt::Key_Left);
+        stage.click("textBar", "formulaOwn");
+        combine(stage, Qt::Key_M);
+        shows("and back", sign, QStringLiteral("-"));
+        clear();
+
+        // Aligned by hand it stays there
+        type(stage, QStringLiteral("$$x^2$$"));
+        const auto isAt = [&](Qt::AlignmentFlag side) { return editor.document()->begin().blockFormat().alignment().testFlag(side); };
+        editor.act(QStringLiteral("text.right"));
+        check(isAt(Qt::AlignRight), "one's own alignment wins");
+        editor.act(QStringLiteral("text.left"));
+        check(isAt(Qt::AlignLeft) && editor.content().paragraphs().first().align == TextAlignment::Left, "also to the left, where words are anyway");
+        editor.act(QStringLiteral("text.center"));
+        check(isAt(Qt::AlignHCenter) && !editor.content().paragraphs().first().align, "the middle is nothing special");
+        clear();
+
+        // Pasted
+        const auto paste = [&](const char* text) {
+            auto* data = new QMimeData;
+            data->setText(QString::fromUtf8(text));
+            QGuiApplication::clipboard()->setMimeData(data);
+            combine(stage, Qt::Key_V);
+        };
+        paste("so $$\\frac{a}{b}$$ and $c_{1}$");
+        shows("pasted", QStringLiteral("so\n") + sign + QStringLiteral("\nand ") + sign, QStringLiteral("-c-"));
+        clear();
+        paste("export A=$HOME:$PATH");
+        shows("a script stays one", QStringLiteral("export A=$HOME:$PATH"), QStringLiteral("-"));
+        const StyledText end = editor.content();
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(100);
+        check(boxes(stage).size() == 1 && boxes(stage).first()->asStyled() == end, "it is on the page like that");
+    }
+
     /// Everything mixed, and undo and redo over anything one can do to it.
     static void textSteps()
     {
@@ -773,8 +891,8 @@ private:
         Q::pump(150);
         WordEditor& editor = editorOf(stage);
         QRandomGenerator r(qEnvironmentVariableIntValue("SN_TEST_SEED") + 11);
-        const QStringList parts{"word ", "a", "$x_1$", " ", "\n", "- ", "# ", "**b**", "$", "\\frac", "{", "}", "1", "www.a.de ", "\n\n"};
-        const QStringList acts{"text.bold", "text.points", "text.heading_2", "text.formula", "text.boxes", "text.deeper", "text.less_deep", "text.plain", "text.center"};
+        const QStringList parts{"word ", "a", "$x_1$", " ", "\n", "- ", "# ", "**b**", "$", "\\frac", "{", "}", "1", "www.a.de ", "\n\n", "$$x^2$$", "$$", "$$\n"};
+        const QStringList acts{"text.bold", "text.points", "text.heading_2", "text.formula", "text.boxes", "text.deeper", "text.less_deep", "text.plain", "text.center", "text.formula_own"};
         const QStringList signs{"\\frac{|}{}", "^{|}", "\\sqrt{|}", "\\alpha "};
         QStringList done;
         int wrong = 0;
@@ -1913,6 +2031,15 @@ private:
             const QRectF at = button ? QRectF(button->mapToScene(QPointF()), QSizeF(button->width(), button->height())) : QRectF();
             check(button && button->isVisible() && at.left() >= 0 && at.right() <= 360 && at.width() >= 44, name);
         }
+        editorOf(stage).act(QStringLiteral("text.formula"));
+        Q::pump(300);
+        for (const char* name : {"signFraction", "signMore", "formulaOwn", "signNext", "formulaDone"}) {
+            const QQuickItem* button = stage.in("textBar", name);
+            const QRectF at = button ? QRectF(button->mapToScene(QPointF()), QSizeF(button->width(), button->height())) : QRectF();
+            check(button && button->isVisible() && at.left() >= 0 && at.right() <= 360 && at.width() >= 44, name);
+        }
+        shot(stage, "ownFormulaPhone");
+        stage.click("textBar", "formulaDone");
         stage.click("textBar", "textDone");
         stage.app.form().setKeyboard(0);
         Q::pump(700);

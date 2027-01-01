@@ -63,6 +63,13 @@ public:
         QColor back, text, accent, accentInk, link;
     };
     virtual Contrast contrast() const;
+    /// Colours and font that the user has chosen for all apps, if the desktop says so (Style::Scheme). Otherwise
+    /// they are invalid.
+    struct Scheme {
+        QColor window, view, button, header, text, dim, accent, accentInk, negative;
+        QString font;
+    };
+    virtual Scheme scheme() const;
     /// A picture that the system has for its apps (Style::symbols), in the middle of a square.
     /// Null if it has none of that name.
     virtual QImage symbol(const QString& name, const QColor& color, int size) const;

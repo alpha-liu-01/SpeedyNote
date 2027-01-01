@@ -75,7 +75,7 @@ Keep stylus-specific glyphs (pen, marker, highlighter, lasso) as custom SVGs.
 
 ### Styles
 
-**Decided (Dec 2026):** the app comes with three styles, Material 3, WinUI 3 and Adwaita, and starts with the one that belongs to the
+**Decided (Dec 2026):** the app comes with Material 3, WinUI 3, Adwaita and, since December 31, Plasma, and starts with the one that belongs to the
 platform. Every style works on every platform, except the Apple-like one for Mac and iPad (beta1): its icons are SF Symbols, which come
 from the system while the app runs. Apple allows them only in apps for its own systems, so none are in the repository.
 
@@ -88,10 +88,12 @@ from the system while the app runs. Apple allows them only in apps for its own s
 - **Fonts by size and weight:** Windows 11 has families of its own for semibold and for large text. Asked for weight 600,
   "Segoe UI Variable Text" gives full bold in Qt, so a style can name them. WinUI uses semibold for headings only.
 - **Icons:** Material Symbols, Fluent UI System Icons and GNOME's, plus our own for pens. Not Lucide or Phosphor. Breeze only in the
-  style for Plasma, if the maintainer likes it there.
+  style for Plasma.
 - **A style for Plasma (U8, 2.0.0).** Adwaita looks out of place on Plasma, the community says. Breeze's corners, thin outlines, spacing and
   tabs, with the colours of the user's own colour scheme, light and dark. It is chosen by itself on Plasma, also on Plasma Mobile;
-  Adwaita stays for GNOME and the others. Two mockups first: with Breeze's icons (LGPL), and with those of Adwaita.
+  Adwaita stays for GNOME and the others. **Built on December 31, 2026**, with Breeze's icons (LGPL), which the maintainer chose over
+  Adwaita's in running mockups. Colours and font come from the desktop portal, so also in the Flatpak, and change while the app runs.
+  Where a scheme's own text would be too faint, it gets darker or lighter until it can be read.
 
 **Design direction**, proposed for a design subplan with mockups first:
 - **Content-first.** The canvas is the app. Chrome floats over it as rounded, slightly

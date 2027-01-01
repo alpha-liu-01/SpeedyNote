@@ -84,11 +84,12 @@ Item {
             Sign { objectName: "signRoot"; shows: "\\sqrt{x}"; writes: "\\sqrt{|}"; says: qsTr("Root") }
             Sign { objectName: "signPower"; shows: "x^{n}"; writes: "^{|}"; says: qsTr("Power") }
             Sign { objectName: "signIndex"; visible: !root.compact; shows: "x_{n}"; writes: "_{|}"; says: qsTr("Index") }
-            Sign { objectName: "signSum"; shows: "\\sum"; writes: "\\sum_{|}^{} "; says: qsTr("Sum") }
+            Sign { objectName: "signSum"; visible: !root.compact; shows: "\\sum"; writes: "\\sum_{|}^{} "; says: qsTr("Sum") }
             Sign { objectName: "signIntegral"; visible: !root.compact; shows: "\\int"; writes: "\\int_{|}^{} "; says: qsTr("Integral") }
             Sign { objectName: "signMatrix"; visible: !root.compact; shows: "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}"; writes: root.matrix; says: qsTr("Matrix") }
             Sign { id: greek; objectName: "signGreek"; shows: "\\alpha\\beta"; says: qsTr("Greek letters"); on: root.panel === "signsGreek"; onClicked: root.open("signsGreek", greek) }
             Sign { id: others; objectName: "signMore"; shows: "\\le\\infty"; says: qsTr("More signs"); on: root.panel === "signsMore"; onClicked: root.open("signsMore", others) }
+            Tool { objectName: "formulaOwn"; icon: "align-center"; says: qsTr("On a line of its own"); on: root.look.own === true; onClicked: Words.run("text.formula_own") }
             Tool { objectName: "signNext"; icon: "next"; says: qsTr("Next place"); available: root.look.place === true; onClicked: Words.nextPlace() }
             Tool { objectName: "formulaDone"; icon: "check"; says: qsTr("Formula done"); tint: Theme.accentText; onClicked: { App.panel = ""; Words.run("text.formula") } }
         }
@@ -103,8 +104,14 @@ Item {
         visible: shown
         solid: false; deep: true
         width: Math.min(root.width - root.leftLimit - root.rightLimit - 16, picture.implicitWidth + 28); height: picture.height + 20
-        x: root.docked ? Math.max(8, (root.width - width) / 2) : Math.max(root.leftLimit + 8, Math.min(root.width - root.rightLimit - width - 8, bar.x))
-        y: root.upwards ? bar.y - height - 8 : bar.y + bar.height + 8
+        x: root.docked ? Math.max(8, (root.width - width) / 2) : Math.max(root.leftLimit + 8, Math.min(root.width - root.rightLimit - width - 8, byText ? line.x - width / 2 : bar.x))
+        // Not on what is being written. While signs are looked for, it is between them and the bar.
+        readonly property bool byText: !root.docked && !root.panel.startsWith("signs") && (bar.y < bar.at.y ? !root.upwards : bar.y + bar.height + height + 16 > root.floor)
+        readonly property rect line: { const p = root.mapFromItem(null, Words.caret.x, Words.caret.y); return Qt.rect(p.x, p.y, 1, Words.caret.height) }
+        readonly property real end: bar.at.y + bar.at.height - line.y - line.height < 120 ? bar.at.y + bar.at.height : line.y + line.height
+        y: byText ? (bar.y < bar.at.y ? end + 8 : line.y - height - 10)
+         : !root.docked && !root.panel.startsWith("signs") && bar.y > bar.at.y ? bar.y + bar.height + 8
+         : root.upwards ? bar.y - height - 8 : bar.y + bar.height + 8
         FormulaPicture {
             id: picture
             anchors.centerIn: parent
@@ -132,7 +139,7 @@ Item {
     }
     Signs {
         name: "signsMore"
-        groups: [[["x_{n}", "_{|}", qsTr("Index")], ["\\sqrt[n]{x}", "\\sqrt[|]{}", qsTr("Another root")], ["\\int", "\\int_{|}^{} ", qsTr("Integral")], ["\\oint", "\\oint_{|} ", qsTr("Closed integral")],
+        groups: [[["x_{n}", "_{|}", qsTr("Index")], ["\\sqrt[n]{x}", "\\sqrt[|]{}", qsTr("Another root")], ["\\sum", "\\sum_{|}^{} ", qsTr("Sum")], ["\\int", "\\int_{|}^{} ", qsTr("Integral")], ["\\oint", "\\oint_{|} ", qsTr("Closed integral")],
                   ["\\prod", "\\prod_{|}^{} ", qsTr("Product")], ["\\lim", "\\lim_{| \\to {}} ", qsTr("Limit")], ["\\vec{a}", "\\vec{|}", qsTr("Vector")], ["\\overline{a}", "\\overline{|}", qsTr("Line above")],
                   ["\\hat{a}", "\\hat{|}", qsTr("Hat")], ["\\dot{a}", "\\dot{|}", qsTr("Dot")], ["\\binom{n}{k}", "\\binom{|}{}", qsTr("Binomial")], ["\\left(x\\right)", "\\left( {|} \\right)", qsTr("Brackets that grow")],
                   ["\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}", root.matrix, qsTr("Matrix")], ["\\begin{cases}a\\\\b\\end{cases}", "\\begin{cases} {|} & {} \\\\ {} & {} \\end{cases}", qsTr("Cases")],

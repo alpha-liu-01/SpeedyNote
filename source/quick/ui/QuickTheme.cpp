@@ -212,7 +212,7 @@ QVariantList QuickTheme::styles() const
 {
     QVariantList all;
     for (const QString& id : Style::available()) {
-        const Style style = Style::load(id);
+        const Style style = Style::load(id).withScheme(theme().scheme());
         const auto color = [&](Style::Role role) { return style.color(role, dark()); };
         all += QVariantMap{{QStringLiteral("id"), id},
                            {QStringLiteral("name"), style.name()},

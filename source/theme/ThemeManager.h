@@ -34,6 +34,8 @@ public:
 
     /// With the user's or the system's accent.
     const Style& style() const;
+    /// The colours of the desktop, which some styles use
+    const Style::Scheme& scheme() const { return m_scheme; }
     /// Its files have changed.
     void readStyleAgain();
 
@@ -49,6 +51,7 @@ signals:
 private:
     ThemeManager();
 
+    friend class ThemeTests;
     void refresh();
     bool findDark() const;
     static bool findDense();
@@ -64,11 +67,12 @@ private:
         QString style;
         bool strong = false;
         Style::Contrast contrast;
+        Style::Scheme scheme;
 
         bool operator==(const State& o) const
         {
             return dark == o.dark && dense == o.dense && accent == o.accent
-                && style == o.style && strong == o.strong && contrast == o.contrast;
+                && style == o.style && strong == o.strong && contrast == o.contrast && scheme == o.scheme;
         }
     };
     State state() const;
@@ -79,6 +83,7 @@ private:
     bool m_dense = false;
     bool m_strong = false;
     Style::Contrast m_contrast;  ///< The system's own colours for it, if it has any
+    Style::Scheme m_scheme;      ///< Of the desktop, if it has one
     std::optional<Look> m_told;  ///< What the window was told last
     int m_requested = 0;  ///< Qt::ColorScheme, of the system
     State m_last;

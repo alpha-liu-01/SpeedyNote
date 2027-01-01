@@ -1,7 +1,7 @@
 # Making a style
 
 A style is a folder with one text file, `style.json`, and maybe some icons. It holds only values, no code, so a broken or
-strange one can't harm anything. The three that come with the app (Adwaita, WinUI 3, Material 3) are made the same way.
+strange one can't harm anything. The four that come with the app (Adwaita, Plasma, WinUI 3, Material 3) are made the same way.
 On a Mac and an iPad there is an Apple-like one as well.
 
 1. Copy one of the folders here, or make a new one, with a name of its own: small letters, digits, `-` and `_`.
@@ -21,12 +21,12 @@ the accent colour is four lines long.
 |---|---|
 | `format` | Always 1 |
 | `name` | What the user sees |
-| `basedOn` | Folder name of another style (`adwaita`, `winui`, `material` or one of your own) |
+| `basedOn` | Folder name of another style (`adwaita`, `plasma`, `winui`, `material` or one of your own) |
 | `font` | List of fonts. The first one that the device has is used. |
 | `fonts` | Only if the font has families of their own for these: `strong` (headings), `large` and `largeStrong` (from size 20), each a list like `font` |
 | `fontSize`, `strong`, `iconSize` | 12 to 18; weight of headings, 400 to 800; 16 to 28 |
 | `corners` | How round, 0 to 40: `surface` (menus, cards), `tray`, `sheet`, `button`, `field`, `item` (entries in menus), `chip`, `tile` (notebook covers), `track`, `tab` |
-| `looks` | `tabs`: `pill` or `joined`. `choice`: `buttons` or `track`. `knob` (of a switch): `full`, `small` or `growing`. Yes or no: `markedStrong` (names, buttons and what is chosen are as heavy as headings), `choiceBar` (bar next to what is chosen), `outlines`, `fieldOutline`, `trackOutline` |
+| `looks` | `tabs`: `pill` or `joined`. `choice`: `buttons` or `track`. `knob` (of a switch): `full`, `small` or `growing`. Yes or no: `markedStrong` (names, buttons and what is chosen are as heavy as headings), `choiceBar` (bar next to what is chosen), `outlines`, `fieldOutline`, `trackOutline`, `systemColors` (on Plasma the colours and the font of the user's colour scheme come before those of the style; a style with `colors` of its own has to say so itself) |
 | `colors` | `light` and `dark`, each `#rrggbb` |
 | `symbols` | Pictures that the system itself has, by its names (only on a Mac and an iPad: SF Symbols). They come before those in `icons/`. `"home": "books.vertical"`; the first one that exists: `"pencil.line\|pencil"`; with a filled form: `["bookmark", "bookmark.fill"]` |
 | `shadows` | `light` and `dark`, each `low` and `high`: up to three layers of [down, blur, grow, percent black] |

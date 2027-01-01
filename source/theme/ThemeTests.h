@@ -38,6 +38,7 @@ public:
             {"shadows", shadows},
             {"light, dark, as the system", looks},
             {"the system's accent", systemAccent},
+            {"the desktop's colours", desktopColors},
         });
     }
 
@@ -66,7 +67,7 @@ private:
     {
         const UserStyles none;
 #if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
-        check(Style::available() == QStringList({"adwaita", "material", "winui"}), "three of them");
+        check(Style::available() == QStringList({"adwaita", "material", "winui", "plasma"}), "four of them");
 #endif
         for (const QString& id : all()) {
             const Style style = Style::load(id);
@@ -94,7 +95,7 @@ private:
     }
 
     /// Also those of other systems
-    static QStringList all() { return {"adwaita", "material", "winui", "apple"}; }
+    static QStringList all() { return {"adwaita", "material", "winui", "plasma", "apple"}; }
 
     /// Strong contrast, in every style
     static void strong()
@@ -393,6 +394,81 @@ private:
         QColor chosen;
         QColor accent() const override { return chosen; }
     };
+
+    /// Plasma's colour schemes
+    static void desktopColors()
+    {
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && !defined(Q_OS_HARMONY)
+        const QByteArray desktop = qgetenv("XDG_CURRENT_DESKTOP");
+        const std::pair<const char*, const char*> desktops[] = {{"KDE", "plasma"}, {"ubuntu:kde", "plasma"}, {"GNOME", "adwaita"}, {"sway", "adwaita"}, {"", "adwaita"}};
+        for (const auto& [name, style] : desktops) {
+            qputenv("XDG_CURRENT_DESKTOP", name);
+            check(Style::usual() == QLatin1String(style) && Style::load(QString()).id() == Style::usual(), name);
+        }
+        desktop.isNull() ? qunsetenv("XDG_CURRENT_DESKTOP") : qputenv("XDG_CURRENT_DESKTOP", desktop);
+#endif
+        UserStyles user;
+        const Style plain = Style::load(QStringLiteral("plasma"));
+        const QColor blue(61, 174, 233), red(218, 68, 83);
+        const Style::Scheme light{{239, 240, 241}, {255, 255, 255}, {252, 252, 252}, {222, 224, 226}, {35, 38, 41}, {112, 125, 138}, blue, {255, 255, 255}, red, {}};
+        const Style::Scheme dark{{32, 35, 38}, {20, 22, 24}, {41, 44, 48}, {41, 44, 48}, {252, 252, 252}, {161, 169, 177}, blue, {252, 252, 252}, red, {}};
+        for (const Style::Scheme& breeze : {light, dark}) {
+            // The style's own are Breeze's, for when nobody says what the scheme is
+            const bool isDark = breeze.window.lightness() < 128;
+            const Style with = plain.withScheme(breeze);
+            for (int i = 0; i < Style::kRoles; ++i) {
+                const QColor a = plain.color(Role(i), isDark), b = with.color(Role(i), isDark);
+                const int apart = qMax(qAbs(a.red() - b.red()), qMax(qAbs(a.green() - b.green()), qAbs(a.blue() - b.blue())));
+                check(apart <= 40, qPrintable(QStringLiteral("like Breeze: %1, %2 and %3").arg(i).arg(a.name(), b.name())));
+                check(plain.color(Role(i), !isDark) == with.color(Role(i), !isDark), "the other look stays");
+            }
+            check(with.color(Role::Side, isDark) == breeze.window && with.color(Role::Accent, isDark) == blue, "exactly those colours");
+        }
+        // Strange ones can still be read
+        const Style::Scheme odd[] = {
+            {{253, 246, 227}, {238, 232, 213}, {238, 232, 213}, {}, {101, 123, 131}, {147, 161, 161}, {181, 137, 0}, {253, 246, 227}, {220, 50, 47}, {}},  // Solarized
+            {{46, 52, 64}, {}, {}, {}, {216, 222, 233}, {}, {136, 192, 208}, {216, 222, 233}, {191, 97, 106}, {}},                                         // Nord
+            {{128, 128, 128}, {}, {}, {}, {120, 120, 120}, {}, {130, 130, 130}, {}, {}, {}}, {{255, 255, 0}, {}, {}, {}, {255, 255, 255}, {}, {}, {}, {}, {}}};
+        for (const Style::Scheme& scheme : odd) {
+            const bool isDark = scheme.window.lightness() < 128;
+            const Style with = plain.withScheme(scheme);
+            const auto on = [&](Role what, Role behind) { return Style::contrast(with.color(what, isDark), with.color(behind, isDark)); };
+            check(on(Role::Text, Role::Surface) >= 4.4 && on(Role::Dim, Role::Surface) >= 4.4 && on(Role::AccentText, Role::Surface) >= 4.4
+                      && on(Role::TabInk, Role::Chosen) >= 4.4 && on(Role::AccentInk, Role::Accent) >= 2.3, qPrintable(scheme.window.name()));
+        }
+        check(plain.withScheme(light, QColor(0x10, 0xa0, 0x10)).color(Role::Accent, false) == QColor(0x10, 0xa0, 0x10), "the user's accent comes first");
+        check(plain.withScheme({}).color(Role::Page, false) == plain.color(Role::Page, false), "no scheme");
+        Style::Scheme font = light;
+        font.font = QStringLiteral("Inter");
+        check(plain.withScheme(font).fonts(true, false).first() == QLatin1String("Inter"), "the font, too");
+        const Style adwaita = Style::load(QStringLiteral("adwaita"));
+        check(adwaita.withScheme(dark).color(Role::Page, true) == adwaita.color(Role::Page, true), "others have their own");
+        user.add(QStringLiteral("mine"), R"({"basedOn": "plasma", "colors": {"light": {"page": "#fffff0"}}})");
+        user.add(QStringLiteral("round"), R"({"basedOn": "plasma", "corners": {"tray": 20}})");
+        check(Style::load(QStringLiteral("mine")).withScheme(light).color(Role::Page, false) == QColor(0xff, 0xff, 0xf0), "one's own colours stay");
+        check(Style::load(QStringLiteral("round")).withScheme(light).color(Role::Bar, false) == light.header, "without any they come from the desktop");
+
+        struct Desktop : PlatformServices {
+            Scheme now;
+            Scheme scheme() const override { return now; }
+        } system;
+        const SettingsFile file;
+        ThemeManager& theme = ThemeManager::instance();
+        PlatformServices::replace(&system);
+        Settings::set(Option::style, QStringLiteral("plasma"));
+        ThemeManager::setLook(Look::Light);
+        int changes = 0;
+        const auto counting = QObject::connect(&theme, &ThemeManager::changed, [&changes] { ++changes; });
+        system.now.window = QColor(250, 240, 230);
+        system.now.text = Qt::black;
+        theme.refresh();
+        theme.refresh();
+        check(changes == 1 && theme.style().color(Role::Side, false) == system.now.window, "another scheme is there at once");
+        QObject::disconnect(counting);
+        PlatformServices::replace(nullptr);
+        Settings::remove(Option::style);
+        Settings::remove(Option::look);
+    }
 
     static void systemAccent()
     {

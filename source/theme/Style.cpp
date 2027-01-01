@@ -154,8 +154,12 @@ double luminance(const QColor& c)
 void keepReadable(QColor& what, const QColor& on, double wanted)
 {
     Seen c = seen(what);
-    const double step = luminance(what) >= luminance(on) ? 0.01 : -0.01;
-    for (int i = 0; i < 60 && Style::contrast(what, on) < wanted; ++i) {
+    bool lighter = luminance(what) >= luminance(on);
+    if (Style::contrast(lighter ? Qt::white : Qt::black, on) < wanted) {
+        lighter = !lighter;  // as far as it goes wouldn't be enough there
+    }
+    const double step = lighter ? 0.01 : -0.01;
+    for (int i = 0; i < 100 && Style::contrast(what, on) < wanted; ++i) {
         c.light = std::clamp(c.light + step, 0.0, 1.0);
         what = shown(c);
     }
@@ -176,7 +180,9 @@ QString Style::usual()
 #elif defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     return QStringLiteral("apple");
 #else
-    return QStringLiteral("adwaita");
+    // "KDE", or several names like "ubuntu:KDE"; Plasma Mobile, too
+    const QStringList desktop = qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(QLatin1Char(':'));
+    return desktop.contains(QLatin1String("KDE"), Qt::CaseInsensitive) ? QStringLiteral("plasma") : QStringLiteral("adwaita");
 #endif
 }
 
@@ -191,7 +197,7 @@ void Style::setUserFolder(const QString& folder) { s_userFolder = folder; }
 
 QStringList Style::available()
 {
-    QStringList all{QStringLiteral("adwaita"), QStringLiteral("material"), QStringLiteral("winui")};
+    QStringList all{QStringLiteral("adwaita"), QStringLiteral("material"), QStringLiteral("winui"), QStringLiteral("plasma")};
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     // The icons of this one are the system's, which only apps there may show
     all.prepend(QStringLiteral("apple"));
@@ -250,6 +256,9 @@ Style Style::load(const QString& wanted)
 
 void Style::read(const QJsonObject& from)
 {
+    if (from.contains(QLatin1String("colors"))) {
+        m_systemColors = false;  // they would be for nothing
+    }
     for (const bool dark : {false, true}) {
         const QLatin1String look(dark ? "dark" : "light");
         const QJsonObject colors = from.value(QLatin1String("colors")).toObject().value(look).toObject();
@@ -334,6 +343,7 @@ void Style::read(const QJsonObject& from)
     readFlag(looks.value(QLatin1String("fieldOutline")), m_fieldOutline);
     readFlag(looks.value(QLatin1String("trackOutline")), m_trackOutline);
     readFlag(looks.value(QLatin1String("markedStrong")), m_markedStrong);
+    readFlag(looks.value(QLatin1String("systemColors")), m_systemColors);
 }
 
 /// Some colours are the same as another one, unless a style says otherwise.
@@ -416,6 +426,60 @@ Style Style::withAccent(const QColor& accent) const
         readable(Role::TabInk, Role::Chosen);
         readable(Role::Text, Role::Surface);
         readable(Role::Dim, Role::Surface);
+    }
+    return style;
+}
+
+Style Style::withScheme(const Scheme& own, const QColor& accent) const
+{
+    if (!m_systemColors || !own.window.isValid() || !own.text.isValid()) {
+        return *this;
+    }
+    Style style = *this;
+    const bool dark = own.window.lightness() < 128;
+    const auto color = [&](Role role) -> QColor& { return style.m_colors[dark][size_t(role)]; };
+    const auto mixed = [](const QColor& a, const QColor& b, float part) {
+        return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * part, a.greenF() + (b.greenF() - a.greenF()) * part,
+                                a.blueF() + (b.blueF() - a.blueF()) * part);
+    };
+    const auto either = [&own](const QColor& wanted) { return wanted.isValid() ? wanted : own.window; };
+    color(Role::Side) = own.window;
+    color(Role::Page) = either(own.view);
+    color(Role::Bar) = either(own.header);
+    color(Role::Surface) = dark ? either(own.button) : own.window;
+    color(Role::Sunken) = dark ? either(own.view) : either(own.button);
+    color(Role::Around) = mixed(own.window, Qt::black, dark ? 0.15f : 0.12f);
+    color(Role::Outline) = mixed(color(Role::Surface), own.text, 0.2f);  // as Breeze mixes them
+    color(Role::Text) = own.text;
+    color(Role::Dim) = own.dim.isValid() ? own.dim : mixed(own.text, own.window, 0.3f);
+    if (own.negative.isValid()) {
+        color(Role::Danger) = own.negative;
+    }
+
+    if (const QColor chosen = accent.isValid() ? accent : own.accent; chosen.isValid()) {
+        color(Role::Accent) = color(Role::AccentText) = color(Role::Ring) = chosen;
+        // White on Breeze's blue isn't more than that either, and people know it
+        constexpr double enough = 2.3;
+        const QColor ink = own.accentInk.isValid() ? own.accentInk : QColor(Qt::white);
+        color(Role::AccentInk) = contrast(ink, chosen) >= enough ? ink
+            : contrast(Qt::white, chosen) > contrast(Qt::black, chosen) ? QColor(Qt::white) : QColor(Qt::black);
+    }
+    color(Role::Chosen) = mixed(color(Role::Surface), color(Role::Accent), 0.3f);
+    color(Role::ChosenInk) = color(Role::TabInk) = own.text;
+
+    // Small text is small here, too
+    for (const Role what : {Role::Text, Role::Dim, Role::AccentText, Role::Danger}) {
+        for (const Role on : {Role::Surface, Role::Bar}) {
+            keepReadable(color(what), color(on), 4.5);
+        }
+    }
+    keepReadable(color(Role::ChosenInk), color(Role::Chosen), 4.5);
+    keepReadable(color(Role::TabInk), color(Role::Chosen), 4.5);
+
+    if (!own.font.isEmpty()) {
+        const QStringList before = m_fonts[false][false];
+        style.m_fonts = {};
+        style.m_fonts[false][false] = QStringList{own.font} + before;
     }
     return style;
 }
