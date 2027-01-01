@@ -189,7 +189,8 @@ short (§6). Each phase ends with something the group can try.
 2. **OCR that needs no grid** ([05 §3](05_OCR.md#3-what-20-does-reading-without-a-grid)): **O1** in a small form (what is
    right is measured, not guessed), then **O6** (finding lines and characters from the strokes), **O5** (one engine of our own on every system, the default
    wherever it reads better than the system's), then what of **O2** the numbers ask for. Most complaints come from Linux and Android.
-   The least certain part of 2.0: how good it gets is known only after O1.
+   The least certain part of 2.0: how good it gets is known only after O1. Decided on 2026-12-31: handwritten math is part of it, and recognized text no longer lies in boxes on the page; the ink itself can be selected, copied,
+   corrected, tidied up and turned into text.
 3. **Sync in the app**: **S3a** and the GUI of **S3b**, WebDAV with automatic sync, labelled *Experimental*. It is a setting of a
    notes folder (F11). With it folder access on Android and iPad (**A9**, **I3**).
 4. **F5a**: page templates as files. **W4**: shell integration on Windows.
@@ -202,7 +203,7 @@ short (§6). Each phase ends with something the group can try.
 - **F5b**: template fields with OCR, and the template editor.
 - **F9**: more converters. **F10**: scripts.
 - Opacity and lock of layers: both are in the file and are drawn, but had no switch in the old UI either.
-- **F12**: things beside the page. More than two panes (F4). Handwritten formulas to LaTeX (OCR).
+- **F12**: things beside the page. More than two panes (F4).
 - Preview of the back gesture on Android 13 and newer. Qt has nothing for it yet.
 - **O4, A11**, a possible App Store release (D16), HarmonyOS on official Qt.
 

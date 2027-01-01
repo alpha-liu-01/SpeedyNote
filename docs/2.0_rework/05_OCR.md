@@ -40,7 +40,11 @@ are cut into lines by the vertical middle of each stroke, with a limit made from
 strokes, so the limit gets much smaller than the character: a dot on top or a stroke below can become a line of its own, and a
 slanted line runs into the next. The grid mode is more reliable because the squares do this work. ML Kit reads one line
 at a time and works better if it is told how high a line is and what stands before it. We tell it neither.
-*This is what the code says. How many mistakes come from it is the first thing O1 measures.*
+
+**First numbers** (2026-12-31, made-up pages, so only good for comparing): in ordinary English writing that isn't perfectly straight, the
+Linux engine gets 1 % of the characters wrong if the lines are given by hand, and 74 % with the lines we find. In hasty Chinese it is 4 % and
+82 %. So most mistakes come from the lines, not from the engine. On canvases it gets worse: every tile of 1024 px is read alone, which
+cuts most long lines in two.
 
 ## 2. Strategy
 
@@ -81,6 +85,8 @@ says to.
 | Candidate | Type | Notes |
 |---|---|---|
 | **PP-OCRv5 _server_ rec** | Offline, CTC | Its model card explicitly lists handwriting support. It is larger and slower but should still be fine for per-line background OCR. **Strong candidate for CJK**, and a drop-in since the ONNX pipeline already exists. Offer it as an optional download. |
+| **PP-OCRv6 _small_ rec** (2026) | Offline, CTC | **First choice for O5** after the first tests: about the size and speed of today's model, better on fast writing, and one file for Chinese, English, Japanese and the Latin languages. Apache-2.0. Whether it runs on all systems through ncnn is tested first. |
+| **PaddleOCR-VL-1.8** (Dec 2026), 0.9 billion parameters | Offline, vision-language | Tested on made-up pages: reads whole pages without our lines, and very fast writing much better than the small models. Shrunken to 900 MB it reads six lines in 0.15 s on an RTX 4060, 2.5 s on four PC cores and 37 s on a Tab S6 Lite, where PP-OCRv6 small takes 0.14 s a line. It gives no places for words, and leaves out words where lines touch. So not the only engine, but perhaps an extra that reads thoroughly when asked. Apache-2.0. |
 | **TrOCR-small-handwritten** (Microsoft) | Offline, encoder-decoder | Trained on IAM (English handwriting). Community ONNX exports exist, including quantized ones; the quantized encoder is about 23 MB. Decoding is autoregressive, so it is slower per line. **Latin-only. Verify the weights' license before shipping.** |
 | **Fine-tuned PP-OCR rec on rendered online ink** | Offline, CTC | The best long-term option. Render a permissively licensed online-ink dataset **through SpeedyNote's own rasterizer**, so train and inference preprocessing are identical, and fine-tune the mobile rec model. This needs a training pipeline (Python, out of tree) and dataset-license diligence: IAM-OnDB, for example, is **research-only** and must not be used for shipped weights. |
 | A small **online** (stroke-sequence) model | Online, CTC | It would match Windows Ink's input type and could run on *every* platform. No mature open weights exist today; Google's InkFM was only announced. Revisit periodically. |
@@ -116,6 +122,13 @@ there, which is no base to build on. So:
 - It has to work without Google services, without a network and on a slow tablet. Its size in the packages counts, too.
 - Which model it uses is decided by O1. Linux already has one through ONNX Runtime (PP-OCRv5 mobile), which is the first candidate.
 - **If no model is good enough by then,** O6 still helps every engine, and 2.0.0 says plainly what it can and can't read.
+
+**Decided on 2026-12-31**, after the first tests:
+
+- **Lines are found by a small network of our own** that looks at the strokes, not at a picture (O6). On made-up pages it finds 98 to 100 % of them exactly, also in columns and mixed languages, where every simpler way failed somewhere.
+- **PP-OCRv6 small reads on every system.** ML Kit and the mode with one character in each square go.
+- **Handwritten math is part of 2.0.0.** It needs a large model, which is an optional download and also reads hard handwriting better. It runs on the processor, through Vulkan, and for those who build SpeedyNote themselves through CUDA and ROCm. Better graphics drivers (Turnip) and the NPU of phones are tried.
+- **No more boxes with recognized text on the page.** The ink itself knows its text: it can be searched, selected, copied and corrected, and on request be tidied up or turned into text.
 
 **O1, small.** 20 to 30 pages by several people, in Chinese, English and both mixed: neat and fast, small and large, slanted, on
 blank, lined and squared paper. Each with its right text and where its lines are. Only from people who agree; what may not be
