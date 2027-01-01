@@ -36,6 +36,10 @@
 #include "../../objects/ImageObject.h"
 #include "../../objects/LinkObject.h"
 #include "../../objects/TextBoxObject.h"
+#include "../../app/AlsoRead.h"
+#include "../../app/DownloadTests.h"
+#include "../../ocr/OcrBench.h"
+#include "../../ocr/ReaderFiles.h"
 #include "../../strokes/Says.h"
 #include "../../viewport/tools/StrokeTiles.h"
 
@@ -69,7 +73,7 @@ public:
             {"pages", pages}, {"between", between}, {"dragging", dragging}, {"copying", copying}, {"fromPdf", fromPdf}, {"headings", headings},
             {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting}, {"dropping", dropping}, {"map", map}, {"darkness", darkness}, {"oneFinger", oneFinger}, {"shapes", shapes}, {"shapesOnCanvas", shapesOnCanvas},
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"viewLocks", viewLocks},
-            {"handwriting", handwriting}, {"inkWords", inkWords}, {"inkWordsPhone", inkWordsPhone}, {"pdfs", pdfs},
+            {"handwriting", handwriting}, {"readLanguages", readLanguages}, {"readAlone", readAlone}, {"readOffer", readOffer}, {"inkWords", inkWords}, {"inkWordsPhone", inkWordsPhone}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
             {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"ownFormulas", ownFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
             {"notes", notes}, {"notesOnWords", notesOnWords}, {"noteLinks", noteLinks}, {"pinned", pinned}, {"pinnedOnCanvas", pinnedOnCanvas}, {"notesPhone", notesPhone},
@@ -3768,10 +3772,16 @@ private:
                 stage.app.talk().open(QStringLiteral("pen"));
                 look(name + QStringLiteral("phone-pen"));
                 stage.app.back();
+                for (const char* sheet : {"handwriting", "reading"}) {
+                    stage.app.talk().open(QLatin1String(sheet), {{QStringLiteral("book"), true}});
+                    look(name + QLatin1String(sheet));
+                    stage.app.talk().close();
+                    Q::pump(200);
+                }
             }
         }
         qInstallMessageHandler(s_before);
-        check(pictures > 0 && pictures % 14 == 0, "every style can be seen");
+        check(pictures > 0 && pictures % 18 == 0, "every style can be seen");
         check(s_warnings == 0, "and has all its icons");
         Settings::set(Option::look, QStringLiteral("light"));
     }
@@ -3928,7 +3938,162 @@ private:
         Q::pump(400);
         shot(stage, "handwriting");
         check(sheet(stage) == QLatin1String("handwriting"), "a sheet for the handwriting");
-        check(part<Ocr>(stage).isAvailable() && part<Ocr>(stage).languages().isEmpty(), "it reads without a language to choose");
+        check(part<Ocr>(stage).isAvailable() && Ocr::isAutomatic(), "it reads by itself, and nobody has to choose anything");
+        check(stage.click("sheet", "option handwriting/byItself") && !Ocr::isAutomatic(), "one switch for all notebooks");
+        check(stage.click("sheet", "option handwriting/byItself") && Ocr::isAutomatic(), "and on again");
+        check(stage.click("sheet", "option reading") && sheet(stage) == QLatin1String("reading"), "the languages");
+    }
+
+    /// Ticks for further languages, their files, and trouble with those
+    static void readLanguages()
+    {
+        const QVector<ReaderFiles::File> before = ReaderFiles::all();
+        const QByteArray content(900000, 'k');
+        const QByteArray sum = QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex();
+        ReaderFiles::replace({{QStringLiteral("korean"), QStringLiteral("test-korean.bin"), content.size(), sum},
+                              {QStringLiteral("greek"), QStringLiteral("test-greek.bin"), content.size(), sum}});
+        for (const QSize& size : {QSize(1200, 800), QSize(400, 800), QSize(800, 380)}) {
+            QDir(ReaderFiles::folder()).removeRecursively();
+            Settings::remove(Option::alsoRead);
+            DownloadTests::Server server(content);
+            server.isSlow = true;
+            qputenv("SPEEDYNOTE_MODELS", QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()).toUtf8());
+            Stage stage(size);
+            open(stage, make(QStringLiteral("Languages"), 1));
+            Q::pump(300);
+            const QString name = QStringLiteral("languages_%1").arg(size.width());
+            const auto ticked = [] { return Settings::get(Option::alsoRead); };
+            const auto state = [&](bool book) { return part<AlsoRead>(stage).rows(book).first().toMap().value(QStringLiteral("state")).toString(); };
+            const auto seen = [&](const char* row, const char* what) {
+                QQuickItem* const item = stage.in(row, what);
+                return item && item->isVisible();
+            };
+            stage.app.talk().open(QStringLiteral("reading"));
+            Q::pump(500);
+            check(!seen("script korean", "ring") && !seen("script korean", "fetch"), "nothing is fetched by itself");
+            const auto show = [&](const char* row) {  // on a low screen they are further down
+                QQuickItem* const list = stage.in("sheet", "languages");
+                QQuickItem* const item = stage.in("sheet", row);
+                if (list && item) {
+                    const double most = qMax(0.0, list->property("contentHeight").toDouble() - list->height());
+                    list->setProperty("contentY", qBound(0.0, item->mapToItem(list, QPointF()).y() + list->property("contentY").toDouble() - 40, most));
+                    Q::pump(100);
+                }
+                return item;
+            };
+            QQuickItem* const korean = show("script korean");
+            check(korean && korean->height() >= 44 && korean->width() <= size.width(), "a row for Korean");
+            shot(stage, qPrintable(name));
+            check(stage.click(korean) && ticked() == QStringList{QStringLiteral("korean")}, "ticked");
+            check(wait([&] { return seen("script korean", "ring"); }) && state(false) == QLatin1String("coming"), "it comes");
+            shot(stage, qPrintable(name + QStringLiteral("_coming")));
+            check(stage.click(korean) && ticked().isEmpty() && state(false) == QLatin1String("away"), "unticked, it stops");
+            server.isSlow = false;
+            check(stage.click(korean) && wait([&] { return state(false) == QLatin1String("here"); }), "ticked again, it goes on");
+            check(server.from.size() == 2 && server.from.last() > 0, "from where it was");
+            check(stage.notebook()->alsoRead() == QStringList{QStringLiteral("korean")}, "and is used at once");
+
+            server.status = 404;
+            check(stage.click(show("script greek")) && wait([&] { return seen("script greek", "trouble"); }), "a file that isn't there: said at its place");
+            shot(stage, qPrintable(name + QStringLiteral("_trouble")));
+            server.status = 200;
+            check(stage.click("script greek", "fetch") && wait([&] { return stage.notebook()->alsoRead().size() == 2; }), "once more");
+            stage.app.talk().close();
+            Q::pump(300);
+
+            // For one notebook
+            stage.app.talk().open(QStringLiteral("reading"), {{QStringLiteral("book"), true}});
+            Q::pump(500);
+            check(stage.click(show("script greek")) && ticked().size() == 1 && stage.click(show("script greek")) && ticked().size() == 2, "first, its ticks are those of all notebooks");
+            check(wait([&] { return stage.notebook()->alsoRead().size() == 2; }), "both are there again");
+            check(stage.click(stage.in("sheet", "choice1")) && part<AlsoRead>(stage).hasOwnTicks(), "ticks of its own");
+            check(stage.click(show("script greek")) && stage.notebook()->alsoRead() == QStringList{QStringLiteral("korean")} && ticked().size() == 2, "only here");
+            shot(stage, qPrintable(name + QStringLiteral("_own")));
+            stage.app.talk().close();
+            Q::pump(300);
+            stage.app.talk().open(QStringLiteral("reading"));
+            Q::pump(500);
+            check(stage.click(show("script korean")) && state(false) == QLatin1String("here"), "still used by the open notebook");
+            check(stage.click(show("script greek")) && !QFile::exists(ReaderFiles::folder() + QStringLiteral("/test-greek.bin")), "nobody uses it: its space is free");
+        }
+        qunsetenv("SPEEDYNOTE_MODELS");
+        Settings::remove(Option::alsoRead);
+        QDir(ReaderFiles::folder()).removeRecursively();
+        ReaderFiles::replace(before);
+    }
+
+    /// Who wrote Korean with an older version is told once that there is something to tick
+    static void readOffer()
+    {
+        Settings::set(Option::ocrLanguage, QStringLiteral("ko-KR"));
+        Settings::remove(Option::alsoRead);
+        Settings::remove(Option::offeredScript);
+        {
+            Stage stage;
+            open(stage, make(QStringLiteral("Offer"), 1));
+            check(wait([&] { return stage.app.talk().told().contains(QLatin1String("Korean")); }, 30000), "told");
+            shot(stage, "languages_offer");
+            stage.app.talk().undo();
+            Q::pump(400);
+            check(sheet(stage) == QLatin1String("reading"), "its button leads to the languages");
+        }
+        check(AlsoRead::toOffer({QStringLiteral("ko-KR")}).isEmpty(), "only once");
+        Settings::remove(Option::ocrLanguage);
+        Settings::remove(Option::offeredScript);
+    }
+
+    /// The gate of OCR2 Phase 4: somebody who never opens a setting
+    static void readAlone()
+    {
+        OcrBench::Page written;
+        check(OcrBench::loadPage(QStringLiteral(SPEEDYNOTE_SOURCE_DIR "/tests/ocr/pages/en-usual.json"), written), "a page that somebody wrote");
+        Stage stage;
+        open(stage, make(QStringLiteral("Alone"), 1));
+        part<QuickTools>(stage).pick(QStringLiteral("pen"));
+        Q::pump(300);
+        QRectF box;
+        for (const VectorStroke& stroke : written.strokes) {
+            box = box.united(stroke.boundingBox);
+        }
+        const QSizeF page = stage.notebook()->page(0)->size;
+        const double k = qMin(1.0, (page.width() - 80) / box.width());
+        qsizetype strokes = Q::strokes(*stage.notebook());
+        for (const VectorStroke& stroke : written.strokes) {
+            if (written.lineOf.value(stroke.id) > 1) {
+                continue;
+            }
+            ++strokes;
+            for (qsizetype i = 0; i < stroke.points.size(); ++i) {
+                const QPointF to = at(stage, (stroke.points[i].pos - box.topLeft()) * k + QPointF(40, 60));
+                Q::pen(stage, i == 0 ? QEvent::TabletPress : QEvent::TabletMove, to);
+                if (i == stroke.points.size() - 1) {
+                    Q::pen(stage, QEvent::TabletRelease, to);
+                }
+            }
+            Q::pump(4);
+        }
+        check(Q::strokes(*stage.notebook()) == strokes, "written with the pen");
+        check(wait([&] { return stage.notebook()->page(0)->inkText.lines.size() >= 2; }, 30000), "it is read, without being asked");
+        check(stage.app.talk().told().isEmpty(), "and without a word");
+        FindModel& find = part<FindModel>(stage);
+        find.setOpen(true);
+        find.setText(QStringLiteral("catalyst"));
+        check(wait([&] { return find.count() == 1 && !find.isBusy(); }), "searched and found");
+        shot(stage, "alone_found");
+        find.setOpen(false);
+        part<QuickTools>(stage).pick(QStringLiteral("highlighter"));
+        Q::pump(300);
+        const QVector<InkLine>& lines = stage.notebook()->page(0)->inkText.lines;
+        for (int n = 0; n < lines.size(); ++n) {
+            if (lines[n].text().contains(QLatin1String("catalyst"))) {
+                drag(stage, onWord(stage, n, 0), onWord(stage, n, int(lines[n].words.size()) - 1));
+                break;
+            }
+        }
+        Q::pump(300);
+        check(stage.click("selection", "copy"), "a sentence selected and copied");
+        check(QGuiApplication::clipboard()->text() == QLatin1String("A catalyst does not change the balance"), qPrintable(QGuiApplication::clipboard()->text()));
+        shot(stage, "alone_copied");
     }
 
     /// A page with lines of handwriting that were read: each word is a wave of ink

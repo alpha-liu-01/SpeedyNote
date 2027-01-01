@@ -32,11 +32,12 @@ NotebookText::Result NotebookText::of(Document& document, InkReader* reader, int
             const Page* own = document.page(i);
             if (own && hasInk(*own)) {
                 part.lines = own->inkText.linesOn(*own);
-                if (own->inkText.isOutdated(*own)) {
+                if (document.isInkOutdated(*own)) {
                     InkReader::Result read;
                     if (reader) {
                         InkReader::Job job;
                         job.page = own->uuid;
+                        job.also = document.alsoRead();
                         job.containers[{0, 0}] = [own] { return InkPieces::Container::of(*own); };
                         read = reader->readNow(job);
                     }
@@ -106,6 +107,7 @@ NotebookText::Result NotebookText::ofCanvas(Document& document, InkReader* reade
             if (reader) {
                 InkReader::Job job;
                 job.isCanvas = true;
+                job.also = document.alsoRead();
                 job.changed = {tile};
                 job.containers[tile] = sourceOf(tile);
                 now = reader->readNow(job, [&](const QVector<Document::TileCoord>& wanted) {

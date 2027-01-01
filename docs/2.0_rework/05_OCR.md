@@ -11,7 +11,10 @@
 > drawn for it from the strokes (`ocr/LinePicture`): straightened, and with its height taken from the small letters, so that an
 > "o" stays smaller than an "O". It is never squashed; long lines are cut between words. ML Kit and ONNX Runtime are gone.
 > Windows Ink and Apple Vision are only used for comparing (`SPEEDYNOTE_OCR=system`).
-> What follows describes how it was before. Next: reading by itself in new notebooks, and more languages.
+> Handwriting is read by itself in all notebooks, unless somebody turns it off (`app/Ocr`): what was written and what can be seen
+> first, the rest of the open notebook while nothing else happens and the battery isn't low. Korean, Cyrillic and Greek are
+> files that are fetched when they are ticked (`app/AlsoRead`, `ocr/ReaderFiles`).
+> What follows describes how it was before. Next: a large model for math and hard handwriting.
 
 ---
 

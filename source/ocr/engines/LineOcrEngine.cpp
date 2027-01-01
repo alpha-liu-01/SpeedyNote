@@ -1,10 +1,36 @@
 #include "LineOcrEngine.h"
 
 #include "../InkLineFinder.h"
+#include "../ReaderFiles.h"
 
 #include <QCoreApplication>
 
 #include <algorithm>
+
+void LineOcrEngine::setAlso(const QStringList& scripts)
+{
+    const QStringList usable = ReaderFiles::usable(scripts);
+    if (usable == m_also) {
+        return;
+    }
+    m_also = usable;
+    QStringList files;
+    for (const QString& script : usable) {
+        files.append(ReaderFiles::path(*ReaderFiles::find(script)));
+    }
+    m_reader.setAlso(files);
+}
+
+QStringList LineOcrEngine::broken() const
+{
+    QStringList scripts;
+    for (const QString& script : m_also) {
+        if (const ReaderFiles::File* file = ReaderFiles::find(script); file && m_reader.broken().contains(ReaderFiles::path(*file))) {
+            scripts.append(script);
+        }
+    }
+    return scripts;
+}
 
 void LineOcrEngine::removeStrokes(const QVector<QString>& strokeIds)
 {

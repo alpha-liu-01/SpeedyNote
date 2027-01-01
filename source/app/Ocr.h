@@ -7,14 +7,19 @@
 // (Page::inkText), and into its file. The reading itself is done by InkReader on its own
 // thread, one job after the other: a page, or the tiles of a canvas that were changed.
 //
-// By itself, it only looks at what was changed and at what can be seen. readAll() goes
-// through a notebook with one page or tile in memory at a time, so its size doesn't matter,
-// and notebooks can be closed meanwhile.
+// By itself (one switch for all notebooks), it first reads what was changed and what can be
+// seen. When nothing has happened for a while and there is enough power, the rest of the
+// notebook in use follows, if nobody has read it yet or only an older version has. What was
+// read is remembered on this device (ReadBefore), so opening a notebook again costs nothing.
+//
+// readAll() goes through a notebook at once. Either way one page or tile is in memory at a
+// time, so the size of a notebook doesn't matter, and it can be closed meanwhile.
 // ============================================================================
 
 #include "../core/Document.h"
 #include "../ocr/InkReader.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QObject>
@@ -23,16 +28,20 @@
 #include <QThread>
 #include <QTimer>
 
+#include <memory>
+
 class AppState;
 class DocumentManager;
 class DocumentViewport;
+class ReadBefore;
 
 class Ocr : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool available READ isAvailable NOTIFY changed)
     Q_PROPERTY(bool automatic READ isAutomatic WRITE setAutomatic NOTIFY changed)
-    Q_PROPERTY(QStringList languages READ languages NOTIFY changed)
+    /// Pages (of a canvas: tiles) of the notebook in use that will be looked at when there is time. -1: nobody knows yet
+    Q_PROPERTY(int left READ left NOTIFY leftChanged)
 
 public:
     Ocr(AppState* app, DocumentManager* notebooks, QObject* parent = nullptr);
@@ -46,15 +55,6 @@ public:
 
     /// Text that was read before is there without one.
     bool isAvailable() const { return m_available; }
-    QStringList languages() const { return m_languages; }
-    /// It has to be fetched when it is used first.
-    bool needsDownload(const QString& language) const
-    {
-        return !m_downloaded.isEmpty() && !m_downloaded.contains(language);
-    }
-    /// What a list of languages calls the choice of none, and what there is to say about it
-    QString anyLanguageName() const;
-    QString anyLanguageHint() const;
 
     // ===== Reading =====
 
@@ -65,15 +65,13 @@ public:
     /// Of readAll(). 0 to 1, or -1: nothing is read
     qreal progress() const;
 
-    // ===== The notebook in use =====
+    // ===== By itself =====
 
-    bool isAutomatic() const { return notebook() && notebook()->ocrAutoRecognize; }
+    static bool isAutomatic();
     void setAutomatic(bool automatic);
-    void setLanguage(Document* notebook, const QString& language);
-    /// Someone else has changed how @p notebook wants it.
-    void settingsChanged(Document* notebook);
-    /// The app's language is another.
-    void appSettingsChanged() { showNotebook(); }
+    /// Whether it is on, or which scripts are read, is different now.
+    void settingsChanged();
+    int left() const { return m_rest.isKnown ? int(m_rest.names.size()) : -1; }
 
     /// What came of it, for the user
     struct Report {
@@ -91,13 +89,16 @@ signals:
     /// Only of what the user has asked for, not of what is read by itself. Failures always.
     void reported(const Ocr::Report& report);
     void progressChanged();
+    void leftChanged();
+    /// The file of a further script (ReaderFiles) can't be used.
+    void scriptBroken(const QString& id);
     /// @p forMs: how long it is worth showing. 0: until there is something else
     void told(const QString& message, int forMs);
 
 private:
     /// Something to read: a page or tiles of one notebook
     struct Work {
-        enum Why { Changed, Asked, All } why = Changed;
+        enum Why { Changed, Asked, All, Rest } why = Changed;
         QString notebook;                    ///< Its session id
         QString page;                        ///< UUID. Empty for a canvas
         QVector<Document::TileCoord> tiles;
@@ -111,7 +112,6 @@ private:
             QMetaObject::invokeMethod(m_reader, std::move(what), Qt::QueuedConnection);
         }
     }
-    void useLanguageOf(const Document* notebook);
     void showNotebook();
     /// Changed, or seen for the first time, or read by an older version
     void readChanged();
@@ -120,10 +120,17 @@ private:
     void goOn();
     bool begin(const Work& work);
     bool nextOfAll(Work& work);
+    /// Is this a good moment for what nobody waits for?
+    bool isQuiet() const;
+    void goOnWithRest();
+    void findRest();
+    bool nextOfRest(Work& work);
+    void restIsRead(const Work& work, bool failed);
+    void forgetRest();
     InkReader::Source sourceOf(Document* notebook, Document::TileCoord tile) const;
     void isRead(const InkReader::Result& result);
     void store(Document* notebook, const InkReader::Result& result);
-    void rest();
+    void giveWay();
 
     AppState* m_app;
     DocumentManager* m_notebooks;
@@ -141,9 +148,6 @@ private:
 
     bool m_available = false;
     bool m_started = false;   ///< The engine has said whether it is there
-    bool m_findsLanguage = true;
-    QStringList m_languages;
-    QStringList m_downloaded;
 
     /// Reading a whole notebook
     struct Run {
@@ -155,6 +159,18 @@ private:
         Report report;
         int all() const { return int(pages.size() + tiles.size()); }
     } m_run;
+
+    /// What is left of the notebook in use
+    struct Rest {
+        bool isKnown = false;
+        QString notebook;                    ///< Its session id
+        QStringList names;                   ///< See ReadBefore. The next one is the last
+        std::shared_ptr<ReadBefore> before;  ///< Only used on the reader's thread
+        int number = 0;                      ///< Of the search for them
+    } m_rest;
+    QTimer m_restSoon;
+    QElapsedTimer m_used;                    ///< Since something was done in a notebook
+    int m_quietMs = 8000;                    ///< So long nothing has happened
 
     friend class DocumentSessionTests;
     friend class ModelTests;

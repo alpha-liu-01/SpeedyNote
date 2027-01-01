@@ -35,6 +35,10 @@ public:
     /// considered ready.
     virtual QStringList downloadedLanguages() const { return availableLanguages(); }
     virtual void setLanguage(const QString& recognizerName) = 0;
+    /// Further scripts to read, of ReaderFiles. Ours only
+    virtual void setAlso(const QStringList&) {}
+    /// Those of them whose file is damaged
+    virtual QStringList broken() const { return {}; }
     virtual QString language() const = 0;
     /// Whether the "auto" language sentinel really detects the script, as
     /// Apple Vision does. Engines that instead fall back to a system-chosen

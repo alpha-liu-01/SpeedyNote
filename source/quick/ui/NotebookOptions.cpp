@@ -5,7 +5,6 @@
 #include "NotebookOptions.h"
 
 #include "../../app/AppState.h"
-#include "../../app/Ocr.h"
 #include "../../app/Settings.h"
 #include "../../core/Document.h"
 #include "../../core/DocumentViewport.h"
@@ -35,13 +34,11 @@ QString sizeKey(const QSizeF& size)
 
 } // namespace
 
-NotebookOptions::NotebookOptions(AppState* app, Ocr* ocr, QObject* parent)
+NotebookOptions::NotebookOptions(AppState* app, QObject* parent)
     : QObject(parent)
     , m_app(app)
-    , m_ocr(ocr)
 {
     app->follow(&DocumentViewport::pageLayoutChanged, this, [this] { tell({"flow", "across", "cover", "rightToLeft"}); });
-    connect(ocr, &Ocr::changed, this, [this] { tell({"language", "automatic"}); });
     m_canvasRests.setSingleShot(true);
     m_canvasRests.setInterval(kRestMs);
     connect(&m_canvasRests, &QTimer::timeout, this, [this] { useFor(m_canvasRestsIn, nullptr, nullptr); });
@@ -72,8 +69,6 @@ QVariant NotebookOptions::value(const QString& key) const
     if (key == QLatin1String("asOnPaper")) return in->asOnPaper;
     if (key == QLatin1String("pdfDark")) return in->pdfInvertDarkOverride;
     if (key == QLatin1String("pdfPictures")) return in->pdfInvertIncludeImagesOverride;
-    if (key == QLatin1String("language")) return in->ocrLanguage;
-    if (key == QLatin1String("automatic")) return m_ocr->isAutomatic();
     if (key == QLatin1String("rightToLeft")) return in->rightToLeft;
 
     const DocumentViewport& view = *m_app->view();
@@ -92,7 +87,7 @@ void NotebookOptions::set(const QString& key, const QVariant& value)
     if (!notebook() || this->value(key) == value || setLayout(key, value) || m_app->isReadOnly()) {
         return;
     }
-    if (setPaper(key, value) || setHandwriting(key, value)) {
+    if (setPaper(key, value) || setDark(key, value)) {
         tell({key.toLatin1().constData()});
     }
 }
@@ -165,16 +160,10 @@ bool NotebookOptions::setPaper(const QString& key, const QVariant& value)
     return true;
 }
 
-bool NotebookOptions::setHandwriting(const QString& key, const QVariant& value)
+bool NotebookOptions::setDark(const QString& key, const QVariant& value)
 {
     Document& in = *notebook();
-    if (key == QLatin1String("language")) {
-        m_ocr->setLanguage(&in, value.toString());
-        return true;
-    }
-    if (key == QLatin1String("automatic")) {
-        m_ocr->setAutomatic(value.toBool());
-    } else if (key == QLatin1String("asOnPaper")) {
+    if (key == QLatin1String("asOnPaper")) {
         in.asOnPaper = value.toBool();
         in.markModified();
         emit lookChanged();
@@ -185,7 +174,7 @@ bool NotebookOptions::setHandwriting(const QString& key, const QVariant& value)
         emit lookChanged();
         return true;
     }
-    return false;  // Ocr has told it
+    return false;
 }
 
 // ===== What there is to choose =====
@@ -206,41 +195,6 @@ QVariantList NotebookOptions::sizes() const
     }
     return list;
 }
-
-QVariantList NotebookOptions::languages(bool ofNotebook) const
-{
-    static const QStringList kFirst{QStringLiteral("en-US"),      QStringLiteral("en-GB"), QStringLiteral("zh-Hani-CN"),
-                                    QStringLiteral("zh-Hani-TW"), QStringLiteral("ja"),    QStringLiteral("ko"),
-                                    QStringLiteral("es-ES"),      QStringLiteral("fr-FR"), QStringLiteral("de-DE"),
-                                    QStringLiteral("pt-BR"),      QStringLiteral("it-IT"), QStringLiteral("ru"),
-                                    QStringLiteral("ar")};
-    struct Language {
-        qsizetype rank;
-        QString name;
-        QString tag;
-    };
-    QList<Language> found;
-    for (const QString& tag : m_ocr->languages()) {
-        const QString name = QLocale(QString(tag).replace(QLatin1Char('-'), QLatin1Char('_'))).nativeLanguageName();
-        const qsizetype rank = kFirst.indexOf(tag);
-        found.append({rank < 0 ? kFirst.size() : rank,
-                      name.isEmpty() || name == QLatin1String("C") ? tag : QStringLiteral("%1 (%2)").arg(name, tag), tag});
-    }
-    std::sort(found.begin(), found.end(), [](const Language& a, const Language& b) {
-        return a.rank != b.rank ? a.rank < b.rank : a.name.compare(b.name, Qt::CaseInsensitive) < 0;
-    });
-    QVariantList list;
-    if (ofNotebook) {
-        list.append(QVariant(QVariantList{QString(), tr("As in the app")}));
-    }
-    list.append(QVariant(QVariantList{QStringLiteral("auto"), m_ocr->anyLanguageName()}));
-    for (const Language& language : std::as_const(found)) {
-        list.append(QVariant(QVariantList{language.tag, language.name}));
-    }
-    return list;
-}
-
-QString NotebookOptions::languageHint() const { return m_ocr->anyLanguageHint(); }
 
 // ===== The paper of all pages =====
 

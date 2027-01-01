@@ -9,6 +9,7 @@
 // ============================================================================
 
 #include "Actions.h"
+#include "AlsoRead.h"
 #include "AppState.h"
 #include "Ocr.h"
 #include "Search.h"
@@ -16,9 +17,14 @@
 #include "../core/DarkPaper.h"
 #include "../core/DocumentManager.h"
 #include "../objects/TextBoxObject.h"
+#include "../ocr/ReadBefore.h"
+#include "../ocr/ReaderFiles.h"
 #include "../platform/PlatformServices.h"
 #include "../viewport/InputSystem.h"
 
+#include <QCryptographicHash>
+#include <QDir>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <vector>
@@ -34,6 +40,8 @@ public:
             {"reading handwriting", reading},
             {"reading by itself", readingAlone},
             {"reading a whole notebook", readingAll},
+            {"reading the rest when there is time", readingTheRest},
+            {"further scripts", furtherScripts},
             {"what no platform has answered", system},
             {"a double tap on the pen", penTap},
         });
@@ -96,13 +104,13 @@ private:
         doc->page(page)->addObject(std::move(box));
     }
 
-    static VectorStroke ink(const QString& id)
+    static VectorStroke ink(const QString& id, double x = 100)
     {
         VectorStroke stroke;
         stroke.id = id;
         for (int i = 0; i < 5; ++i) {
             StrokePoint point;
-            point.pos = QPointF(100 + 10 * i, 100);
+            point.pos = QPointF(x + 10 * i, 100 + 12 * (i % 2));
             point.pressure = 0.5;
             stroke.points.append(point);
         }
@@ -241,7 +249,7 @@ private:
 
         // An engine that fails says so, and what was read before stays
         useReader(ocr, true);
-        page->activeLayer()->addStroke(ink(QStringLiteral("b")));
+        page->activeLayer()->addStroke(ink(QStringLiteral("b"), 165));
         for (const bool all : {false, true}) {
             told.clear();
             all ? ocr.readAll() : ocr.readPage();
@@ -267,6 +275,8 @@ private:
     static void readingAlone()
     {
         const SettingsFile file;
+        check(Ocr::isAutomatic(), "it does so unless somebody doesn't want it");
+        Settings::set(Option::readsByItself, false);
         App app(2);
         Ocr& ocr = app.ocr;
         useReader(ocr);
@@ -276,18 +286,133 @@ private:
         page->activeLayer()->addStroke(ink(QStringLiteral("a")));
         emit app.view()->strokesChanged();
         QTest::qWait(60);
-        check(says(page).isEmpty(), "only if it is switched on");
+        check(says(page).isEmpty(), "not if it is switched off");
         ocr.setAutomatic(true);
         emit app.view()->strokesChanged();
         check(QTest::qWaitFor([&] { return says(page) == QLatin1String("word"); }), "when the pen rests");
         page->activeLayer()->removeStroke(QStringLiteral("a"));
         emit app.view()->strokesChanged();
         check(QTest::qWaitFor([&] { return page->inkText.lines.isEmpty(); }), "what is erased is no text any more");
-        ocr.m_readSoon.setInterval(5000);
-        emit app.view()->strokesChanged();
-        check(ocr.m_readSoon.isActive(), "soon");
-        app.use(0);
-        check(!ocr.m_readSoon.isActive(), "not in the other notebook");
+    }
+
+    /// A tablet with a battery
+    struct Battery final : PlatformServices {
+        Power now;
+        Power power() const override { return now; }
+    };
+
+    /// An old notebook that nobody has read, while nothing else happens
+    static void readingTheRest()
+    {
+        const SettingsFile file;
+        constexpr int kPages = 30;
+        for (const bool edgeless : {false, true}) {
+            QTemporaryDir dir;
+            const QString path = dir.filePath(QStringLiteral("Old.snb"));
+            {
+                const auto doc = Document::createNew(QStringLiteral("Old"), edgeless ? Document::Mode::Edgeless : Document::Mode::Paged);
+                for (int i = 0; i < kPages; ++i) {
+                    Page* const page = edgeless ? doc->getOrCreateTile(i, 0) : i ? doc->addPage() : doc->page(0);
+                    page->activeLayer()->addStroke(ink(QStringLiteral("s%1").arg(i)));
+                }
+                check(doc->saveBundle(path), "saved");
+            }
+            Battery battery;
+            battery.now = {20, false, false};
+            PlatformServices::replace(&battery);
+            int looked = 0;
+            QString id;
+            for (const int round : {0, 1, 2, 3}) {
+                App app(0);
+                Document* const doc = app.notebooks.loadDocument(path);
+                if (!doc) {
+                    check(false, "opened");
+                    return;
+                }
+                id = doc->id;
+                if (round == 0) {
+                    QFile::remove(ReadBefore::fileFor(id));
+                }
+                Ocr& ocr = app.ocr;
+                ocr.m_quietMs = 30;
+                ocr.m_readSoon.setInterval(1000000);  // only the rest
+                looked = 0;
+                QObject::connect(&ocr, &Ocr::leftChanged, &app.state, [&] { ++looked; });
+                useReader(ocr);
+                app.open(doc);
+                app.use(0);
+                if (round == 0) {
+                    QTest::qWait(200);
+                    check(ocr.left() == -1, "not while the battery is low");
+                    battery.now = {20, true, false};
+                    ocr.goOnWithRest();
+                }
+                if (round == 2 && !edgeless) {
+                    // One more stroke, as if another device had written it
+                    doc->page(7)->activeLayer()->addStroke(ink(QStringLiteral("new")));
+                    doc->markPageDirty(7);
+                    check(doc->saveBundle(path), "saved again");
+                }
+                check(QTest::qWaitFor([&] { return ocr.left() == 0; }, 20000), qPrintable(QStringLiteral("all is read in the end, %1 left").arg(ocr.left())));
+                check(!doc->modified, "reading is no change");
+                const int expected = round == 0 ? kPages + 1 : round == 2 && !edgeless ? 2 : 1;
+                check(looked == expected, qPrintable(QStringLiteral("round %1: told %2 times").arg(round).arg(looked)));
+                if (round == 0) {
+                    int found = 0;
+                    for (int i = 0; i < kPages; ++i) {
+                        const Page* page = edgeless ? doc->getTile(i, 0) : doc->page(i);
+                        found += page && says(page) == QLatin1String("word");
+                    }
+                    check(found == kPages, qPrintable(QStringLiteral("%1 pages have text").arg(found)));
+                }
+            }
+            QFile::remove(ReadBefore::fileFor(id));
+            PlatformServices::replace(nullptr);
+        }
+    }
+
+    /// Further scripts: fetched, used, damaged, unticked
+    static void furtherScripts()
+    {
+        const SettingsFile file;
+        const QVector<ReaderFiles::File> before = ReaderFiles::all();
+        const QByteArray content(300000, 'k');
+        ReaderFiles::replace({{QStringLiteral("korean"), QStringLiteral("test-korean.bin"), content.size(),
+                               QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex()}});
+        const QString path = ReaderFiles::path(ReaderFiles::all().first());
+        QFile::remove(path);
+        {
+            App app(1);
+            AlsoRead also(&app.state, [&] { return QList<Document*>{app.doc()}; }, nullptr);
+            const auto state = [&] { return also.rows(true).first().toMap().value(QStringLiteral("state")).toString(); };
+            check(state() == QLatin1String("away") && app.doc()->alsoRead().isEmpty(), "nothing is there");
+            check(AlsoRead::toOffer({QStringLiteral("de-DE"), QStringLiteral("ko-KR")}) == QLatin1String("korean")
+                      && AlsoRead::toOffer({QStringLiteral("en-US")}).isEmpty(), "who may want it");
+            Settings::set(Option::alsoRead, {QStringLiteral("korean")});
+            check(app.doc()->alsoRead().isEmpty(), "ticked, but there is no file");
+            QDir().mkpath(ReaderFiles::folder());
+            QFile here(path);
+            check(here.open(QIODevice::WriteOnly) && here.write(content) == content.size(), "written");
+            here.close();
+            check(state() == QLatin1String("here") && app.doc()->alsoRead() == QStringList{QStringLiteral("korean")}, "used");
+
+            InkText text;
+            text.engine = QStringLiteral("%1 speedynote").arg(InkText::kGeneration);
+            text.ink = QStringLiteral("x");
+            check(text.isOutdated(QStringLiteral("x"), app.doc()->alsoRead()) && !text.isOutdated(QStringLiteral("x"), {}), "read without it: again");
+            text.engine += QStringLiteral(" korean");
+            check(!text.isOutdated(QStringLiteral("x"), app.doc()->alsoRead()) && !text.isOutdated(QStringLiteral("x"), {}), "read with it: fine for all");
+
+            also.setOwnTicks(true);
+            also.set(QStringLiteral("korean"), false, true);
+            check(app.doc()->alsoRead().isEmpty() && QFile::exists(path), "not in this notebook, but elsewhere");
+            check(app.doc()->modified, "which is its own setting");
+            also.setOwnTicks(false);
+            check(!app.doc()->alsoRead().isEmpty(), "as in the app again");
+            also.set(QStringLiteral("korean"), false, false);
+            check(!QFile::exists(path), "nobody wants it: its space is free again");
+        }
+        ReaderFiles::replace(before);
     }
 
     static void readingAll()
@@ -315,6 +440,8 @@ private:
             app.use(0);
             Ocr& ocr = app.ocr;
             useReader(ocr);
+            Ocr::Report report;
+            QObject::connect(&ocr, &Ocr::reported, &app.state, [&](const Ocr::Report& all) { report = all; });
             const auto finish = [&] {
                 int most = 0;
                 QElapsedTimer limit;
@@ -329,8 +456,8 @@ private:
             ocr.readAll();
             ocr.readAll();  // again: only this one counts
             const int most = finish();
-            check(!ocr.m_run.on && ocr.m_run.report.withText == kPages && ocr.m_run.report.read == kPages,
-                  qPrintable(QStringLiteral("%1 pages have text").arg(ocr.m_run.report.withText)));
+            check(!ocr.m_run.on && report.withText == kPages && report.read == kPages,
+                  qPrintable(QStringLiteral("%1 pages have text").arg(report.withText)));
             check(most <= 16, qPrintable(QStringLiteral("at most %1 pages in memory").arg(most)));
             check(!doc->modified, "reading is no change");
             int found = 0;

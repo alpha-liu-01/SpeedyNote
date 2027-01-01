@@ -1712,7 +1712,9 @@ QString buildPanNotebook(const QString& root, const QString& kind)
             }
         }
     }
-    doc->ocrAutoRecognize = BenchReader::isOn();
+    if (!BenchReader::isOn()) {
+        qputenv("SPEEDYNOTE_OCR", "none");  // it would read what is drawn here
+    }
     return doc->saveBundle(bundle) ? bundle : QString();
 }
 

@@ -134,18 +134,17 @@ void InkReader::setEngine(std::unique_ptr<OcrEngine> engine)
     }
     m_engine->setPause([this] { return waitForPen(); });
     m_engine->setStatusCallback([this](const QString& text) { emit message(text); });
-    emit languages(m_engine->availableLanguages(), m_engine->downloadedLanguages(), m_engine->supportsAutoLanguageDetection());
     emit engineReady(m_engine->isAvailable(), name());
 }
 
-void InkReader::setLanguage(const QString& language)
+void InkReader::setAlso(const QStringList& scripts)
 {
     if (!m_engine) {
         return;
     }
-    const QString before = m_engine->language();
-    m_engine->setLanguage(language);
-    if (m_engine->language() != before) {
+    const QString before = m_engine->engineId();
+    m_engine->setAlso(scripts);
+    if (m_engine->engineId() != before) {
         m_segments.clear();
     }
 }
@@ -193,6 +192,7 @@ void InkReader::goOn()
         emit done(failed);
         return;
     }
+    setAlso(m_job.also);
     Result result;
     if (!m_job.isCanvas) {
         result = readPage();
@@ -208,6 +208,7 @@ void InkReader::goOn()
         }
         result = *read;
     }
+    result.broken = m_engine->broken();
     m_loaded.clear();  // or the page would be copied when the pen comes down
     m_job.containers.clear();
     m_idle.start();
@@ -221,6 +222,7 @@ InkReader::Result InkReader::readNow(Job job, const std::function<std::map<Tile,
     m_job = std::move(job);
     m_loaded.clear();
     m_absent.clear();
+    setAlso(m_job.also);
     if (!m_job.isCanvas) {
         return readPage();
     }
@@ -243,6 +245,9 @@ InkReader::Result InkReader::readPage()
     }
     const Container page = m_job.containers.begin()->second();
     m_job.containers.clear();
+    if (m_job.onlyOutdated && !page.text.isOutdated(page.ink, m_job.also)) {
+        return result;
+    }
     const QVector<Stroke> strokes = InkPieces::join({{Tile(0, 0), page}}, false);
 
     Read read;
@@ -272,6 +277,17 @@ std::unique_ptr<InkReader::Result> InkReader::readTiles(QVector<Tile>& missing)
     // All that came, before anything is joined
     for (const auto& [tile, source] : std::exchange(m_job.containers, {})) {
         m_loaded.emplace(tile, source());
+    }
+    if (std::exchange(m_job.onlyOutdated, false)) {
+        m_job.changed.removeIf([this](const Tile& tile) {
+            const auto known = m_loaded.find(tile);
+            return known != m_loaded.end() && !known->second.text.isOutdated(known->second.ink, m_job.also);
+        });
+        if (m_job.changed.isEmpty()) {
+            auto nothing = std::make_unique<Result>();
+            nothing->id = m_job.id;
+            return nothing;
+        }
     }
     QSet<Tile> wanted;
     // What is known of a tile. Null: it isn't there, or will only be known in the next round

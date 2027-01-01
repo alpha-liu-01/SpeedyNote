@@ -29,7 +29,7 @@ Rectangle {
         else if (o.key === "clear") Talk.open("sure", { title: qsTr("Delete the earlier versions of all notebooks?"), text: qsTr("The notebooks themselves stay as they are. This can't be undone."), label: qsTr("Delete"), danger: true, what: "clear" })
         else if (o.key === "resetKeys") Talk.open("sure", { title: qsTr("Reset all shortcuts?"), text: qsTr("Every shortcut gets the keys it came with."), label: qsTr("Reset"), what: "resetKeys" })
         else if (o.key === "gpu") Options.tryGpuAgain()
-        else if (o.key === "roots" || o.key === "oldPlaces") Talk.open(o.key)
+        else if (o.key === "roots" || o.key === "oldPlaces" || o.key === "reading") Talk.open(o.key)
         else if (o.key === "config") Options.showSettingsFolder()
         else if (o.key === "web") Options.showWeb()
         else if (o.key === "licences") Talk.open("licences")

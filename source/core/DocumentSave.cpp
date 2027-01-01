@@ -612,7 +612,10 @@ bool Document::mayLeaveMemory(const QString& key, bool dirty)
 bool Document::saveOcr(const QString& key, const InkText& text)
 {
     ++m_bundleWrites;  // whatever is being read may be outdated
-    if (m_bundlePath.isEmpty() || !BundleSave::finish(m_bundlePath)) {
+    // Somebody may have moved or deleted it in the file manager. A folder with nothing but this
+    // would look as if the notebook were still there
+    const auto has = [this](const char* name) { return QFile::exists(m_bundlePath + QLatin1Char('/') + QLatin1String(name)); };
+    if (m_bundlePath.isEmpty() || !(has(NotebookFile::kName) || has(NotebookFile::kOldName)) || !BundleSave::finish(m_bundlePath)) {
         return false;
     }
     const QString file = stemOf(key) + QStringLiteral(".ocr.json");

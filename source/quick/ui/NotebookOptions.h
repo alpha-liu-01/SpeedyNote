@@ -10,7 +10,7 @@
 // one could tell apart, so there it is for all of it, once nothing has changed for a moment.
 //
 // Keys: size, type, spacing, color, lines (paper); asOnPaper, pdfDark, pdfPictures, cells (-1: as in
-// the app, 0, 1); language, automatic, textShown, unsure, snapped (handwriting);
+// the app, 0, 1);
 // flow, across, cover, fit, rightToLeft (arrangement)
 // ============================================================================
 
@@ -25,7 +25,6 @@
 #include <memory>
 
 class AppState;
-class Ocr;
 
 class NotebookOptions final : public QObject
 {
@@ -34,7 +33,7 @@ class NotebookOptions final : public QObject
 public:
     static constexpr const char* kPrefix = "book/";
 
-    NotebookOptions(AppState* app, Ocr* ocr, QObject* parent);
+    NotebookOptions(AppState* app, QObject* parent);
 
     /// @p key: without the prefix
     QVariant value(const QString& key) const;
@@ -43,9 +42,6 @@ public:
 
     /// [value, name] of the paper sizes, with that of the notebook if it is another one
     QVariantList sizes() const;
-    /// [tag, name] of what the engine can read, those used most first. @p ofNotebook: with "as in the app"
-    QVariantList languages(bool ofNotebook) const;
-    QString languageHint() const;
 
     /// The paper for all pages, a few at a time. @p done: also if it was stopped
     void useForAll(std::function<void(qreal part)> progress, std::function<void()> done);
@@ -70,13 +66,12 @@ private:
     Document* notebook() const;
     bool setPaper(const QString& key, const QVariant& value);
     bool setLayout(const QString& key, const QVariant& value);
-    bool setHandwriting(const QString& key, const QVariant& value);
+    bool setDark(const QString& key, const QVariant& value);
     void tell(std::initializer_list<const char*> keys);
     void next();
     void useFor(DocumentSession* session, std::function<void(qreal)> progress, std::function<void()> done);
 
     AppState* m_app;
-    Ocr* m_ocr;
     std::unique_ptr<Work> m_work;
     QTimer m_canvasRests;
     QPointer<DocumentSession> m_canvasRestsIn;

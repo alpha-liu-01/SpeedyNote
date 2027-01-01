@@ -356,11 +356,12 @@ inline bool testFinder()
 class CountingEngine : public OcrEngine {
 public:
     explicit CountingEngine(int* asked) : m_asked(asked) {}
-    QString engineId() const override { return QStringLiteral("count"); }
+    QString engineId() const override { return QStringLiteral("count ") + m_also.join(QLatin1Char(' ')); }
     bool isAvailable() const override { return true; }
-    QStringList availableLanguages() const override { return {QStringLiteral("a"), QStringLiteral("b")}; }
-    void setLanguage(const QString& name) override { m_language = name; }
-    QString language() const override { return m_language; }
+    QStringList availableLanguages() const override { return {}; }
+    void setLanguage(const QString&) override {}
+    QString language() const override { return {}; }
+    void setAlso(const QStringList& scripts) override { m_also = scripts; }
     void addStrokes(const QVector<VectorStroke>& strokes) override { m_strokes += strokes; }
     void removeStrokes(const QVector<QString>&) override {}
     void clearStrokes() override { m_strokes.clear(); }
@@ -378,7 +379,7 @@ public:
 
 private:
     int* m_asked;
-    QString m_language = QStringLiteral("a");
+    QStringList m_also;
     QVector<VectorStroke> m_strokes;
 };
 
@@ -394,9 +395,10 @@ inline bool testReader()
     InkReader reader;
     reader.setEngine(std::make_unique<CountingEngine>(&asked));
     InkText text;
+    InkReader::Job like;
     const auto read = [&] {
         asked = 0;
-        InkReader::Job job;
+        InkReader::Job job = like;
         job.page = page.uuid;
         job.containers[{0, 0}] = [&] { return InkPieces::Container::of(page); };
         const InkReader::Result result = reader.readNow(job);
@@ -421,8 +423,12 @@ inline bool testReader()
     const int one = read();
     ok &= check(one >= 1 && one <= 3, "only its line, or one next to it");
     const int now = int(text.lines.size());
-    reader.setLanguage(QStringLiteral("b"));
-    ok &= check(read() == now, "another language: everything again");
+    like.onlyOutdated = true;
+    ok &= check(read() == 0, "what was read isn't looked at");
+    like.also = {QStringLiteral("b")};
+    ok &= check(text.isOutdated(page, like.also) && read() == now && !text.isOutdated(page, like.also), "another script: everything again");
+    like.also.clear();
+    ok &= check(read() == 0, "and what was read with more is good enough");
     qDebug() << (ok ? "PASS" : "FAIL") << "- only changed lines";
     return ok;
 }

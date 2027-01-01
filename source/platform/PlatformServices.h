@@ -103,6 +103,16 @@ public:
     /// A short tick under the finger: something was held long enough. Follows the system's setting.
     virtual void tick();
 
+    /// For work that can wait for better times
+    struct Power {
+        int percent = -1;      ///< -1: there is no battery, or nobody knows
+        bool plugged = false;
+        bool saving = false;   ///< The user or the system wants to save it
+        /// Work that nobody is waiting for is fine.
+        bool isPlenty() const { return percent < 0 || plugged || (percent >= 30 && !saving); }
+    };
+    virtual Power power() const;
+
     // ===== Files =====
 
     /// From now on fileGiven() is heard: also of what the app was started with.

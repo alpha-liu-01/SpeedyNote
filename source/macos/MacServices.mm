@@ -9,6 +9,8 @@
 #include <QImage>
 
 #import <AppKit/AppKit.h>
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/ps/IOPSKeys.h>
 
 namespace {
 
@@ -21,6 +23,30 @@ public:
                                                         object:nil
                                                          queue:NSOperationQueue.mainQueue
                                                     usingBlock:^(NSNotification *) { emit lookChanged(); }];
+    }
+
+    Power power() const override
+    {
+        Power power;
+        const CFTypeRef all = IOPSCopyPowerSourcesInfo();
+        const CFArrayRef list = all ? IOPSCopyPowerSourcesList(all) : nullptr;
+        for (CFIndex i = 0; list && i < CFArrayGetCount(list); ++i) {
+            NSDictionary* source = (__bridge NSDictionary*)IOPSGetPowerSourceDescription(all, CFArrayGetValueAtIndex(list, i));
+            if ([source[@kIOPSTypeKey] isEqual:@kIOPSInternalBatteryType]) {
+                power.percent = [source[@kIOPSCurrentCapacityKey] intValue];
+                power.plugged = [source[@kIOPSPowerSourceStateKey] isEqual:@kIOPSACPowerValue];
+            }
+        }
+        if (list) {
+            CFRelease(list);
+        }
+        if (all) {
+            CFRelease(all);
+        }
+        if (@available(macOS 12.0, *)) {
+            power.saving = NSProcessInfo.processInfo.lowPowerModeEnabled;
+        }
+        return power;
     }
 
     QColor accent() const override

@@ -10,14 +10,21 @@
 #include "../core/DocumentManager.h"
 #include "../core/DocumentSession.h"
 #include "../ocr/OldRecognizedText.h"
+#include "../ocr/ReadBefore.h"
+#include "../platform/PlatformServices.h"
 
-#include <QCoreApplication>
+#include <QGuiApplication>
 #include <QJsonArray>
-#include <QLocale>
 
 #include <algorithm>
 #include <iterator>
 #include <utility>
+
+namespace {
+
+constexpr int kPowerMs = 60000;  // until the battery is looked at again
+
+} // namespace
 
 Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
     : QObject(parent)
@@ -27,6 +34,7 @@ Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
 {
     qRegisterMetaType<InkReader::Result>();
 
+    m_thread.setObjectName(QStringLiteral("Handwriting"));
     m_reader->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_reader, &QObject::deleteLater);
     // There, as engines of Windows want to be made on the thread that uses them
@@ -37,12 +45,7 @@ Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
         m_started = true;
         emit changed();
         goOn();
-    });
-    connect(m_reader, &InkReader::languages, this, [this](const QStringList& all, const QStringList& downloaded, bool findsItself) {
-        m_languages = all;
-        m_downloaded = downloaded;
-        m_findsLanguage = findsItself;
-        emit changed();
+        showNotebook();
     });
     connect(m_reader, &InkReader::message, this, [this](const QString& message) { emit told(message, 8000); });
     connect(m_reader, &InkReader::done, this, &Ocr::isRead);
@@ -63,7 +66,10 @@ Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
     m_readSoon.setSingleShot(true);
     m_readSoon.setInterval(2000);
     connect(&m_readSoon, &QTimer::timeout, this, &Ocr::readChanged);
+    m_restSoon.setSingleShot(true);
+    connect(&m_restSoon, &QTimer::timeout, this, &Ocr::goOnWithRest);
     const auto soon = [this] {
+        m_used.start();
         if (m_available) {
             m_readSoon.start();
         }
@@ -82,11 +88,12 @@ Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
 
     // The pen comes first
     m_isPenUp.setInterval(150);
-    connect(&m_isPenUp, &QTimer::timeout, this, &Ocr::rest);
+    connect(&m_isPenUp, &QTimer::timeout, this, &Ocr::giveWay);
     m_app->follow(&DocumentViewport::useBegins, this, [this] {
         m_inUse = m_app->view();
+        m_used.start();
         if (m_reading) {
-            rest();
+            giveWay();
         }
     });
 }
@@ -108,6 +115,8 @@ void Ocr::quit()
     if (!m_reader) {
         return;
     }
+    m_restSoon.stop();
+    forgetRest();
     m_reader->quit();
     m_waiting.clear();
     m_run = {};
@@ -139,7 +148,7 @@ Document* Ocr::notebookBySession(const QString& id) const
     return nullptr;
 }
 
-void Ocr::rest()
+void Ocr::giveWay()
 {
     const bool resting = m_reading && m_inUse && m_inUse->isInUse();
     if (m_reader) {
@@ -148,70 +157,153 @@ void Ocr::rest()
     resting ? m_isPenUp.start() : m_isPenUp.stop();
 }
 
-// ===== Languages =====
-
-QString Ocr::anyLanguageName() const
-{
-    if (m_findsLanguage) {
-        return QCoreApplication::translate("MainWindow", "Auto-detect (system default)");
-    }
-    const QString name = QLocale::system().nativeLanguageName();
-    return name.isEmpty() ? QCoreApplication::translate("MainWindow", "System default")
-                          : QCoreApplication::translate("MainWindow", "System default (%1)").arg(name);
-}
-
-QString Ocr::anyLanguageHint() const
-{
-    if (m_findsLanguage) {
-        return QString();
-    }
-    return QCoreApplication::translate("MainWindow",
-                                       "This engine cannot detect the script it is reading. It uses the "
-                                       "handwriting recognizer Windows picked for your language, so "
-                                       "choose a language below when writing in another script.");
-}
-
-void Ocr::useLanguageOf(const Document* notebook)
-{
-    const QString language = notebook ? notebook->resolveOcrLanguage() : Settings::get(Option::ocrLanguage);
-    inReader([reader = m_reader, language] { reader->setLanguage(language); });
-}
-
-void Ocr::setLanguage(Document* notebook, const QString& language)
-{
-    if (notebook) {
-        notebook->ocrLanguage = language;
-        notebook->markModified();
-    }
-}
-
 // ===== The notebook in use =====
 
 void Ocr::showNotebook()
 {
-    if (m_app->view()) {
-        settingsChanged(notebook());
+    const Document* doc = notebook();
+    if (!doc || doc->sessionId() != m_rest.notebook) {
+        forgetRest();
     }
-}
-
-void Ocr::settingsChanged(Document* changedNotebook)
-{
-    if (changedNotebook && changedNotebook == notebook()) {
+    if (doc) {
         if (m_available) {
             m_readSoon.start();
+            m_restSoon.start(m_quietMs);
         }
         emit changed();
     }
 }
 
-void Ocr::setAutomatic(bool automatic)
+bool Ocr::isAutomatic() { return Settings::get(Option::readsByItself); }
+
+void Ocr::setAutomatic(bool automatic) { Settings::set(Option::readsByItself, automatic); }
+
+void Ocr::settingsChanged()
+{
+    forgetRest();
+    showNotebook();
+}
+
+// ===== The rest of it, when there is time =====
+
+void Ocr::forgetRest()
+{
+    if (m_rest.before) {
+        inReader([before = m_rest.before] { before->save(); });
+    }
+    const bool wasKnown = m_rest.isKnown;
+    m_rest = {false, {}, {}, nullptr, m_rest.number + 1};
+    if (wasKnown) {
+        emit leftChanged();
+    }
+}
+
+bool Ocr::isQuiet() const
+{
+    if (m_app->view() && m_app->view()->isInUse()) {
+        return false;
+    }
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS) || defined(Q_OS_HARMONY)
+    if (QGuiApplication::applicationState() != Qt::ApplicationActive) {
+        return false;
+    }
+#endif
+    return !m_used.isValid() || m_used.elapsed() >= m_quietMs;
+}
+
+void Ocr::goOnWithRest()
 {
     Document* doc = notebook();
-    if (doc && doc->ocrAutoRecognize != automatic) {
-        doc->ocrAutoRecognize = automatic;
-        doc->markModified();
-        settingsChanged(doc);
+    if (!doc || !m_available || !isAutomatic() || doc->isReadOnly() || doc->bundlePath().isEmpty() || (m_rest.isKnown && m_rest.names.isEmpty())) {
+        return;  // showNotebook() begins again
     }
+    if (!isQuiet() || m_reading || !m_waiting.isEmpty() || m_run.on) {
+        m_restSoon.start(m_quietMs);
+    } else if (!PlatformServices::instance().power().isPlenty()) {
+        m_restSoon.start(kPowerMs);
+    } else if (!m_rest.isKnown) {
+        findRest();
+    } else {
+        goOn();
+    }
+}
+
+void Ocr::findRest()
+{
+    const Document* doc = notebook();
+    m_rest.notebook = doc->sessionId();
+    const int number = ++m_rest.number;
+    const QString by = (QStringList(QString::number(InkText::kGeneration)) + doc->alsoRead()).join(QLatin1Char(' '));
+    inReader([this, number, bundle = doc->bundlePath(), file = ReadBefore::fileFor(doc->id), by] {
+        const auto before = std::make_shared<ReadBefore>(bundle, file, by);
+        QMetaObject::invokeMethod(this, [this, number, before, names = before->left()] {
+            Document* doc = notebook();
+            if (number != m_rest.number || !doc) {
+                return;
+            }
+            // What is near comes first. The next one is the last
+            const int here = m_app->page();
+            QVector<std::pair<qint64, QString>> order;
+            order.reserve(names.size());
+            for (const QString& name : names) {
+                if (doc->isEdgeless()) {
+                    const qint64 x = name.section(QLatin1Char(','), 0, 0).toInt(), y = name.section(QLatin1Char(','), 1).toInt();
+                    order.append({x * x + y * y, name});
+                } else if (const int page = doc->pageIndexByUuid(name); page >= 0) {
+                    order.append({qAbs(page - here), name});
+                }
+            }
+            std::sort(order.begin(), order.end(), std::greater<>());
+            m_rest.names.clear();
+            for (const auto& one : std::as_const(order)) {
+                m_rest.names.append(one.second);
+            }
+            m_rest.before = before;
+            m_rest.isKnown = true;
+            emit leftChanged();
+            goOnWithRest();
+        }, Qt::QueuedConnection);
+    });
+}
+
+bool Ocr::nextOfRest(Work& work)
+{
+    const Document* doc = notebook();
+    if (!doc || !m_rest.isKnown || m_rest.notebook != doc->sessionId() || m_rest.names.isEmpty() || !isAutomatic() || !m_available) {
+        return false;
+    }
+    if (!isQuiet() || !PlatformServices::instance().power().isPlenty()) {
+        m_restSoon.start(m_quietMs);
+        return false;
+    }
+    const QString name = m_rest.names.constLast();
+    work.why = Work::Rest;
+    work.notebook = m_rest.notebook;
+    if (doc->isEdgeless()) {
+        work.tiles = {{name.section(QLatin1Char(','), 0, 0).toInt(), name.section(QLatin1Char(','), 1).toInt()}};
+    } else {
+        work.page = name;
+    }
+    return true;
+}
+
+void Ocr::restIsRead(const Work& work, bool failed)
+{
+    if (work.notebook != m_rest.notebook || m_rest.names.isEmpty()) {
+        return;
+    }
+    if (failed) {
+        forgetRest();  // until the notebook is opened again
+        m_rest.notebook = work.notebook;
+        m_rest.isKnown = true;
+        return;
+    }
+    const QString name = m_rest.names.takeLast();
+    inReader([before = m_rest.before, name, isLast = m_rest.names.isEmpty()] {
+        before->done(name);
+        before->save(!isLast);
+    });
+    emit leftChanged();
 }
 
 // ===== What is to be read =====
@@ -288,9 +380,10 @@ void Ocr::readChanged()
     work.notebook = doc->sessionId();
     // Who takes up the highlighter wants to select words
     const bool automatic = isAutomatic() || m_app->tool() == ToolType::Highlighter;
+    const QStringList also = doc->alsoRead();
     // Otherwise only what was read before, by less than there is now
-    const auto wanted = [automatic](const Page* page) {
-        return page && (automatic ? page->inkText.isOutdated(*page)
+    const auto wanted = [automatic, &also](const Page* page) {
+        return page && (automatic ? page->inkText.isOutdated(*page, also)
                                   : page->inkText.generation() < InkText::kGeneration && !page->inkText.lines.isEmpty());
     };
     if (doc->isEdgeless()) {
@@ -449,6 +542,8 @@ bool Ocr::begin(const Work& work)
     InkReader::Job job;
     job.id = m_job + 1;
     job.isCanvas = doc->isEdgeless();
+    job.also = doc->alsoRead();
+    job.onlyOutdated = work.why == Work::Rest;
     if (job.isCanvas) {
         job.changed = work.tiles;
         for (const Document::TileCoord& tile : work.tiles) {
@@ -480,11 +575,10 @@ bool Ocr::begin(const Work& work)
             return false;
         }
     }
-    useLanguageOf(doc);
     m_work = work;
     ++m_job;
     m_reading = true;
-    rest();
+    giveWay();
     inReader([reader = m_reader, job] { reader->start(job); });
     return true;
 }
@@ -495,10 +589,14 @@ void Ocr::goOn()
         Work work;
         if (!m_waiting.isEmpty()) {
             work = m_waiting.takeFirst();
-        } else if (!nextOfAll(work)) {
+        } else if (!nextOfAll(work) && !nextOfRest(work)) {
             return;
         }
-        if (!begin(work) && work.why == Work::Asked && std::none_of(m_waiting.cbegin(), m_waiting.cend(), [](const Work& w) { return w.why == Work::Asked; })) {
+        const bool begun = begin(work);
+        if (!begun && work.why == Work::Rest) {
+            restIsRead(work, false);  // a page that is gone
+        }
+        if (!begun && work.why == Work::Asked && std::none_of(m_waiting.cbegin(), m_waiting.cend(), [](const Work& w) { return w.why == Work::Asked; })) {
             emit reported(m_page);
         }
     }
@@ -510,11 +608,14 @@ void Ocr::isRead(const InkReader::Result& result)
         return;
     }
     m_reading = false;
-    rest();
+    giveWay();
     const Work work = std::exchange(m_work, {});
     Document* doc = notebookBySession(work.notebook);
     if (doc && result.failure.isEmpty()) {
         store(doc, result);
+    }
+    for (const QString& script : result.broken) {
+        emit scriptBroken(script);
     }
 
     if (work.why == Work::All && m_run.on && work.notebook == m_run.notebook) {
@@ -537,6 +638,8 @@ void Ocr::isRead(const InkReader::Result& result)
                                        : QCoreApplication::translate("MainWindow", "No text was recognized"), 10000);
             emit reported(m_page);
         }
+    } else if (work.why == Work::Rest) {
+        restIsRead(work, !result.failure.isEmpty());
     } else if (!result.failure.isEmpty()) {
         Report report;
         report.what = Report::Failed;
@@ -544,7 +647,7 @@ void Ocr::isRead(const InkReader::Result& result)
         report.failure = result.failure;
         emit reported(report);
     }
-    if (!result.failure.isEmpty() && doc && doc == notebook()) {
+    if (!result.failure.isEmpty() && doc && doc == notebook() && work.why != Work::Rest) {
         emit told(QCoreApplication::translate("MainWindow", "OCR error: %1").arg(result.failure), 8000);
     }
     goOn();
@@ -552,16 +655,19 @@ void Ocr::isRead(const InkReader::Result& result)
 
 void Ocr::store(Document* doc, const InkReader::Result& result)
 {
+    const bool keeps = !doc->isReadOnly();  // otherwise only what is open gets its text, for the search
     const auto session = DocumentSession::of(doc);
     for (const InkReader::Read& read : result.read) {
         if (doc->isEdgeless()) {
             // Another one may have been drawn on or unloaded meanwhile. It will be read again then
-            if (doc->isTileLoaded(read.tile) || read.savePage) {
+            if (doc->isTileLoaded(read.tile) || (keeps && read.savePage)) {
                 if (Page* tile = doc->getTile(read.tile.first, read.tile.second)) {
                     tile->inkText = read.text;
-                    doc->saveTileOcr(read.tile);
+                    if (keeps) {
+                        doc->saveTileOcr(read.tile);
+                    }
                 }
-            } else if (doc->tileExistsOnDisk(read.tile)) {
+            } else if (keeps && doc->tileExistsOnDisk(read.tile)) {
                 doc->saveTileOcr(read.tile, read.text);
             }
             continue;
@@ -570,12 +676,14 @@ void Ocr::store(Document* doc, const InkReader::Result& result)
         if (index < 0) {
             continue;
         }
-        if (doc->isPageLoaded(index) || read.savePage) {
+        if (doc->isPageLoaded(index) || (keeps && read.savePage)) {
             if (Page* page = doc->page(index)) {
                 page->inkText = read.text;
-                doc->savePageOcr(read.page, page);
+                if (keeps) {
+                    doc->savePageOcr(read.page, page);
+                }
             }
-        } else {
+        } else if (keeps) {
             doc->savePageOcr(read.page, read.text);
         }
         session->noteRecognizedText(index);

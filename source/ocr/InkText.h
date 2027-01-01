@@ -72,7 +72,8 @@ struct InkText {
     using Tile = std::pair<int, int>;
 
     QVector<InkLine> lines;
-    /// What has read it: a number that grows with what it can do, and a name. Empty: nothing
+    /// What has read it: a number that grows with what it can do, a name, and the further scripts
+    /// that it knew. Empty: nothing
     QString engine;
     QString ink;            ///< Of which strokes this is the text, see inkOf(). Empty: not of all
     QVector<Tile> with;     ///< On a canvas: tiles with more of the same writing
@@ -83,8 +84,10 @@ struct InkText {
     int generation() const { return engine.section(QLatin1Char(' '), 0, 0).toInt(); }
     /// The same for the same strokes that are shown, in this order, with what was typed for them
     static QString inkOf(const Page& page);
-    /// Nobody has read this yet, or the strokes are others now, or there is something better
-    bool isOutdated(const Page& page) const { return generation() < kGeneration || ink != inkOf(page); }
+    /// Nobody has read this yet, or the strokes are others now, or there is something better.
+    /// @p also: further scripts that are to be read (ReaderFiles)
+    bool isOutdated(const Page& page, const QStringList& also = {}) const { return isOutdated(inkOf(page), also); }
+    bool isOutdated(const QString& inkNow, const QStringList& also) const;
     bool isEmpty() const { return lines.isEmpty() && with.isEmpty() && engine.isEmpty(); }
     /// Lines of which all strokes are still on @p page. All, if nothing was erased.
     QVector<InkLine> linesOn(const Page& page) const;

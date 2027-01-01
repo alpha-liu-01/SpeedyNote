@@ -246,7 +246,10 @@ inline const Declared<bool> useSystemLanguage(QStringLiteral("useSystemLanguage"
 inline const Declared<QString> language(QStringLiteral("languageOverride"), QStringLiteral("en"));
 
 // ----- Handwriting recognition -----
-inline const Declared<QString> ocrLanguage(QStringLiteral("ocrLanguage"));  // empty: the first there is
+inline const Declared<bool> readsByItself(QStringLiteral("handwriting/byItself"), true);  // in all notebooks
+inline const Setting<QStringList> alsoRead{QStringLiteral("handwriting/alsoRead")};  // further scripts, see ReaderFiles
+inline const Setting<bool> offeredScript{QStringLiteral("handwriting/offered"), false};
+inline const Declared<QString> ocrLanguage(QStringLiteral("ocrLanguage"));  // until beta1. What it was helps to offer a script
 
 // ----- Notebooks -----
 inline const Declared<bool> autoSave(QStringLiteral("autosave/on"), true);

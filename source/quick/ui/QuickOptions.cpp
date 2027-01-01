@@ -39,7 +39,6 @@ const QString kPaperColor = QStringLiteral("paper/color");
 const QString kPaperLines = QStringLiteral("paper/lines");
 const QString kLanguage = QStringLiteral("app/language");
 const QString kScrollBars = QStringLiteral("app/scrollBars");
-const QString kHandwriting = QStringLiteral("app/handwriting");  // never empty
 
 /// Which of the names above an entry of Settings belongs to
 QString partOf(const QString& key)
@@ -49,7 +48,6 @@ QString partOf(const QString& key)
         {Option::paperGridSpacing.key, kPaperSpacing}, {Option::paperLineSpacing.key, kPaperSpacing},
         {Option::paperColor.key, kPaperColor},         {Option::paperGridColor.key, kPaperLines},
         {Option::useSystemLanguage.key, kLanguage},    {Option::language.key, kLanguage},
-        {Option::ocrLanguage.key, kHandwriting},
         {Option::scrollBarPinned.key, kScrollBars},
     };
     return parts.value(key);
@@ -129,10 +127,6 @@ QVariant QuickOptions::value(const QString& key) const
     if (key == kScrollBars) {
         return ScrollModel::stays();
     }
-    if (key == kHandwriting) {
-        const QString language = Settings::get(Option::ocrLanguage);
-        return language.isEmpty() ? QStringLiteral("auto") : language;
-    }
     return Settings::value(key);
 }
 
@@ -165,8 +159,6 @@ void QuickOptions::set(const QString& key, const QVariant& value)
         }
     } else if (key == kScrollBars) {
         Settings::set(Option::scrollBarPinned, value.toBool());
-    } else if (key == kHandwriting) {
-        Settings::set(Option::ocrLanguage, value.toString());
     } else if (!Settings::setValue(key, value)) {
         qWarning() << "No setting" << key;
     }
@@ -182,8 +174,6 @@ QVariantList QuickOptions::languages() const
     return list;
 }
 
-QVariantList QuickOptions::handwritingLanguages(bool ofNotebook) const { return m_notebook->languages(ofNotebook); }
-QString QuickOptions::handwritingHint() const { return m_notebook->languageHint(); }
 QVariantList QuickOptions::paperSizes() const { return m_notebook->sizes(); }
 
 // ============================================================================

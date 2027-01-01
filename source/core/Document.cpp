@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "Document.h"
+#include "../ocr/ReaderFiles.h"
 #include "../app/Settings.h"
 #include "ContainerFile.h"
 #include "../objects/TextBoxObject.h"
@@ -3462,10 +3463,8 @@ QJsonObject Document::toJson() const
     obj["default_background"] = defaultBackgroundToJson();
 
     // OCR settings
-    if (!ocrLanguage.isEmpty())
-        obj["ocr_language"] = ocrLanguage;
-    if (ocrAutoRecognize)
-        obj["ocr_auto_recognize"] = true;
+    if (ocrAlso)
+        obj["ocr_also"] = QJsonArray::fromStringList(*ocrAlso);
 
     // PDF display overrides (written only when overridden; absent = inherit global)
     if (pdfInvertDarkOverride >= 0)
@@ -3551,8 +3550,12 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
     }
 
     // OCR settings
-    doc->ocrLanguage = obj["ocr_language"].toString();
-    doc->ocrAutoRecognize = obj["ocr_auto_recognize"].toBool(false);
+    if (obj["ocr_also"].isArray()) {
+        doc->ocrAlso = QStringList();
+        for (const QJsonValue& script : obj["ocr_also"].toArray()) {
+            doc->ocrAlso->append(script.toString());
+        }
+    }
 
     // PDF display overrides (absent key = inherit global, stored as -1)
     doc->pdfInvertDarkOverride = obj.contains("pdf_invert_dark")
@@ -3567,8 +3570,11 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
     // version demands stays in the notebook
     static constexpr const char* kFields[] = {
         "format", "draft", "id", "name", "author", "created", "mode", "pdfs", "default_background",
+        "ocr_also",
+        // Until beta1
         "ocr_language", "ocr_snap_to_background", "ocr_auto_recognize", "ocr_show_text",
-        "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images", "as_on_paper", "right_to_left", "marks", "layers",
+        "ocr_cjk_grid_mode",
+        "pdf_invert_dark", "pdf_invert_include_images", "as_on_paper", "right_to_left", "marks", "layers",
         "tile_size",
         "old_layer_order", "reach_margin",
         // Added by mainFile()
@@ -5209,7 +5215,7 @@ bool Document::isInkOutdated(TileCoord coord) const
         return false;
     }
     const InkText& text = tile->second->inkText;
-    return text.isOutdated(*tile->second)
+    return isInkOutdated(*tile->second)
         || std::any_of(text.with.cbegin(), text.with.cend(), [this](const TileCoord& other) { return !isTileLoaded(other) && !tileExistsOnDisk(other); });
 }
 
@@ -5612,7 +5618,9 @@ void Document::setEdgelessActiveLayerIndex(int index)
 // What the handwriting says
 // =========================================================================
 
-QString Document::resolveOcrLanguage() const
+QStringList Document::alsoRead() const
 {
-    return ocrLanguage.isEmpty() ? Settings::get(Option::ocrLanguage) : ocrLanguage;
+    return ReaderFiles::usable(ocrAlso ? *ocrAlso : Settings::get(Option::alsoRead));
 }
+
+bool Document::isInkOutdated(const Page& page) const { return page.inkText.isOutdated(page, alsoRead()); }

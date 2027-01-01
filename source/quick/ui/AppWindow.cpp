@@ -33,6 +33,7 @@
 #include "../../app/Actions.h"
 #include "../../app/AppState.h"
 #include "../../app/Notebooks.h"
+#include "../../app/AlsoRead.h"
 #include "../../app/Ocr.h"
 #include "../../app/Search.h"
 #include "../../app/Settings.h"
@@ -154,6 +155,7 @@ void AppWindow::registerTypes()
     registerPart<FindModel>("Find");
     registerPart<LayersModel>("Layers");
     registerPart<Ocr>("Ocr");
+    registerPart<AlsoRead>("AlsoRead");
     registerPart<PdfsModel>("Pdfs");
     registerPart<HistoryModel>("History");
 }
@@ -178,7 +180,14 @@ AppWindow::AppWindow(QObject* parent)
     , m_find(new FindModel(m_app, m_pages, this))
     , m_layers(new LayersModel(m_app, m_talk, this))
     , m_ocr(new Ocr(m_app, m_documents, this))
-    , m_notebookOptions(new NotebookOptions(m_app, m_ocr, this))
+    , m_alsoRead(new AlsoRead(m_app, [this] {
+        QList<Document*> open;
+        for (int i = 0; i < m_documents->documentCount(); ++i) {
+            open.append(m_documents->documentAt(i));
+        }
+        return open;
+    }, this))
+    , m_notebookOptions(new NotebookOptions(m_app, this))
     , m_pdfs(new PdfsModel(this, m_app, m_talk, this))
     , m_history(new HistoryModel(this, m_app, m_talk, this))
     , m_panes{new Pane(0, this, m_form, m_talk, m_pages, m_find), new Pane(1, this, m_form, m_talk, m_pages, m_find)}
@@ -218,6 +227,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->setProperty("Find", QVariant::fromValue<QObject*>(m_find));
     m_engine->setProperty("Layers", QVariant::fromValue<QObject*>(m_layers));
     m_engine->setProperty("Ocr", QVariant::fromValue<QObject*>(m_ocr));
+    m_engine->setProperty("AlsoRead", QVariant::fromValue<QObject*>(m_alsoRead));
     m_engine->setProperty("Pdfs", QVariant::fromValue<QObject*>(m_pdfs));
     m_engine->setProperty("History", QVariant::fromValue<QObject*>(m_history));
     m_options->setNotebook(m_notebookOptions);
@@ -254,7 +264,9 @@ AppWindow::AppWindow(QObject* parent)
             m_pages->redraw();
         }
     });
-    Settings::instance().onChange(Option::ocrLanguage, m_ocr, [this] { m_ocr->appSettingsChanged(); });
+    Settings::instance().onChange(Option::readsByItself, m_ocr, [this] { m_ocr->settingsChanged(); });
+    connect(m_alsoRead, &AlsoRead::usableChanged, m_ocr, &Ocr::settingsChanged);
+    connect(m_ocr, &Ocr::scriptBroken, m_alsoRead, &AlsoRead::isBroken);
     connect(m_pdfs, &PdfsModel::changed, this, &AppWindow::changed);
     Settings::instance().onChange(Option::touchGestureMode, this, [onEach] {
         onEach([](CanvasItem& canvas) {

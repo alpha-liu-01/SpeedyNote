@@ -85,7 +85,9 @@ change the same file. That is also why nothing in here may depend on when the la
 | `marks` | Colours the user gave it, `[1, 3]`: 1 red, 2 orange, 3 yellow (the star of older versions), 4 green, 5 blue, 6 purple, 7 grey. Missing: none. What they stand for is up to each device. |
 | `right_to_left` | `true` if the next page is to the left of the one before, as in Japanese books. Missing otherwise. How the pages are arranged (in a column, in a row, one at a time) belongs to the device and isn't in the notebook. |
 | `as_on_paper` | `true` if it isn't to be shown dark, see [Dark mode](#dark-mode). Missing otherwise. |
-| `ocr_…`, `pdf_invert_…` | Settings of this notebook. Missing means: as set in the app. |
+| `ocr_also` | Further scripts in which the handwriting is read here: `["korean", "cyrillic", "greek"]`. Empty: none. Missing: as set in the app. An app that doesn't know one leaves it there. |
+| `pdf_invert_…` | Settings of this notebook. Missing means: as set in the app. |
+| `ocr_language`, `ocr_auto_recognize`, `ocr_…` | Until beta1. Not used any more |
 | `assets` | See rule 4 |
 | `old_layer_order` | Only in notebooks that were upgraded, see [Version 3](#version-3) |
 | `rev`, `modified_by`, `modified_at` | See [Changes](#changes) |
@@ -360,8 +362,8 @@ aren't merged, and nothing unknown in them is kept. What a person typed isn't in
   `beside` has the strokes there. `with` lists the tiles that have to be looked at again if something in this one changes.
 - `"wide": true`: the writing goes on over so many tiles that it was read in parts.
 - A line of which a stroke is gone is out of date.
-- `engine` begins with a number that grows with what SpeedyNote can read, then has a name. What has a smaller number is
-  read again when somebody looks at it.
+- `engine` begins with a number that grows with what SpeedyNote can read, then has a name and the further scripts that were
+  looked for (`"2 speedynote korean"`). What has a smaller number, or lacks a script that is wanted now, is read again.
 - `ink` tells whether the strokes are still the ones that were read, in the same order and with the same `says`. How it is
   made may change: if it is another one than expected, or missing, the page is read again.
 - Version 1 (until beta1) has `blocks` with `text`, `rect` and `words`. They are used until the page is read again. Its `suppressedStrokeIds` aren't

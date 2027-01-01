@@ -195,6 +195,19 @@ QVector<InkLine> InkText::linesOn(const Page& page) const
     return left;
 }
 
+bool InkText::isOutdated(const QString& inkNow, const QStringList& also) const
+{
+    if (generation() < kGeneration || ink != inkNow) {
+        return true;
+    }
+    if (also.isEmpty()) {
+        return false;  // nearly always
+    }
+    // What was read elsewhere with more is fine
+    const QStringList knew = engine.split(QLatin1Char(' '));
+    return std::any_of(also.cbegin(), also.cend(), [&knew](const QString& script) { return !knew.contains(script); });
+}
+
 QString InkText::inkOf(const Page& page)
 {
     quint64 sum = 0;

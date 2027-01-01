@@ -89,6 +89,15 @@ public:
 
     void showKeyboard() override { m_typeTimer.start(0); }
 
+    Power power() const override
+    {
+        SYSTEM_POWER_STATUS status;
+        if (!GetSystemPowerStatus(&status) || (status.BatteryFlag & 128) != 0 || status.BatteryLifePercent > 100) {
+            return {};  // no battery
+        }
+        return {int(status.BatteryLifePercent), status.ACLineStatus == 1, status.SystemStatusFlag == 1};
+    }
+
     void applyLook(bool dark) override
     {
         if (dark) {

@@ -23,6 +23,7 @@
 #include "Shelf.h"
 #include "Talk.h"
 #include "../CanvasItem.h"
+#include "../../app/AlsoRead.h"
 #include "../../app/AppState.h"
 #include "../../app/Notebooks.h"
 #include "../../app/Ocr.h"
@@ -41,6 +42,7 @@
 
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QLocale>
 #include <QtConcurrent>
 
 namespace {
@@ -48,6 +50,7 @@ namespace {
 constexpr int kTargets = 40;
 /// Everything else is on the screen by then
 constexpr int kEngineMs = 2000;
+constexpr int kOfferMs = 20000;  // once, when the start is over
 }
 
 // ============================================================================
@@ -288,6 +291,16 @@ void AppWindow::closeNotice()
 void AppWindow::followOcr()
 {
     QTimer::singleShot(kEngineMs, m_ocr, &Ocr::start);
+    QTimer::singleShot(kEngineMs, m_alsoRead, &AlsoRead::start);
+    // Who writes Korean would never know that there is something to tick
+    QTimer::singleShot(kOfferMs, this, [this] {
+        const QString script = AlsoRead::toOffer(QStringList(Settings::get(Option::ocrLanguage)) + QLocale::system().uiLanguages().mid(0, 4));
+        if (m_ocr->isAvailable() && !script.isEmpty() && m_talk->told().isEmpty()) {
+            Settings::set(Option::offeredScript, true);
+            m_talk->offer(tr("Handwriting in other letters can be read, too: %1").arg(AlsoRead::nameOf(script)), tr("Languages"),
+                          [this] { m_talk->open(QStringLiteral("reading")); });
+        }
+    });
     connect(m_ocr, &Ocr::progressChanged, this, [this] {
         const qreal part = m_ocr->progress();
         if (part >= 0) {
@@ -504,8 +517,7 @@ void AppWindow::provideNotebookActions()
     };
     provide("ocr.scan_page", [this, canRead] { if (canRead()) m_ocr->readPage(); });
     provide("ocr.scan_all", [this, canRead] { if (canRead()) m_ocr->readAll(); });
-    const auto canSet = [this] { return m_app->hasNotebook() && !m_app->isReadOnly(); };
-    provide("ocr.auto_ocr", [this, canSet] { if (canSet()) m_ocr->setAutomatic(!m_ocr->isAutomatic()); },
+    provide("ocr.auto_ocr", [this] { m_ocr->setAutomatic(!m_ocr->isAutomatic()); },
             [this] { return m_ocr->isAutomatic(); });
 }
 

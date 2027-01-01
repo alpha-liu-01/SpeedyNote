@@ -8,6 +8,9 @@
 // processor with one thread, on every system, and needs nothing else. tools/reader says
 // how its file is made.
 //
+// Other scripts have files of their own, which aren't in the program (setAlso). Each of them
+// looks at the line first, and the program's only if none finds its script there.
+//
 // It is loaded when the first line is read. Not for more than one thread at a time.
 // ============================================================================
 
@@ -41,6 +44,11 @@ public:
         bool apart = false;       ///< There is a space before it
         QStringList others;       ///< What else it may be, the likeliest first
     };
+    /// Files of further scripts, made like the one in the program. One that is missing or broken is
+    /// left out, see broken()
+    void setAlso(const QStringList& files);
+    QStringList broken() const { return m_broken; }
+
     /// Reads strokes that are one line, and level. Empty if there is nothing to read.
     /// failed() says whether that is so because something is broken
     QVector<Word> read(const std::vector<LinePicture::Stroke>& line);
@@ -51,7 +59,7 @@ public:
 
     /// Gives back the memory (some 40 MB). The next line loads it again.
     void unload();
-    bool isLoaded() const { return m_net != nullptr; }
+    bool isLoaded() const { return !m_nets.empty(); }
 
 private:
     struct Net;
@@ -67,14 +75,19 @@ private:
         std::vector<std::vector<Choice>> columns;  ///< The likeliest signs of each
         QVector<Sign> signs;
         double doubt = 0;                          ///< The sum over the columns, 0 is none
+        const Net* net = nullptr;                  ///< Who says so
         double sure() const;                       ///< On average
     };
     bool load();
-    Reading look(const LinePicture& picture);
+    static std::unique_ptr<Net> make(const unsigned char* data, size_t size);
+    static double doubt(const std::vector<Reading>& readings);  ///< For each sign
+    Reading look(const Net& net, const LinePicture& picture);
+    std::vector<Reading> look(const Net& net, const std::vector<LinePicture::Stroke>& line, const LinePicture& picture);
     std::vector<Reading> look(const std::vector<LinePicture::Stroke>& line, const LinePicture& picture);
     QStringList others(const Reading& reading, int from, int to) const;
 
-    std::unique_ptr<Net> m_net;
+    std::vector<std::unique_ptr<Net>> m_nets;  ///< That of the program first
+    QStringList m_also, m_broken;
     std::function<bool()> m_pause;
     bool m_failed = false, m_stopped = false;
 };

@@ -200,13 +200,12 @@ private:
         check(!shortcuts().action(QStringLiteral("object.bring_front"))->isEnabled(), "no object to bring to the front");
         check(shortcuts().action(QStringLiteral("navigation.next_page"))->isEnabled()
                   && !shortcuts().action(QStringLiteral("edgeless.home"))->isEnabled(), "keys for pages");
-        window.doc->ocrAutoRecognize = true;
         emit window.app.changed();
         check(shortcuts().action(QStringLiteral("ocr.auto_ocr"))->isChecked(), "check marks in menus");
         const Window canvas(true);
         check(!shortcuts().action(QStringLiteral("navigation.next_page"))->isEnabled()
                   && shortcuts().action(QStringLiteral("edgeless.home"))->isEnabled()
-                  && !shortcuts().action(QStringLiteral("ocr.auto_ocr"))->isChecked(), "keys for a canvas without pages");
+                  && shortcuts().action(QStringLiteral("ocr.auto_ocr"))->isChecked(), "keys for a canvas without pages");
     }
 
     static void previousTool()

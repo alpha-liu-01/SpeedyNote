@@ -466,6 +466,8 @@ private:
         doc->savePageOcr(doc->pageUuidAt(0), doc->page(0));
         const DocPtr again = Document::loadBundle(path);
         check(again->page(0)->inkText == text && !again->page(0)->inkText.isOutdated(*again->page(0)), "there when it is opened");
+        check(QFile::rename(path, dir.filePath(QStringLiteral("b.snb"))) && !doc->savePageOcr(doc->pageUuidAt(0), doc->page(0))
+                  && !QFile::exists(path), "nothing is left where it was before somebody moved it");
         VectorStroke more = writing(4, 1, 1, {80, 400}).first();
         again->page(0)->activeLayer()->addStroke(more);
         check(again->page(0)->inkText.isOutdated(*again->page(0)) && again->page(0)->inkText.linesOn(*again->page(0)).size() == 3, "one more stroke");

@@ -277,7 +277,7 @@ private:
         written("another background for new pages", true);
         doc->pdfInvertDarkOverride = 1;
         written("a setting for its PDF", true);
-        doc->ocrLanguage = QStringLiteral("de");
+        doc->ocrAlso = QStringList{QStringLiteral("korean")};
         written("another language", true);
         doc->page(0)->isBookmarked = true;
         doc->markPageDirty(0);

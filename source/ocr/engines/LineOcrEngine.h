@@ -3,8 +3,8 @@
 // ============================================================================
 // LineOcrEngine - our own engine, the same on every system
 // ============================================================================
-// What LineReader says, in the form of OcrEngine. It needs no network, no language has to
-// be chosen, and nothing is downloaded.
+// What LineReader says, in the form of OcrEngine. It needs no network, and no language has
+// to be chosen. Further scripts can be added (setAlso).
 // ============================================================================
 
 #include "../LineReader.h"
@@ -14,12 +14,15 @@
 class LineOcrEngine : public OcrEngine
 {
 public:
-    QString engineId() const override { return QStringLiteral("speedynote"); }
+    /// With the further scripts behind it, see InkText::isOutdated()
+    QString engineId() const override { return (QStringList(QStringLiteral("speedynote")) + m_also).join(QLatin1Char(' ')); }
     bool isAvailable() const override { return true; }
     /// None to choose from: it reads Latin letters, Chinese and Japanese in one line
     QStringList availableLanguages() const override { return {}; }
     void setLanguage(const QString&) override {}
     QString language() const override { return {}; }
+    void setAlso(const QStringList& scripts) override;
+    QStringList broken() const override;
     bool providesConfidence() const override { return true; }
 
     void addStrokes(const QVector<VectorStroke>& strokes) override { m_strokes += strokes; }
@@ -33,5 +36,6 @@ private:
     Result read(const QVector<int>& strokes);
 
     QVector<VectorStroke> m_strokes;
+    QStringList m_also;  ///< Those whose file is there
     LineReader m_reader;
 };

@@ -138,6 +138,8 @@ void PlatformServices::keepAwake(bool) {}
 
 void PlatformServices::tick() {}
 
+PlatformServices::Power PlatformServices::power() const { return {}; }
+
 // ===== Files =====
 
 void PlatformServices::takeFiles() {}

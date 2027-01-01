@@ -117,6 +117,15 @@ public:
         return image;
     }
 
+    Power power() const override
+    {
+        UIDevice* const device = UIDevice.currentDevice;
+        device.batteryMonitoringEnabled = YES;
+        return {device.batteryLevel < 0 ? -1 : int(device.batteryLevel * 100 + 0.5f),
+                device.batteryState == UIDeviceBatteryStateCharging || device.batteryState == UIDeviceBatteryStateFull,
+                bool(NSProcessInfo.processInfo.lowPowerModeEnabled)};
+    }
+
     bool canKeepAwake() const override { return true; }
     void keepAwake(bool on) override { UIApplication.sharedApplication.idleTimerDisabled = on; }
 

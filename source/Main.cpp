@@ -111,6 +111,7 @@
 #include "app/SettingsTests.h"
 #include "theme/ThemeTests.h"
 #include "app/ActionsTests.h"
+#include "app/DownloadTests.h"
 #include "app/ModelTests.h"
 #include "viewport/ObjectLocatorTests.h"
 #include "ocr/OcrRasterTests.h"
@@ -399,6 +400,8 @@ static int runTests(const QString& testType)
         success = ThemeTests::runAllTests();
     } else if (testType == "models") {
         success = ModelTests::runAllTests();
+    } else if (testType == "download") {
+        success = DownloadTests::runAllTests();
     } else if (testType == "actions") {
         success = ActionsTests::runAllTests();
     } else if (testType == "tool-state") {
@@ -839,6 +842,8 @@ int main(int argc, char* argv[])
             testToRun = "theme";
         } else if (arg == "--test-settings") {
             testToRun = "settings";
+        } else if (arg == "--test-download") {
+            testToRun = "download";
         } else if (arg == "--test-models") {
             testToRun = "models";
         } else if (arg == "--test-actions") {

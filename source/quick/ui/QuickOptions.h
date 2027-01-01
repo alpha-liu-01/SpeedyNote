@@ -49,10 +49,6 @@ public:
 
     /// [code, name] each, the system's first
     Q_INVOKABLE QVariantList languages() const;
-    /// The same for handwriting. @p ofNotebook: also "as in the app"
-    Q_INVOKABLE QVariantList handwritingLanguages(bool ofNotebook) const;
-    /// What there is to say about them, or nothing
-    Q_INVOKABLE QString handwritingHint() const;
     /// [size, name] each, of the pages of the notebook in use
     Q_INVOKABLE QVariantList paperSizes() const;
 

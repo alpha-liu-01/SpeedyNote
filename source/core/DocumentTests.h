@@ -496,7 +496,7 @@ inline bool testSerializationRoundTrip()
     doc->defaultGridSpacing = 25;
     doc->defaultBackgroundColor = QColor(240, 240, 255);
 
-    doc->ocrAutoRecognize = true;
+    doc->ocrAlso = QStringList{QStringLiteral("korean")};
     
     // Add pages
     doc->addPage();
@@ -587,8 +587,8 @@ inline bool testSerializationRoundTrip()
     qDebug() << "  - Default background preserved: OK";
 
     // OCR settings
-    if (!restored->ocrAutoRecognize) {
-        qDebug() << "FAIL: ocrAutoRecognize not restored";
+    if (!restored->ocrAlso || *restored->ocrAlso != QStringList{QStringLiteral("korean")}) {
+        qDebug() << "FAIL: ocrAlso not restored";
         success = false;
     }
     // Absent keys must keep the defaults rather than reading as "off"/"on".
@@ -598,7 +598,7 @@ inline bool testSerializationRoundTrip()
         if (!plainRestored) {
             qDebug() << "FAIL: fromJson() returned nullptr for the plain document";
             success = false;
-        } else if (plainRestored->ocrAutoRecognize) {
+        } else if (plainRestored->ocrAlso) {
             qDebug() << "FAIL: absent OCR keys did not fall back to defaults";
             success = false;
         }
@@ -791,7 +791,7 @@ inline bool testMetadataOnlySerialization()
     // Serialize metadata only
     QJsonObject metadataJson = doc->toJson();
 
-    if (metadataJson.contains("ocr_auto_recognize")) {
+    if (metadataJson.contains("ocr_also")) {
         qDebug() << "FAIL: toJson() should omit what is as it always is";
         success = false;
     }

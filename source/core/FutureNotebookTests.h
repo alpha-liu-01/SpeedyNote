@@ -412,8 +412,7 @@ private:
             } else {
                 doc->getOrCreateTile(0, 0)->activeLayer()->addStroke(stroke);
             }
-            doc->ocrLanguage = QStringLiteral("de");
-            doc->ocrAutoRecognize = true;
+            doc->ocrAlso = QStringList{QStringLiteral("korean")};
             doc->pdfInvertDarkOverride = doc->pdfInvertIncludeImagesOverride = 1;
             check(doc->saveBundle(path), "saved");
             const DocPtr loaded = Document::loadBundle(path);

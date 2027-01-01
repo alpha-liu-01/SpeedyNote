@@ -59,6 +59,8 @@ public:
         QString page;                         ///< UUID
         std::map<Tile, Source> containers;    ///< A page: one, at 0,0
         QVector<Tile> changed;                ///< Of a canvas. Some may not be there any more
+        QStringList also;                     ///< Further scripts to look for (ReaderFiles)
+        bool onlyOutdated = false;            ///< Nothing is done for what was read well before
     };
     struct Read {
         QString page;
@@ -73,6 +75,7 @@ public:
         int words = 0;                        ///< Of all that was looked at
         int lines = 0;                        ///< That had to be read
         QString failure;                      ///< If not empty, nothing is different
+        QStringList broken;                   ///< Further scripts whose file is damaged
     };
 
     explicit InkReader(QObject* parent = nullptr);
@@ -88,7 +91,6 @@ public:
     // ---- On its own thread
     void initEngine();
     void setEngine(std::unique_ptr<OcrEngine> engine);
-    void setLanguage(const QString& language);
     void start(const Job& job);
     /// What needs() asked for. Tiles that aren't there are left out.
     void give(int id, const std::map<Tile, Source>& tiles);
@@ -100,7 +102,6 @@ public:
 
 signals:
     void engineReady(bool available, const QString& name);
-    void languages(const QStringList& all, const QStringList& downloaded, bool findsItself);
     void needs(int id, const QVector<InkText::Tile>& tiles);
     void done(const InkReader::Result& result);
     /// For the user, like that a model is being fetched
@@ -109,6 +110,7 @@ signals:
 private:
     struct Line;
 
+    void setAlso(const QStringList& scripts);
     bool waitForPen() const;              ///< False: it was cancelled
     bool isCancelled() const { return m_quit || m_cancelled >= m_job.id; }
     void goOn();

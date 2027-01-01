@@ -11,7 +11,6 @@ QtObject {
     readonly property var kept: ({})
     /// Of a row that has a list. Languages are read from files, so only when somebody looks.
     function choices(row) {
-        if (row.key === "app/handwriting") return Options.handwritingLanguages(false)
         if (row.key !== "app/language") return row.choices || []
         if (!kept.languages) kept.languages = Options.languages()
         return kept.languages
@@ -48,11 +47,12 @@ QtObject {
             { name: qsTr("PDFs"), rows: [
                 { kind: "switch", key: "display/pdfDarkMode", name: qsTr("Darken PDF pages in dark mode"), words: "invert" },
                 { kind: "switch", key: "display/skipImageMasking", name: qsTr("Pictures in them too"), needs: "display/pdfDarkMode", words: "invert images pdf" } ] } ] },
-        { id: "language", icon: "language", name: qsTr("Language"), about: Ocr.languages.length > 0 ? qsTr("Of the app, and of the handwriting") : qsTr("Of the app"), groups: [
+        { id: "language", icon: "language", name: qsTr("Language"), about: qsTr("Of the app, and of the handwriting"), groups: [
             { name: "", rows: [
-                { kind: "one", key: "app/language", name: qsTr("Language of the app"), note: qsTr("After the next start."), words: "language system english translation" } ] } ].concat(Ocr.languages.length === 0 ? [] : [      // ours needs no choice
+                { kind: "one", key: "app/language", name: qsTr("Language of the app"), note: qsTr("After the next start."), words: "language system english translation" } ] },
             { name: qsTr("Handwriting"), rows: [
-                { kind: "one", key: "app/handwriting", name: qsTr("Language of the handwriting"), note: Options.handwritingHint() || qsTr("A notebook can have another one."), words: "ocr recognition language" } ] } ]) },
+                { kind: "switch", key: "handwriting/byItself", name: qsTr("Read handwriting by itself"), note: qsTr("The search finds what you wrote, and words can be selected. Nothing leaves this device."), words: "ocr recognition text automatic" },
+                { kind: "go", key: "reading", name: qsTr("Languages of the handwriting"), note: qsTr("English, Chinese, Japanese and many others need nothing."), words: "ocr recognition language korean russian greek" } ] } ] },
         { id: "paper", icon: "paper", name: qsTr("New notebooks"), about: qsTr("Page size, lines, colours"), groups: [
             { name: "", rows: [
                 { kind: "paper", words: "page background" } ] },

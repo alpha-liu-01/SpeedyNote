@@ -261,8 +261,8 @@ public:
     QSizeF defaultPageSize = QSizeF(816, 1056);  ///< Default page size (US Letter at 96 DPI)
     
     // ===== OCR Settings =====
-    QString ocrLanguage;                ///< Per-document OCR recognizer name (empty = global fallback)
-    bool ocrAutoRecognize = false;      ///< Handwriting is read by itself, when the pen rests
+    /// Further scripts that are read here (ReaderFiles). Without a value: as in the app's settings
+    std::optional<QStringList> ocrAlso;
 
     // ===== PDF Display Overrides (PDF-backed documents only) =====
     // Tri-state: -1 = inherit global setting, 0 = off, 1 = on.
@@ -699,8 +699,10 @@ public:
     bool savePageOcr(const QString& uuid, const InkText& text);
     bool saveTileOcr(TileCoord coord, const InkText& text);
 
-    /// The language to read: ocrLanguage if set, else that of the app's settings
-    QString resolveOcrLanguage() const;
+    /// The further scripts of this notebook, or else of the app, whose files are on this device
+    QStringList alsoRead() const;
+    /// It has to be read, see InkText::isOutdated()
+    bool isInkOutdated(const Page& page) const;
 
     /// What its views darken, for text that is made for a page
     void setDarkMode(DarkMode mode) { m_darkMode = mode; }

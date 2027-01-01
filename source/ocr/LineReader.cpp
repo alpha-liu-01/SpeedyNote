@@ -5,6 +5,8 @@
 #include "datareader.h"
 #include "net.h"
 
+#include <QFile>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -25,14 +27,13 @@ struct File {
     const unsigned char* weights = nullptr;
     size_t planSize = 0, signsSize = 0, weightsSize = 0;
 
-    File()
+    File(const unsigned char* data, size_t size)
     {
-        const size_t size = size_t(sn_reader_end - sn_reader_begin);
-        const auto number = [](size_t at) {
-            const unsigned char* p = sn_reader_begin + at;
+        const auto number = [data](size_t at) {
+            const unsigned char* p = data + at;
             return size_t(p[0]) | size_t(p[1]) << 8 | size_t(p[2]) << 16 | size_t(p[3]) << 24;
         };
-        if (size < 20 || std::memcmp(sn_reader_begin, "SNRD", 4) != 0 || number(4) != 1) {
+        if (size < 20 || std::memcmp(data, "SNRD", 4) != 0 || number(4) != 1) {
             return;
         }
         const size_t sizes[3] = {number(8), number(12), number(16)};
@@ -43,7 +44,7 @@ struct File {
             if (at > size || sizes[i] > size - at) {
                 return;
             }
-            parts[i] = sn_reader_begin + at;
+            parts[i] = data + at;
             at += sizes[i];
         }
         plan = parts[0];
@@ -58,6 +59,7 @@ struct File {
 } // namespace
 
 struct LineReader::Net {
+    QByteArray file;    ///< Some of its weights are used where they are
     ncnn::Net net;
     QStringList signs;  ///< The first one is "nothing"
 };
@@ -65,18 +67,12 @@ struct LineReader::Net {
 LineReader::LineReader() = default;
 LineReader::~LineReader() = default;
 
-bool LineReader::load()
+std::unique_ptr<LineReader::Net> LineReader::make(const unsigned char* data, size_t size)
 {
-    if (m_net) {
-        return true;
-    }
-    if (m_failed) {
-        return false;
-    }
-    m_failed = true;
-    const File file;
-    if (!file.weights) {
-        return false;
+    const File file(data, size);
+    // The plan is a text that ends with a zero
+    if (!file.weights || file.planSize == 0 || file.plan[file.planSize - 1] != 0) {
+        return nullptr;
     }
     auto net = std::make_unique<Net>();
     ncnn::Option& option = net->net.opt;
@@ -91,18 +87,53 @@ bool LineReader::load()
     const unsigned char* weights = file.weights;
     const ncnn::DataReaderFromMemory planReader(plan, file.planSize), weightsReader(weights, file.weightsSize);
     if (net->net.load_param(planReader) != 0 || net->net.load_model(weightsReader) != 0) {
-        return false;
+        return nullptr;
     }
     net->signs.append(QString());
     net->signs += QString::fromUtf8(reinterpret_cast<const char*>(file.signs), qsizetype(file.signsSize)).split(QLatin1Char('\n'));
-    m_net = std::move(net);
-    m_failed = false;
+    return net;
+}
+
+bool LineReader::load()
+{
+    if (isLoaded()) {
+        return true;
+    }
+    if (m_failed) {
+        return false;
+    }
+    std::unique_ptr<Net> own = make(sn_reader_begin, size_t(sn_reader_end - sn_reader_begin));
+    if (!own) {
+        m_failed = true;
+        return false;
+    }
+    m_nets.push_back(std::move(own));
+    m_broken.clear();
+    for (const QString& path : std::as_const(m_also)) {
+        QFile file(path);
+        const QByteArray data = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        if (std::unique_ptr<Net> net = make(reinterpret_cast<const unsigned char*>(data.constData()), size_t(data.size()))) {
+            net->file = data;
+            m_nets.push_back(std::move(net));
+        } else {
+            m_broken.append(path);
+        }
+    }
     return true;
+}
+
+void LineReader::setAlso(const QStringList& files)
+{
+    if (files != m_also) {
+        m_also = files;
+        m_broken.clear();
+        unload();
+    }
 }
 
 void LineReader::unload()
 {
-    m_net.reset();
+    m_nets.clear();
 }
 
 // ============================================================================
@@ -118,9 +149,10 @@ double LineReader::Reading::sure() const
     return signs.isEmpty() ? 0 : sum / double(signs.size());
 }
 
-LineReader::Reading LineReader::look(const LinePicture& picture)
+LineReader::Reading LineReader::look(const Net& net, const LinePicture& picture)
 {
     Reading reading;
+    reading.net = &net;
     m_stopped = m_stopped || (m_pause && !m_pause());
     if (m_stopped) {
         return reading;
@@ -138,8 +170,8 @@ LineReader::Reading LineReader::look(const LinePicture& picture)
         std::copy(first, first + picture.ink.size(), static_cast<float*>(in.channel(c)));
     }
     ncnn::Mat out;
-    ncnn::Extractor extractor = m_net->net.create_extractor();
-    if (extractor.input("in0", in) != 0 || extractor.extract("out0", out) != 0 || out.w != int(m_net->signs.size())) {
+    ncnn::Extractor extractor = net.net.create_extractor();
+    if (extractor.input("in0", in) != 0 || extractor.extract("out0", out) != 0 || out.w != int(net.signs.size())) {
         m_failed = true;
         return reading;
     }
@@ -176,7 +208,7 @@ LineReader::Reading LineReader::look(const LinePicture& picture)
             own.sure = std::max(own.sure, double(choice.sure));
         } else if (choice.sign != 0) {
             Sign sign;
-            sign.text = m_net->signs[choice.sign];
+            sign.text = net.signs[choice.sign];
             sign.first = sign.last = t;
             sign.sure = double(choice.sure);
             reading.signs.append(sign);
@@ -189,7 +221,7 @@ LineReader::Reading LineReader::look(const LinePicture& picture)
         const qsizetype which = sign.text.size() == 1 ? plain.indexOf(sign.text) : -1;
         for (int t = std::max(0, sign.first - 1); which >= 0 && t <= std::min(sign.last + 1, out.h - 1); ++t) {
             for (const Choice& choice : reading.columns[size_t(t)]) {
-                const QString& other = m_net->signs[choice.sign];
+                const QString& other = net.signs[choice.sign];
                 sign.mayHaveDots = sign.mayHaveDots || other == dotted[which] || other == barred[which];
             }
         }
@@ -267,7 +299,7 @@ QStringList LineReader::others(const Reading& reading, int from, int to) const
     for (const auto& [signs, chance] : ways) {
         QString text;
         for (const int sign : signs) {
-            text += m_net->signs[sign];
+            text += reading.net->signs[sign];
         }
         found.push_back({chance.all(), text.trimmed()});
         all += chance.all();
@@ -293,12 +325,22 @@ QStringList LineReader::others(const Reading& reading, int from, int to) const
 // A line
 // ============================================================================
 
+double LineReader::doubt(const std::vector<Reading>& readings)
+{
+    double sum = 0, signs = 0;
+    for (const Reading& reading : readings) {
+        sum += reading.doubt;
+        signs += double(reading.signs.size());
+    }
+    return sum / std::max(signs, 0.5);
+}
+
 /// Most lines are read well at once. In others the small letters are still too small, as in
 /// writing with long loops: then a closer look, and the surer one of the two counts
-std::vector<LineReader::Reading> LineReader::look(const std::vector<LinePicture::Stroke>& line, const LinePicture& picture)
+std::vector<LineReader::Reading> LineReader::look(const Net& net, const std::vector<LinePicture::Stroke>& line, const LinePicture& picture)
 {
     constexpr double kUnsure = 0.9;
-    std::vector<Reading> first{look(picture)};
+    std::vector<Reading> first{look(net, picture)};
     if (m_failed || m_stopped || first.front().sure() >= kUnsure) {
         return first;
     }
@@ -308,17 +350,58 @@ std::vector<LineReader::Reading> LineReader::look(const std::vector<LinePicture:
     }
     std::vector<Reading> second;
     for (const LinePicture& other : closer) {
-        second.push_back(look(other));
+        second.push_back(look(net, other));
     }
-    const auto doubt = [](const std::vector<Reading>& readings) {
-        double sum = 0, signs = 0;
-        for (const Reading& reading : readings) {
-            sum += reading.doubt;
-            signs += double(reading.signs.size());
-        }
-        return sum / std::max(signs, 0.5);
-    };
     return doubt(second) < doubt(first) ? second : first;
+}
+
+/// How many letters are in a script that the network of the program doesn't know, or hardly (Greek).
+/// None if they aren't most of it: 中土上下 looks a little like "Φ+ΕT-"
+static int lettersOfOtherScript(const QString& text)
+{
+    int signs = 0, other = 0;
+    for (const QChar sign : text) {
+        signs += !sign.isSpace() && !sign.isDigit() && !sign.isPunct();
+        other += sign.isLetter() && sign.script() != QChar::Script_Latin && sign.script() != QChar::Script_Common && !isCjkLikeChar(sign);
+    }
+    return other * 2 > signs ? other : 0;
+}
+
+/// The networks for other scripts come first. They know theirs: in 1,500 lines of English, German and
+/// Chinese, they found it once. The program's own doesn't know what it doesn't know, and is quite
+/// sure of "Kynumb" for "Купить". So how sure they are is no measure between them, but for a few
+/// letters, where 中 may be Φ
+std::vector<LineReader::Reading> LineReader::look(const std::vector<LinePicture::Stroke>& line, const LinePicture& picture)
+{
+    constexpr double kGuess = 0.4;
+    constexpr int kFew = 4;
+    std::vector<Reading> best;
+    int letters = 0;
+    for (size_t i = 1; i < m_nets.size(); ++i) {
+        std::vector<Reading> found = look(*m_nets[i], line, picture);
+        if (m_failed || m_stopped) {
+            return found;
+        }
+        QString text;
+        double sure = 0, signs = 0;
+        for (const Reading& reading : found) {
+            for (const Sign& sign : reading.signs) {
+                text += sign.text;
+                sure += sign.sure;
+                ++signs;
+            }
+        }
+        const int own = lettersOfOtherScript(text);
+        if (own > 0 && sure > kGuess * signs && (best.empty() || doubt(found) < doubt(best))) {
+            best = std::move(found);
+            letters = own;
+        }
+    }
+    if (letters >= kFew) {
+        return best;
+    }
+    std::vector<Reading> ours = look(*m_nets.front(), line, picture);
+    return best.empty() || m_failed || m_stopped || doubt(ours) <= doubt(best) ? ours : best;
 }
 
 /// The network often overlooks the dots of ä, ö and ü. In the strokes they are easy to see: two

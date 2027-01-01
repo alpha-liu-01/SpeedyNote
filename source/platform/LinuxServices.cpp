@@ -7,6 +7,8 @@
 
 #include "PlatformServices.h"
 
+#include <QFile>
+#include <QDir>
 #include <QApplication>
 #include <QColor>
 #include <QDBusArgument>
@@ -107,6 +109,29 @@ public:
     QColor accent() const override { return m_accent; }
     std::optional<bool> isDark() const override { return m_dark; }
     Scheme scheme() const override { return m_scheme; }
+
+    Power power() const override
+    {
+        const auto read = [](const QString& path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? QString::fromLatin1(file.readAll()).trimmed() : QString();
+        };
+        Power power;
+        const QDir folder(QStringLiteral("/sys/class/power_supply"));
+        for (const QString& name : folder.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            const QString at = folder.filePath(name) + QLatin1Char('/');
+            // That of a mouse or a pen says "Device"
+            if (read(at + QStringLiteral("type")) != QLatin1String("Battery") || read(at + QStringLiteral("scope")) == QLatin1String("Device")) {
+                continue;
+            }
+            bool ok = false;
+            if (const int percent = read(at + QStringLiteral("capacity")).toInt(&ok); ok) {
+                power.percent = qMax(power.percent, percent);
+                power.plugged = power.plugged || read(at + QStringLiteral("status")) != QLatin1String("Discharging");
+            }
+        }
+        return power;
+    }
 
 private slots:
     void settingChanged(const QString& group, const QString& key, const QDBusVariant& value)

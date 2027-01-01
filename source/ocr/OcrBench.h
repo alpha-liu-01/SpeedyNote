@@ -404,6 +404,7 @@ inline int run(const QString& folder, const QString& resultFile)
         return 1;
     }
     const QStringList languages = engine->availableLanguages();
+    engine->setAlso(QString::fromLocal8Bit(qgetenv("OCR_ALSO")).split(QLatin1Char(','), Qt::SkipEmptyParts));
     QString text = QStringLiteral("engine: %1\nlanguages: %2\n").arg(engine->engineId(), languages.size() > 40 ? QString::number(languages.size()) : languages.join(QStringLiteral(", ")));
 
     QVector<Page> pages;

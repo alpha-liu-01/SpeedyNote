@@ -1098,6 +1098,8 @@ set(APP_SOURCES
     source/app/OneInstance.cpp
     source/app/Notebooks.cpp
     source/app/Ocr.cpp
+    source/app/AlsoRead.cpp
+    source/app/Download.cpp
     source/app/Search.cpp
     source/theme/Style.cpp
     source/theme/ThemeManager.cpp
@@ -1128,6 +1130,8 @@ set(OCR_SOURCES
     source/ocr/LinePicture.cpp
     source/ocr/LineReader.cpp
     source/ocr/LineReaderData.cpp
+    source/ocr/ReadBefore.cpp
+    source/ocr/ReaderFiles.cpp
     source/ocr/engines/LineOcrEngine.cpp
     source/ocr/OldRecognizedText.cpp
 )
@@ -1649,7 +1653,7 @@ elseif(APPLE)
             "-framework Vision" "-framework CoreGraphics" "-framework Foundation")
         message(STATUS "Apple Vision OCR: linking Vision/CoreGraphics/Foundation")
     endif()
-    list(APPEND PLATFORM_LIBS "-framework AppKit")  # MacServices
+    list(APPEND PLATFORM_LIBS "-framework AppKit" "-framework IOKit")  # MacServices
     target_link_libraries(speedynote ${PLATFORM_LIBS})
 
 elseif(ANDROID)

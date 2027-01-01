@@ -5,6 +5,7 @@
 #include "Actions.h"
 
 #include "AppState.h"
+#include "Settings.h"
 #include "ToolState.h"
 
 #include <QAction>
@@ -456,9 +457,7 @@ void Actions::refresh()
         shortcuts->action(QLatin1String(id))->setEnabled(objects);
     }
 
-    if (const Document* notebook = m_app ? m_app->notebook() : nullptr) {
-        shortcuts->action(QStringLiteral("ocr.auto_ocr"))->setChecked(notebook->ocrAutoRecognize);
-    }
+    shortcuts->action(QStringLiteral("ocr.auto_ocr"))->setChecked(Settings::get(Option::readsByItself));
 
 #ifdef Q_OS_MACOS
     if (m_app && m_app->view()) {

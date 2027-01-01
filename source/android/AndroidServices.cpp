@@ -102,6 +102,26 @@ public:
         QJniObject::callStaticMethod<void>(kActivity, "keepAwake", "(Z)V", jboolean(on));
     }
 
+    Power power() const override
+    {
+        const QJniObject context = QNativeInterface::QAndroidApplication::context();
+        const auto service = [&context](const char* name) {
+            return context.callObjectMethod("getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;",
+                                            QJniObject::fromString(QLatin1String(name)).object<jstring>());
+        };
+        Power power;
+        if (const QJniObject battery = service("batterymanager"); battery.isValid()) {
+            constexpr jint kCapacity = 4;  // BATTERY_PROPERTY_CAPACITY
+            const jint percent = battery.callMethod<jint>("getIntProperty", "(I)I", kCapacity);
+            power.percent = percent >= 0 && percent <= 100 ? percent : -1;
+            power.plugged = battery.callMethod<jboolean>("isCharging", "()Z");
+        }
+        if (const QJniObject saver = service("power"); saver.isValid()) {
+            power.saving = saver.callMethod<jboolean>("isPowerSaveMode", "()Z");
+        }
+        return power;
+    }
+
     void tick() override { QJniObject::callStaticMethod<void>(kActivity, "tick", "()V"); }
 
     void makesRoomForKeyboard() override

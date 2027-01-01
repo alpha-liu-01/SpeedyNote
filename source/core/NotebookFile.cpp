@@ -279,9 +279,8 @@ QJsonObject fromV3(const QJsonObject& v3, QJsonObject& view)
         id = v3.value(QStringLiteral("id")).toString();
     }
     json[QStringLiteral("id")] = id;
-    copyFields(v3, json, {"name", "author", "created", "mode", "default_background", "ocr_language",
-                          "ocr_snap_to_background", "ocr_auto_recognize", "ocr_show_text",
-                          "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images"});
+    copyFields(v3, json, {"name", "author", "created", "mode", "default_background", "pdf_invert_dark",
+                          "pdf_invert_include_images"});
     if (!v3.contains(QStringLiteral("default_background")) && v3.contains(QStringLiteral("background_style"))) {
         const int spacing = v3.value(QStringLiteral("background_density")).toInt(32);
         json[QStringLiteral("default_background")] = QJsonObject{
