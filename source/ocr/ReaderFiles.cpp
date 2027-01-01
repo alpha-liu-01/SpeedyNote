@@ -11,8 +11,8 @@
 
 #include <algorithm>
 
-/// The account and the name there
-#define SPEEDYNOTE_MODELSCOPE "alpha-liu-01/SpeedyNote"
+/// The international site. modelscope.cn is another one, with accounts and files of its own
+#define SPEEDYNOTE_MODELSCOPE "https://www.modelscope.ai/models/alpha-liu-01/SpeedyNote/resolve/master/"
 
 namespace {
 
@@ -78,7 +78,7 @@ QStringList ReaderFiles::places(const QString& name)
         return list;
     }
     QStringList list{QStringLiteral("https://github.com/alpha-liu-01/SpeedyNote/releases/download/models/") + name,
-                     QStringLiteral("https://modelscope.cn/models/" SPEEDYNOTE_MODELSCOPE "/resolve/master/") + name};
+                     QStringLiteral(SPEEDYNOTE_MODELSCOPE) + name};
     if (isInChina()) {
         std::reverse(list.begin(), list.end());
     }

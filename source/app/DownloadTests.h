@@ -7,8 +7,12 @@
 //
 // They are on this device. Each says in its own way that something is wrong: breaks off,
 // gives another file, knows nothing of parts, or never answers.
+//
+// SN_TEST_REAL=1: also fetches the files for further languages from where the app gets them,
+// from each place by itself. After an upload, or after a change in ReaderFiles.cpp.
 // ============================================================================
 
+#include "../ocr/ReaderFiles.h"
 #include "Download.h"
 #include "SettingsTests.h"
 
@@ -31,6 +35,7 @@ public:
             {"stopped, and on again", resumes},
             {"the wrong file", wrong},
             {"nobody answers", nobody},
+            {"the real places", real},
         });
     }
 
@@ -210,5 +215,20 @@ private:
         one.path = one.dir.path();  // a folder
         one.start({missing.place()}, content);
         check(one.ended() && one.trouble != Download::Trouble::None, "a place that can't be written to");
+    }
+
+    static void real()
+    {
+        if (!qEnvironmentVariableIsSet("SN_TEST_REAL")) {
+            return;
+        }
+        for (const ReaderFiles::File& file : ReaderFiles::all()) {
+            for (const QString& place : ReaderFiles::places(file.name)) {
+                Try one;
+                one.download.start({{place}, one.path, file.size, file.sha256});
+                const bool came = one.ended(120000) && one.trouble == Download::Trouble::None && QFileInfo(one.path).size() == file.size;
+                check(came, qPrintable(place));
+            }
+        }
     }
 };
