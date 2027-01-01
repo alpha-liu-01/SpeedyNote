@@ -115,6 +115,7 @@
 #include "ocr/OcrRasterTests.h"
 #include "ocr/OcrGoldenTests.h"
 #include "ocr/OcrBench.h"
+#include "ocr/InkLinesTests.h"
 #ifdef SPEEDYNOTE_HAS_VISION_OCR
 #include "ocr/OcrVisionTests.h"
 #endif
@@ -429,6 +430,8 @@ static int runTests(const QString& testType)
     } else if (testType == "merge-random") {
         success = MergeRandomTests::runAllTests();
 #endif
+    } else if (testType == "ink-lines") {
+        success = InkLinesTests::runAllTests();
     } else if (testType == "ocr-raster") {
         success = OcrRasterTests::runAllTests();
     } else if (testType == "ocr-golden") {
@@ -877,6 +880,8 @@ int main(int argc, char* argv[])
         } else if (arg == "--bench-ocr" && i + 1 < args.size()) {
             const QString pages = args[++i];
             return OcrBench::run(pages, i + 1 < args.size() ? args[i + 1] : QString());
+        } else if (arg == "--test-ink-lines") {
+            testToRun = "ink-lines";
         } else if (arg == "--test-ocr-raster") {
             testToRun = "ocr-raster";
         } else if (arg == "--test-ocr-golden") {

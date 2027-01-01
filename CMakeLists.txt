@@ -1146,7 +1146,16 @@ set(OBJECT_SOURCES
 set(OCR_SOURCES
     source/ocr/OcrEngine.cpp
     source/ocr/OcrWorker.cpp
+    source/ocr/InkLineFinder.cpp
+    source/ocr/InkLines.cpp
 )
+# It has to calculate the same on every processor, so nothing may be reordered or fused.
+# And fast in debug builds too: it is a few hundred million multiplications for a full page
+if(MSVC)
+    set_source_files_properties(source/ocr/InkLines.cpp PROPERTIES COMPILE_OPTIONS "/O2;/fp:precise")
+else()
+    set_source_files_properties(source/ocr/InkLines.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fno-fast-math;-ffp-contract=off")
+endif()
 # Platform-agnostic raster OCR pipeline (Phase 4A). Pure Qt; shared base for
 # the desktop image-OCR backends (macOS Vision, Linux PaddleOCR/ONNX). No
 # backend/option needed yet -- createBest() is unchanged until 4B/4C.

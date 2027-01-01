@@ -471,6 +471,7 @@ See [LICENSE](./LICENSE) for details.
 | ONNX Runtime, PaddleOCR | MIT, Apache 2.0 | Handwriting on Linux |
 
 The icons are listed in [LICENSES.md](./resources/themes/LICENSES.md).
+The small network that finds lines of handwriting was trained with the letters, notes and drawings of many people who shared them: see [tools/inklines](./tools/inklines/README.md#what-it-was-trained-with).
 
 ---
 

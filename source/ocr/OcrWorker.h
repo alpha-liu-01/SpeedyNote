@@ -10,12 +10,14 @@
 // Results come back via signals (queued connection to main thread).
 // ============================================================================
 
+#include <QHash>
 #include <QObject>
 #include <QVector>
 #include <QSet>
 #include <atomic>
 #include <memory>
 
+#include "InkLineFinder.h"
 #include "OcrTextBlock.h"
 #include "OcrEngine.h"
 
@@ -88,12 +90,18 @@ private:
     /// earlier stays
     bool reportFailure(const QString& pageId);
     QVector<OcrTextBlock> buildBlocks(const QVector<OcrEngine::Result>& results);
+    /// The new way (InkLineFinder::isOn): each line by itself. Lines that haven't changed
+    /// since the last time aren't read again
+    QVector<OcrEngine::Result> readByLines(const QVector<VectorStroke>& strokes);
     /// Emit the current downloaded-languages set (no-op without an engine).
     void emitDownloadedLanguages();
 
     std::unique_ptr<OcrEngine> m_engine;
     std::atomic<bool> m_cancelled{false};
     std::atomic<bool> m_busy{false};
+
+    InkLineFinder m_finder;
+    QHash<QByteArray, QVector<OcrEngine::Result>> m_readLines;
 
     QString m_lastPageId;
     QSet<QString> m_knownStrokeIds;

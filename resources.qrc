@@ -14,5 +14,7 @@
     <file>resources/translations/app_en.qm</file>
     <file>resources/translations/app_de.qm</file>
     <file>resources/translations/app_pt.qm</file>
+    <!-- Which strokes are one line of writing. Made by tools/inklines -->
+    <file alias="ocr/inklines.bin">resources/ocr/inklines.bin</file>
 </qresource>
 </RCC>

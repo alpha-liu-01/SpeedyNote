@@ -2,6 +2,7 @@
 #include "OcrLineGrouper.h"
 #include "../strokes/VectorStroke.h"
 
+#include <QCryptographicHash>
 #include <QHash>
 #include <QUuid>
 #include <cmath>
@@ -312,6 +313,7 @@ void OcrWorker::setLanguage(const QString& recognizerName)
     m_engine->setLanguage(recognizerName);
 
     if (m_engine->language() != prev) {
+        m_readLines.clear();
         m_lastPageId.clear();
         m_knownStrokeIds.clear();
     }
@@ -357,6 +359,48 @@ bool OcrWorker::reportFailure(const QString& pageId)
     return true;
 }
 
+QVector<OcrEngine::Result> OcrWorker::readByLines(const QVector<VectorStroke>& strokes)
+{
+    QVector<OcrEngine::Result> results;
+    QHash<QByteArray, QVector<OcrEngine::Result>> read;
+    m_engine->setOneLine(true);
+    for (const StrokeLineGroup& line : m_finder.linesOf(strokes)) {
+        if (m_cancelled)
+            break;
+        QCryptographicHash hash(QCryptographicHash::Sha1);
+        for (const int i : line.strokeIndices) {
+            hash.addData(strokes[i].id.toUtf8());
+            for (const StrokePoint& point : strokes[i].points) {
+                const double xy[2] = {point.pos.x(), point.pos.y()};
+                hash.addData(QByteArray::fromRawData(reinterpret_cast<const char*>(xy), sizeof(xy)));
+            }
+        }
+        const QByteArray key = hash.result();
+        auto known = m_readLines.constFind(key);
+        if (known != m_readLines.constEnd()) {
+            read.insert(key, *known);
+            results += *known;
+            continue;
+        }
+        QVector<VectorStroke> ink;
+        ink.reserve(line.strokeIndices.size());
+        for (const int i : line.strokeIndices)
+            ink.append(strokes[i]);
+        m_engine->clearStrokes();
+        m_engine->addStrokes(ink);
+        const QVector<OcrEngine::Result> text = m_engine->analyze();
+        if (m_engine->hasFailed())
+            break;
+        read.insert(key, text);
+        results += text;
+    }
+    m_engine->setOneLine(false);
+    m_engine->clearStrokes();
+    if (!m_cancelled)
+        m_readLines.swap(read);
+    return results;
+}
+
 void OcrWorker::processPage(const QString& pageId,
                             const QVector<VectorStroke>& strokes,
                             const QSet<QString>& suppressedStrokeIds,
@@ -378,7 +422,7 @@ void OcrWorker::processPage(const QString& pageId,
             filtered.append(stroke);
     }
 
-    bool useSnap = snap.enabled && (snap.backgroundIsGrid || snap.backgroundIsLines);
+    bool useSnap = !InkLineFinder::isOn() && snap.enabled && (snap.backgroundIsGrid || snap.backgroundIsLines);
 
     if (useSnap) {
         QVector<StrokeLineGroup> groups;
@@ -414,12 +458,17 @@ void OcrWorker::processPage(const QString& pageId,
         emit resultsReady(pageId, buildBlocks(allResults));
         emitDownloadedLanguages();
     } else {
-        m_engine->clearStrokes();
-        m_engine->addStrokes(filtered);
+        QVector<OcrEngine::Result> results;
+        if (InkLineFinder::isOn()) {
+            results = readByLines(filtered);
+        } else {
+            m_engine->clearStrokes();
+            m_engine->addStrokes(filtered);
 
-        if (m_cancelled) { m_busy = false; return; }
+            if (m_cancelled) { m_busy = false; return; }
 
-        QVector<OcrEngine::Result> results = m_engine->analyze();
+            results = m_engine->analyze();
+        }
 
         if (m_cancelled || reportFailure(pageId)) { m_busy = false; return; }
 
@@ -448,7 +497,7 @@ void OcrWorker::processPageIncremental(const QString& pageId,
         return;
     }
 
-    if (pageId != m_lastPageId || m_knownStrokeIds.isEmpty()
+    if (pageId != m_lastPageId || m_knownStrokeIds.isEmpty() || InkLineFinder::isOn()
         || !m_engine->supportsIncrementalUpdates()) {
         processPage(pageId, strokes, suppressedStrokeIds, snap);
         return;
@@ -562,7 +611,7 @@ void OcrWorker::processBatch(const QVector<QString>& pageIds,
                 filtered.append(stroke);
         }
 
-        bool useSnap = snap.enabled && (snap.backgroundIsGrid || snap.backgroundIsLines);
+        bool useSnap = !InkLineFinder::isOn() && snap.enabled && (snap.backgroundIsGrid || snap.backgroundIsLines);
 
         QVector<OcrEngine::Result> results;
 
@@ -585,12 +634,16 @@ void OcrWorker::processBatch(const QVector<QString>& pageIds,
                     results.append(std::move(merged));
             }
         } else {
-            m_engine->clearStrokes();
-            m_engine->addStrokes(filtered);
+            if (InkLineFinder::isOn()) {
+                results = readByLines(filtered);
+            } else {
+                m_engine->clearStrokes();
+                m_engine->addStrokes(filtered);
 
-            if (m_cancelled) break;
+                if (m_cancelled) break;
 
-            results = m_engine->analyze();
+                results = m_engine->analyze();
+            }
 
             for (auto& r : results)
                 ensureWordSegment(r);

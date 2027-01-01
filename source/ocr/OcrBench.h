@@ -11,6 +11,8 @@
 //   wrong, given   wrong characters in 100, if the engine is told what a line is
 //   wrong, found   wrong characters in 100, if it has to find the lines itself
 //   ms        for one line that was given
+//   network   lines found exactly and wrong characters, if InkLines finds the lines.
+//             Lines over the borders of a canvas' tiles stay whole there
 // Spaces, upper and lower case don't count: made-up pages can't tell o from O.
 //
 // The pages are made by docs/private/ocr_plan/pages.py, six small ones are in
@@ -22,6 +24,7 @@
 // 2 underline or frame, 3 drawing; 1 to 3 belong to no line (-1).
 // ============================================================================
 
+#include "InkLineFinder.h"
 #include "OcrEngine.h"
 #include "../strokes/VectorStroke.h"
 
@@ -195,20 +198,22 @@ inline double peakMegabytes()
 }
 
 struct Sum {
-    int lines = 0, exact = 0, letters = 0, wrongGiven = 0, wrongFound = 0;
-    double ms = 0, msPage = 0;
+    int lines = 0, exact = 0, letters = 0, wrongGiven = 0, wrongFound = 0, netExact = 0, wrongNet = 0;
+    double ms = 0, msPage = 0, msNet = 0;
     void add(const Sum& o)
     {
         lines += o.lines; exact += o.exact; letters += o.letters;
         wrongGiven += o.wrongGiven; wrongFound += o.wrongFound;
-        ms += o.ms; msPage += o.msPage;
+        netExact += o.netExact; wrongNet += o.wrongNet;
+        ms += o.ms; msPage += o.msPage; msNet += o.msNet;
     }
     QString row(const QString& name) const
     {
         const double l = qMax(1, letters), n = qMax(1, lines);
-        return QStringLiteral("%1 %2 %3 % %4 % %5 % %6")
+        return QStringLiteral("%1 %2 %3 % %4 % %5 % %6 %7 % %8 %")
             .arg(name, -22).arg(lines, 5).arg(100.0 * exact / n, 7, 'f', 0).arg(100.0 * wrongGiven / l, 9, 'f', 1)
-            .arg(100.0 * wrongFound / l, 9, 'f', 1).arg(ms / n, 8, 'f', 0);
+            .arg(100.0 * wrongFound / l, 9, 'f', 1).arg(ms / n, 8, 'f', 0)
+            .arg(100.0 * netExact / n, 9, 'f', 1).arg(100.0 * wrongNet / l, 9, 'f', 1);
     }
 };
 
@@ -275,47 +280,81 @@ inline Sum readPage(OcrEngine& engine, const Page& page, QJsonArray& details)
     sum.msPage = double(timer.nsecsElapsed()) / 1e6;
     engine.clearStrokes();
 
-    // Each result belongs to the line that most of its strokes are from
-    QVector<QVector<OcrEngine::Result>> partsOf(page.lines.size());
-    for (OcrEngine::Result& result : found) {
-        QMap<int, int> votes;
-        for (const QString& id : std::as_const(result.sourceStrokeIds))
-            ++votes[page.lineOf.value(id, -1)];
-        int best = -1, most = 0;
-        for (auto it = votes.cbegin(); it != votes.cend(); ++it) {
-            if (it.value() > most) {
-                most = it.value();
-                best = it.key();
-            }
+    // And with the lines of the network
+    InkLineFinder finder;
+    timer.start();
+    const QVector<StrokeLineGroup> lines = finder.linesOf(page.strokes);
+    sum.msNet = double(timer.nsecsElapsed()) / 1e6;
+    QVector<OcrEngine::Result> byNetwork;
+    engine.setOneLine(true);
+    for (const StrokeLineGroup& line : lines) {
+        QVector<VectorStroke> ink;
+        OcrEngine::Result result;
+        for (const int i : line.strokeIndices) {
+            ink.append(page.strokes[i]);
+            result.sourceStrokeIds.append(page.strokes[i].id);
         }
-        if (best < 0)
-            continue;
-        result.boundingRect = inkOf(result.sourceStrokeIds, byId);
-        partsOf[best].append(result);
+        engine.clearStrokes();
+        engine.addStrokes(ink);
+        result.text = joined(engine.analyze());
+        byNetwork.append(result);
     }
+    engine.setOneLine(false);
+    engine.clearStrokes();
 
+    const auto compare = [&](QVector<OcrEngine::Result> results, int& exactLines, int& wrong, QVector<QString>& texts, QVector<bool>& exacts) {
+        // Each result belongs to the line that most of its strokes are from
+        QVector<QVector<OcrEngine::Result>> partsOf(page.lines.size());
+        for (OcrEngine::Result& result : results) {
+            QMap<int, int> votes;
+            for (const QString& id : std::as_const(result.sourceStrokeIds))
+                ++votes[page.lineOf.value(id, -1)];
+            int best = -1, most = 0;
+            for (auto it = votes.cbegin(); it != votes.cend(); ++it) {
+                if (it.value() > most) {
+                    most = it.value();
+                    best = it.key();
+                }
+            }
+            if (best < 0)
+                continue;
+            result.boundingRect = inkOf(result.sourceStrokeIds, byId);
+            partsOf[best].append(result);
+        }
+        for (int i = 0; i < page.lines.size(); ++i) {
+            const Line& line = page.lines[i];
+            auto& parts = partsOf[i];
+            std::sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a.boundingRect.left() < b.boundingRect.left(); });
+            QSet<QString> all;
+            int count = 0;
+            bool apart = true;
+            for (int k = 0; k < parts.size(); ++k) {
+                count += parts[k].sourceStrokeIds.size();
+                for (const QString& id : std::as_const(parts[k].sourceStrokeIds))
+                    all.insert(id);
+                apart = apart && (k == 0 || parts[k - 1].boundingRect.right() < parts[k].boundingRect.left());
+            }
+            const bool exact = apart && count == line.strokes.size() && all == line.strokes;
+            const QString want = plain(line.text, line.math);
+            const QString text = joined(parts);
+            exactLines += exact;
+            wrong += qMin(int(want.size()), distance(plain(text, line.math), want));
+            texts.append(text);
+            exacts.append(exact);
+        }
+    };
+    QVector<QString> foundTexts, netTexts;
+    QVector<bool> foundExact, netExact;
+    compare(found, sum.exact, sum.wrongFound, foundTexts, foundExact);
+    compare(byNetwork, sum.netExact, sum.wrongNet, netTexts, netExact);
     for (int i = 0; i < page.lines.size(); ++i) {
         const Line& line = page.lines[i];
-        auto& parts = partsOf[i];
-        std::sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a.boundingRect.left() < b.boundingRect.left(); });
-        QSet<QString> all;
-        int count = 0;
-        bool apart = true;
-        for (int k = 0; k < parts.size(); ++k) {
-            count += parts[k].sourceStrokeIds.size();
-            for (const QString& id : std::as_const(parts[k].sourceStrokeIds))
-                all.insert(id);
-            apart = apart && (k == 0 || parts[k - 1].boundingRect.right() < parts[k].boundingRect.left());
-        }
-        const bool exact = apart && count == line.strokes.size() && all == line.strokes;
-        const QString want = plain(line.text, line.math), is = plain(given[i], line.math), got = plain(joined(parts), line.math);
-        const int letters = int(want.size());
+        const QString want = plain(line.text, line.math);
         sum.lines += 1;
-        sum.exact += exact;
-        sum.letters += letters;
-        sum.wrongGiven += qMin(letters, distance(is, want));
-        sum.wrongFound += qMin(letters, distance(got, want));
-        details.append(QJsonObject{{"page", page.name}, {"want", line.text}, {"given", given[i]}, {"found", joined(parts)}, {"exact", exact}});
+        sum.letters += int(want.size());
+        sum.wrongGiven += qMin(int(want.size()), distance(plain(given[i], line.math), want));
+        details.append(QJsonObject{{"page", page.name}, {"want", line.text}, {"given", given[i]}, {"found", foundTexts[i]}, {"exact", bool(foundExact[i])},
+                                   {"network", netTexts[i]}, {"networkExact", bool(netExact[i])}});
     }
     return sum;
 }
@@ -370,8 +409,8 @@ inline int run(const QString& folder, const QString& resultFile)
     }
     for (auto it = used.cbegin(); it != used.cend(); ++it)
         text += QStringLiteral("%1: %2\n").arg(it.key(), it.value().isEmpty() ? QStringLiteral("not known, left to the engine") : it.value());
-    text += QStringLiteral("\n%1 %2 %3 %4 %5 %6\n").arg(QStringLiteral("pages"), -22).arg(QStringLiteral("lines"), 5).arg(QStringLiteral("exact"), 9)
-                .arg(QStringLiteral("given"), 11).arg(QStringLiteral("found"), 11).arg(QStringLiteral("ms"), 8);
+    text += QStringLiteral("\n%1 %2 %3 %4 %5 %6").arg(QStringLiteral("pages"), -22).arg(QStringLiteral("lines"), 5).arg(QStringLiteral("exact"), 9)
+                .arg(QStringLiteral("given"), 11).arg(QStringLiteral("found"), 11).arg(QStringLiteral("ms"), 8) + QStringLiteral("     network: exact, wrong\n");
     for (auto it = byKind.cbegin(); it != byKind.cend(); ++it)
         text += it.value().row(it.key()) + QLatin1Char('\n');
     text += all.row(QStringLiteral("all but formulas")) + QLatin1Char('\n');
@@ -383,7 +422,7 @@ inline int run(const QString& folder, const QString& resultFile)
         QJsonObject kinds;
         for (auto it = byKind.cbegin(); it != byKind.cend(); ++it) {
             const Sum& s = it.value();
-            kinds[it.key()] = QJsonArray{s.lines, s.exact, s.letters, s.wrongGiven, s.wrongFound, s.ms, s.msPage};
+            kinds[it.key()] = QJsonArray{s.lines, s.exact, s.letters, s.wrongGiven, s.wrongFound, s.ms, s.msPage, s.netExact, s.wrongNet, s.msNet};
         }
         QFile file(resultFile);
         if (!file.open(QIODevice::WriteOnly)) {
