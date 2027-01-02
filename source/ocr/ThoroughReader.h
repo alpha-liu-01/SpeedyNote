@@ -20,6 +20,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QIODevice>
 #include <QMutex>
 #include <QObject>
 #include <QProcess>
@@ -91,7 +92,12 @@ private:
     void hold(bool on);           ///< With m_mutex
 
     Setup m_setup;
-    std::unique_ptr<QProcess> m_program;
+#if QT_CONFIG(process)
+    using Program = QProcess;
+#else
+    using Program = QIODevice;    // iOS has no other programs: there never is one
+#endif
+    std::unique_ptr<Program> m_program;
     bool m_isReady = false;
     int m_failures = 0;           ///< In a row
     QByteArray m_input;

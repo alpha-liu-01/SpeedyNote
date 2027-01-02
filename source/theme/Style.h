@@ -71,6 +71,14 @@ public:
     /// Reads a style. There always is one: with an unknown @p id it is the usual one,
     /// and problem() says so.
     static Style load(const QString& id);
+    /// It comes with the app.
+    static bool isOurs(const QString& id);
+    /// What a style's folder may be called
+    static bool isName(const QString& id);
+    /// The `name` in a style.json, or @p otherwise if it has none. Null: that is no style.
+    static QString nameIn(const QByteArray& json, const QString& otherwise);
+    static constexpr int kMost = 50;
+    static constexpr qint64 kLargestFile = 256 * 1024;  ///< Of a style.json, and of an icon somebody adds
     /// Where the user's own are.
     static QString userFolder();
     /// For tests. Empty: the usual place.

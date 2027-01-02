@@ -163,6 +163,15 @@ public:
         });
     }
 
+    void pickFiles(const QString&, const QString&, const QStringList& suffixes, const PickedFiles& done) override
+    {
+        SnbxPickerIOS::pickFiles(suffixes, [done](const QStringList& files) {
+            if (!files.isEmpty()) {
+                done(files, true);
+            }
+        });
+    }
+
     InputSystem::Fingers fingers() const override
     {
         InputSystem::Fingers now;

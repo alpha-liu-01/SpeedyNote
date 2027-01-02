@@ -25,25 +25,16 @@ constexpr const char* kRoleNames[Style::kRoles] = {
 constexpr const char* kCornerNames[Style::kCorners] = {
     "surface", "tray", "sheet", "button", "field", "item", "chip", "tile", "track", "tab",
 };
-constexpr int kMostStyles = 50;
 constexpr int kMostBases = 5;
-constexpr qint64 kLargestFile = 256 * 1024;
 
 QString s_userFolder;
 
 QString ownFolder() { return QStringLiteral(":/themes"); }
 
-/// Names of folders and icons come from files, and must not lead anywhere else.
-bool isName(const QString& id)
-{
-    static const QRegularExpression ok(QStringLiteral("\\A[a-z0-9][a-z0-9_-]{0,40}\\z"));
-    return ok.match(id).hasMatch();
-}
-
 /// The app's own come first, so that nothing from elsewhere replaces them.
 QString folderOf(const QString& id)
 {
-    if (isName(id)) {
+    if (Style::isName(id)) {
         for (const QString& root : {ownFolder(), Style::userFolder()}) {
             const QString folder = root + QLatin1Char('/') + id;
             if (QFile::exists(folder + QStringLiteral("/style.json"))) {
@@ -62,7 +53,7 @@ QJsonObject readFile(const QString& id, QString* problem)
         return {};
     }
     QFile file(folder + QStringLiteral("/style.json"));
-    if (file.size() > kLargestFile || !file.open(QIODevice::ReadOnly)) {
+    if (file.size() > Style::kLargestFile || !file.open(QIODevice::ReadOnly)) {
         *problem = QStringLiteral("%1: style.json can't be read").arg(id);
         return {};
     }
@@ -195,6 +186,30 @@ QString Style::userFolder()
 
 void Style::setUserFolder(const QString& folder) { s_userFolder = folder; }
 
+/// Names of folders and icons come from files, and must not lead anywhere else.
+bool Style::isName(const QString& id)
+{
+    static const QRegularExpression ok(QStringLiteral("\\A[a-z0-9][a-z0-9_-]{0,40}\\z"));
+    return ok.match(id).hasMatch();
+}
+
+bool Style::isOurs(const QString& id)
+{
+    return isName(id) && QFile::exists(ownFolder() + QLatin1Char('/') + id + QStringLiteral("/style.json"));
+}
+
+QString Style::nameIn(const QByteArray& json, const QString& otherwise)
+{
+    const QJsonObject file = QJsonDocument::fromJson(json).object();
+    for (const char* known : {"colors", "basedOn", "corners", "looks", "shadows", "font", "fonts"}) {
+        if (file.contains(QLatin1String(known))) {
+            const QString name = file.value(QLatin1String("name")).toString().left(60);
+            return name.isEmpty() ? otherwise : name;
+        }
+    }
+    return {};
+}
+
 QStringList Style::available()
 {
     QStringList all{QStringLiteral("adwaita"), QStringLiteral("material"), QStringLiteral("winui"), QStringLiteral("plasma")};
@@ -204,7 +219,7 @@ QStringList Style::available()
 #endif
     const QStringList found = QDir(userFolder()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     for (const QString& id : found) {
-        if (all.size() < kMostStyles && !all.contains(id) && !folderOf(id).isEmpty()) {
+        if (all.size() < kMost && !all.contains(id) && !folderOf(id).isEmpty()) {
             all += id;
         }
     }

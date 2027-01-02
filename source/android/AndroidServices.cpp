@@ -175,6 +175,11 @@ public:
         SnbxPickerAndroid::pickSnbxFiles([done](const QStringList& files) { done(files); });
     }
 
+    void pickFiles(const QString&, const QString&, const QStringList& suffixes, const PickedFiles& done) override
+    {
+        SnbxPickerAndroid::pickFiles(suffixes, [done](const QStringList& files) { done(files, true); });
+    }
+
     // ===== Touch and pen =====
 
     InputSystem::Fingers fingers() const override

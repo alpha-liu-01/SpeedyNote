@@ -34,6 +34,7 @@
 #include <QGuiApplication>
 #include <QPalette>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QStorageInfo>
 #include <QUrl>
 #include <QWindow>
@@ -237,6 +238,16 @@ void PlatformServices::showInFileManager(const QString& path)
 }
 
 void PlatformServices::pickNotebooks(const PickedNotebooks&) {}
+
+void PlatformServices::pickFiles(const QString& title, const QString& what, const QStringList& suffixes, const PickedFiles& done)
+{
+    auto* const dialog = new QFileDialog(nullptr, title, QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+                                         QStringLiteral("%1 (*.%2)").arg(what, suffixes.join(QStringLiteral(" *."))));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setFileMode(QFileDialog::ExistingFiles);
+    connect(dialog, &QFileDialog::accepted, dialog, [done, dialog] { done(dialog->selectedFiles(), false); });
+    dialog->open();
+}
 
 // ===== Notifications =====
 

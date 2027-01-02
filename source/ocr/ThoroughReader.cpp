@@ -106,9 +106,11 @@ void ThoroughReader::end()
         hold(false);
         m_pid = 0;
     }
+#if QT_CONFIG(process)
     m_program->closeWriteChannel();
     m_program->kill();  // it has nothing to save
     m_program->waitForFinished(3000);
+#endif
     m_program.release()->deleteLater();  // this may be one of its signals
     m_isReady = false;
     m_input.clear();
@@ -164,6 +166,9 @@ void ThoroughReader::hold(bool on)
 
 void ThoroughReader::start()
 {
+#if !QT_CONFIG(process)
+    died(Trouble::CantStart, QStringLiteral("no programs here"));
+#else
     if (m_setup.program.isEmpty() || !QFileInfo::exists(m_setup.program) || !QFileInfo::exists(m_setup.textFile) || !QFileInfo::exists(m_setup.pictureFile)) {
         died(Trouble::CantStart, QStringLiteral("something is missing"));
         return;
@@ -196,6 +201,7 @@ void ThoroughReader::start()
     });
     m_program->start(m_setup.program, words);
     m_idle.start(kStartMs);
+#endif
 }
 
 void ThoroughReader::died(Trouble trouble, const QString& why)
@@ -264,7 +270,7 @@ void ThoroughReader::take()
     if (!m_program) {
         return;
     }
-    m_input += m_program->readAllStandardOutput();
+    m_input += m_program->readAll();
     while (m_program) {
         const qsizetype end = m_input.indexOf('\n');
         if (end < 0) {

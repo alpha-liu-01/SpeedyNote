@@ -113,6 +113,7 @@
 #include "viewport/ToolControllerTests.h"
 #include "app/SettingsTests.h"
 #include "theme/ThemeTests.h"
+#include "app/OwnFilesTests.h"
 #include "app/ActionsTests.h"
 #include "app/DownloadTests.h"
 #include "app/ModelTests.h"
@@ -399,6 +400,8 @@ static int runTests(const QString& testType)
         success = SettingsTests::runAllTests();
     } else if (testType == "theme") {
         success = ThemeTests::runAllTests();
+    } else if (testType == "own-files") {
+        success = OwnFilesTests::runAllTests();
     } else if (testType == "models") {
         success = ModelTests::runAllTests();
     } else if (testType == "download") {
@@ -843,6 +846,8 @@ int main(int argc, char* argv[])
             testToRun = "edgeless-borders";
         } else if (arg == "--test-theme") {
             testToRun = "theme";
+        } else if (arg == "--test-own-files") {
+            testToRun = "own-files";
         } else if (arg == "--test-settings") {
             testToRun = "settings";
         } else if (arg == "--test-download") {

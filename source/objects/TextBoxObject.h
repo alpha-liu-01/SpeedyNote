@@ -37,6 +37,7 @@ struct TextBoxLayoutInput {
     qreal lineStep = 0.0;
     bool userTextBox = true;
     qreal legacyZoom = 1.0;
+    int fonts = 0;  ///< HandFonts::changes()
 };
 
 /**

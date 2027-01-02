@@ -149,6 +149,11 @@ public:
 
     /// Exported notebooks (.snbx), where the system has a picker of its own for them
     virtual void pickNotebooks(const PickedNotebooks& done);
+    /// Any number of files with one of these @p suffixes (without the dot). @p what says what they are, for the
+    /// user. Not called if they cancel. What has another suffix may come, too, then without being there.
+    /// @p copies: they were made for this, and are to be deleted afterwards
+    using PickedFiles = std::function<void(const QStringList& files, bool copies)>;
+    virtual void pickFiles(const QString& title, const QString& what, const QStringList& suffixes, const PickedFiles& done);
 
     // ===== Notifications =====
 

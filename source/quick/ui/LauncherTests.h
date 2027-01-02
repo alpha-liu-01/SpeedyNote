@@ -1311,6 +1311,7 @@ private:
         sheet("sheet-marks", QStringLiteral("marks"), {{QStringLiteral("paths"), QVariantList{at("Meeting.snb")}}});
         sheet("sheet-give", QStringLiteral("give"), {{QStringLiteral("paths"), paths}});
         sheet("sheet-roots", QStringLiteral("roots"));
+        sheet("sheet-own", QStringLiteral("own"));
         sheet("sheet-oldPlaces", QStringLiteral("oldPlaces"));
         shelf(stage).rename(at("Meeting.snb"));
         Q::pump(400);

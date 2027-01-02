@@ -47,8 +47,8 @@ class QuickWords final : public QObject
     /// Between these two the line one writes in can be seen, in the window.
     Q_PROPERTY(qreal upper READ upper WRITE setUpper NOTIFY roomChanged)
     Q_PROPERTY(qreal lower READ lower WRITE setLower NOTIFY roomChanged)
-    Q_PROPERTY(QStringList fonts READ fonts CONSTANT)
-    Q_PROPERTY(QVariantList handFonts READ handFonts CONSTANT)  ///< To choose from, as [setting, name]; empty if there is only ours
+    Q_PROPERTY(QStringList fonts READ fonts NOTIFY fontsChanged)
+    Q_PROPERTY(QVariantList handFonts READ handFonts NOTIFY fontsChanged)  ///< To choose from, as [setting, name]; empty if there is only ours
     Q_PROPERTY(QVariantList sizes READ sizes CONSTANT)
 
 public:
@@ -92,6 +92,7 @@ public:
     static void registerActions();
 
 signals:
+    void fontsChanged();
     void onChanged();
     void lookChanged();
     void moved();

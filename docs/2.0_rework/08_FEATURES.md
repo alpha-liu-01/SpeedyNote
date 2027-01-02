@@ -82,7 +82,7 @@ file is mostly that list, written down.
   itself, which also helps recognition, and results can be found and exported by name
   (CSV, iCalendar).
 - F5a ships with a few built-in templates (calendar, Cornell, to-do) made in this format. People add their own the way they add
-  styles and fonts: a folder in the app's data, and on phones and tablets a button, which all three need.
+  styles and fonts: with the button under Settings, Appearance, "Your fonts and styles" (built in January 2027, `OwnFiles`), or on a computer by hand in a folder of the app's data.
 
 **F6 Shapes.** *Done:* line, arrow, rectangle, ellipse, triangle and polygon, pulled open or drawn by hand and held still
 at the end. A shape stays editable: its corners, colour and width. Erasing a part of it turns it into ink, and undo brings it back.

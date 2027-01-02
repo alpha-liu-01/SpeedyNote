@@ -1,7 +1,7 @@
 import QtQuick
 import SpeedyNote 1.0
 
-// title, text and buttons, the first of which is the main one
+// title, text and buttons, the first of which is the main one, unless it is the one that loses something
 Column {
     id: sheet
     property var values: ({})
@@ -12,7 +12,7 @@ Column {
         width: parent.width; spacing: Theme.gap; layoutDirection: Qt.RightToLeft; topPadding: 4
         Repeater {
             model: sheet.values.buttons || []
-            Button { required property string modelData; required property int index; objectName: "button" + index; label: modelData; main: index === 0; ink: index === sheet.values.danger ? Theme.danger : main ? Theme.accentInk : Theme.accentText; onClicked: Talk.answer(index) }
+            Button { required property string modelData; required property int index; objectName: "button" + index; label: modelData; main: index === 0 && index !== sheet.values.danger; ink: index === sheet.values.danger ? Theme.danger : main ? Theme.accentInk : Theme.accentText; onClicked: Talk.answer(index) }
         }
     }
 }

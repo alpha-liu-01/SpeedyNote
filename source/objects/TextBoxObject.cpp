@@ -385,7 +385,7 @@ QRectF documentRangeRect(const QTextDocument& document, int start, int end)
 bool sameLayoutInput(const TextBoxLayoutInput& a, const TextBoxLayoutInput& b)
 {
     if (a.textLayoutVersion != b.textLayoutVersion
-        || a.userTextBox != b.userTextBox) {
+        || a.userTextBox != b.userTextBox || a.fonts != b.fonts) {
         return false;
     }
 
@@ -536,6 +536,7 @@ TextBoxLayoutInput TextBoxObject::layoutInput(qreal legacyZoom) const
     input.lineStep = lineStep;
     input.userTextBox = type() == QLatin1String("textbox");
     input.legacyZoom = validPositive(legacyZoom) ? legacyZoom : 1.0;
+    input.fonts = HandFonts::changes();
     return input;
 }
 
@@ -919,7 +920,7 @@ size_t TextBoxObject::pictureKey() const
 {
     return qHashMulti(0, text, fontFamily, fontSize, quint64(fontColor.rgba64()),
                       quint64(backgroundColor.rgba64()), int(alignment), showBorder,
-                      textLayoutVersion, size.width(), size.height(), styled.hash(), lineStep);
+                      textLayoutVersion, size.width(), size.height(), styled.hash(), lineStep, HandFonts::changes());
 }
 
 QRectF TextBoxObject::pictureBounds() const

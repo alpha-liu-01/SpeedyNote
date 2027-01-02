@@ -15,6 +15,14 @@ QtObject {
         if (!kept.languages) kept.languages = Options.languages()
         return kept.languages
     }
+    // What the pages depend on, each by itself: these only change with their value. Asked for in `pages`, every signal
+    // would make all rows anew, also those of a list that a finger is just moving (handwriting is read meanwhile).
+    readonly property bool thorough: Thorough.possible
+    readonly property int others: Library.others
+    readonly property string roots: Shelf.roots.map(r => r.shown).join("\n")
+    readonly property string handFonts: JSON.stringify(Words.handFonts)
+    readonly property bool gpuGivenUp: Options.gpuGivenUp
+    readonly property string drawing: Options.drawing
     readonly property var pages: [
         { id: "pen", icon: "pen", name: qsTr("Pen and touch"), about: qsTr("Hand, eraser, fingers, mouse"), groups: [
             { name: qsTr("Pen"), rows: [
@@ -34,6 +42,7 @@ QtObject {
         { id: "look", icon: "look", name: qsTr("Appearance"), about: qsTr("Style, dark mode, layout"), groups: [
             { name: qsTr("Style"), rows: [
                 { kind: "styles", key: "theme/style", words: "style theme look adwaita winui material plasma breeze" },
+                { kind: "go", key: "own", name: qsTr("Your fonts and styles"), note: qsTr("Add some, or remove them again."), words: "add import install font style theme ttf otf zip" },
                 { kind: "few", key: "theme/look", name: qsTr("Light or dark"), choices: [["system", qsTr("System")], ["light", qsTr("Light")], ["dark", qsTr("Dark")]], words: "mode theme" },
                 { kind: "few", key: "useCustomAccentColor", name: qsTr("Accent colour"), choices: [[false, qsTr("The system's")], [true, qsTr("My own")]], words: "color" },
                 { kind: "colors", key: "customAccentColor", name: qsTr("My own"), needs: "useCustomAccentColor", choices: ["#3584e4", "#21a0a0", "#3a944a", "#c88800", "#ed5b00", "#e62d42", "#d56199", "#9141ac"], words: "accent color" },
@@ -53,8 +62,8 @@ QtObject {
             { name: qsTr("Handwriting"), rows: [
                 { kind: "switch", key: "handwriting/byItself", name: qsTr("Read handwriting by itself"), note: qsTr("The search finds what you wrote, and words can be selected. Nothing leaves this device."), words: "ocr recognition text automatic" },
                 { kind: "go", key: "reading", name: qsTr("Languages of the handwriting"), note: qsTr("English, Chinese, Japanese and many others need nothing."), words: "ocr recognition language korean russian greek" } ]
-                .concat(Thorough.possible ? [ { kind: "go", key: "thorough", name: qsTr("Read thoroughly"), note: qsTr("Reads formulas, and writing that the quick way gets wrong."), words: "ocr recognition math formula latex large model download" } ] : [])
-                .concat(Words.handFonts.length ? [ { kind: "one", key: "handwriting/font", name: qsTr("Letters that look written"), note: qsTr("What handwriting becomes with \"Make text\"."), choices: Words.handFonts, words: "font handwriting caveat" } ] : []) } ] },
+                .concat(thorough ? [ { kind: "go", key: "thorough", name: qsTr("Read thoroughly"), note: qsTr("Reads formulas, and writing that the quick way gets wrong."), words: "ocr recognition math formula latex large model download" } ] : [])
+                .concat(handFonts !== "[]" ? [ { kind: "one", key: "handwriting/font", name: qsTr("Letters that look written"), note: qsTr("What handwriting becomes with \"Make text\"."), choices: JSON.parse(handFonts), words: "font handwriting caveat" } ] : []) } ] },
         { id: "paper", icon: "paper", name: qsTr("New notebooks"), about: qsTr("Page size, lines, colours"), groups: [
             { name: "", rows: [
                 { kind: "paper", words: "page background" } ] },
@@ -66,9 +75,9 @@ QtObject {
                 { kind: "colors", key: "paper/lines", raw: "background/gridColor", name: qsTr("Lines"), choices: ["", "#c8c8c8", "#c8d3e0", "#d9d2c3", "#e3b7b7"], words: "grid color" } ] } ] },
         { id: "books", icon: "notebook", name: qsTr("Notebooks"), about: qsTr("Folders, saving, storage"), groups: [
             { name: qsTr("Notes folder"), rows: (Shelf.hasFiles ? [
-                { kind: "go", key: "roots", name: qsTr("Where notebooks are"), note: Shelf.roots.map(r => r.shown).join("\n"), words: "folder path location documents" },
+                { kind: "go", key: "roots", name: qsTr("Where notebooks are"), note: roots, words: "folder path location documents" },
                 { kind: "switch", key: "notes/copyPdfs", name: qsTr("Copy PDFs next to the notebook"), note: qsTr("As soon as you write on one. Those in Downloads are always copied."), words: "pdf" } ] : [])
-                .concat(Library.others > 0 ? [ { kind: "do", key: "oldPlaces", name: qsTr("Notebooks in other places"), note: qsTr("%n notebook(s)", "", Library.others), label: qsTr("Move them"), words: "1.x update" } ] : []) },
+                .concat(others > 0 ? [ { kind: "do", key: "oldPlaces", name: qsTr("Notebooks in other places"), note: qsTr("%n notebook(s)", "", others), label: qsTr("Move them"), words: "1.x update" } ] : []) },
             { name: qsTr("Saving"), rows: [
                 { kind: "switch", key: "autosave/on", name: qsTr("Save automatically"), note: qsTr("Otherwise only when you do it, and closing a notebook asks.") } ] },
             { name: qsTr("Start"), rows: [
@@ -82,9 +91,9 @@ QtObject {
         { id: "about", icon: "info", name: qsTr("About"), about: qsTr("Version, drawing, help"), groups: [
             { name: "", rows: [ { kind: "about", words: "version" } ] },
             { name: qsTr("Drawing"), rows: [
-                { kind: "few", key: "display/canvasRenderer", name: qsTr("Draw pages with"), note: (Options.drawing === "" ? "" : qsTr("In use now: %1.").arg(Options.drawing) + " ") + qsTr("A change works after the next start."), choices: [["auto", qsTr("Automatic")], ["gpu", "GPU"], ["cpu", "CPU"]], words: "graphics renderer performance" },
+                { kind: "few", key: "display/canvasRenderer", name: qsTr("Draw pages with"), note: (drawing === "" ? "" : qsTr("In use now: %1.").arg(drawing) + " ") + qsTr("A change works after the next start."), choices: [["auto", qsTr("Automatic")], ["gpu", "GPU"], ["cpu", "CPU"]], words: "graphics renderer performance" },
                 { kind: "few", key: "display/canvasFrameRate", name: qsTr("Times per screen refresh"), note: qsTr("Twice follows the pen more closely, and uses more power."), choices: [["auto", qsTr("Automatic")], ["once", qsTr("Once")], ["twice", qsTr("Twice")]], words: "gpu lag latency fps" } ]
-                .concat(Options.gpuGivenUp ? [ { kind: "do", key: "gpu", name: qsTr("The GPU isn't used after a crash"), label: qsTr("Try again"), words: "gpu crash" } ] : []) },
+                .concat(gpuGivenUp ? [ { kind: "do", key: "gpu", name: qsTr("The GPU isn't used after a crash"), label: qsTr("Try again"), words: "gpu crash" } ] : []) },
             { name: qsTr("Help"), rows: (Options.showsFolders ? [ { kind: "go", key: "config", name: qsTr("Folder with the settings"), words: "config" } ] : []).concat([
                 { kind: "go", key: "web", name: qsTr("Questions and problems"), says: "GitHub", words: "bug issue" },
                 { kind: "go", key: "licences", name: qsTr("Licences"), words: "license" } ]) } ] }

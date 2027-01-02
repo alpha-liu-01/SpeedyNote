@@ -427,6 +427,7 @@ void Thorough::findChip()
         goOn();
         return;
     }
+#if QT_CONFIG(process)  // not on iOS, where isPossible() says no before
     m_chipState = Chip::Asking;
     auto* const asked = new QProcess(this);
     const auto done = [this, asked] {
@@ -466,6 +467,7 @@ void Thorough::findChip()
     });
     QTimer::singleShot(20000, asked, &QProcess::kill);  // a driver that never answers
     asked->start(program(), {QStringLiteral("--devices")});
+#endif
 }
 
 void Thorough::tryNext()

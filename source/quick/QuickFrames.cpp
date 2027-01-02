@@ -226,7 +226,13 @@ bool QuickFrames::eventFilter(QObject* watched, QEvent* event)
         return QObject::eventFilter(watched, event);
     }
     if (event->type() == QEvent::UpdateRequest && !m_passing) {
-        // The compositor's answer, or Qt Quick has something new, or both
+        // The compositor's answer, or Qt Quick has something new, or both.
+        // It also keeps the moves of a finger for the next frame, and only asks for one. If nothing has changed
+        // there is none, and a list would stand still until the finger is lifted.
+        QQuickDeliveryAgentPrivate* const agent = QQuickWindowPrivate::get(m_window)->deliveryAgentPrivate();
+        if (agent && agent->delayedTouch && !uiChanged()) {
+            agent->flushFrameSynchronousEvents(m_window);
+        }
         if (uiChanged()) {
             m_pacer->request(this);
         }

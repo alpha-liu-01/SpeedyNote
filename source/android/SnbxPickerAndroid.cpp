@@ -71,7 +71,9 @@ Java_org_speedynote_app_ImportHelper_onPackagePickCancelled(JNIEnv*, jclass)
     answer({});
 }
 
-void SnbxPickerAndroid::pickSnbxFiles(const Picked& done)
+void SnbxPickerAndroid::pickSnbxFiles(const Picked& done) { pickFiles({}, done); }
+
+void SnbxPickerAndroid::pickFiles(const QStringList& suffixes, const Picked& done)
 {
     const QDir folder(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/imports"));
     QDir().mkpath(folder.path());
@@ -86,8 +88,9 @@ void SnbxPickerAndroid::pickSnbxFiles(const Picked& done)
     }
     s_done = done;
     QJniObject::callStaticMethod<void>("org/speedynote/app/ImportHelper", "pickPackageFile",
-                                       "(Landroid/app/Activity;Ljava/lang/String;)V", activity.object(),
-                                       QJniObject::fromString(folder.path()).object<jstring>());
+                                       "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)V", activity.object(),
+                                       QJniObject::fromString(folder.path()).object<jstring>(),
+                                       QJniObject::fromString(suffixes.join(QLatin1Char(' '))).object<jstring>());
     if (QJniEnvironment().checkAndClearExceptions()) {
         qWarning() << "SnbxPickerAndroid: the picker can't be opened";
         s_done = nullptr;

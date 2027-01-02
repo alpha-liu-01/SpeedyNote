@@ -1070,6 +1070,7 @@ set(APP_SOURCES
     source/app/AlsoRead.cpp
     source/app/Thorough.cpp
     source/app/Remake.cpp
+    source/app/OwnFiles.cpp
     source/app/Download.cpp
     source/app/Search.cpp
     source/theme/Style.cpp
@@ -1763,6 +1764,8 @@ if(SN_QUICK)
         source/quick/ui/CoverMaker.h
         source/quick/ui/Shelf.cpp
         source/quick/ui/Shelf.h
+        source/quick/ui/QuickOwn.cpp
+        source/quick/ui/QuickOwn.h
         source/quick/ui/SteadyList.h
         source/quick/ui/Talk.cpp
         source/quick/ui/Talk.h)

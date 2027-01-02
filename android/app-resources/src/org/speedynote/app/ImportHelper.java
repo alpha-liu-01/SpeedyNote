@@ -32,6 +32,7 @@ public class ImportHelper {
     
     private static Activity sActivity;
     private static String sPendingDestDir;
+    private static String sPendingSuffixes = "";
     
     // Native callbacks to C++
     private static native void onPackageFilesPicked(String[] localPaths);
@@ -44,10 +45,13 @@ public class ImportHelper {
      * 
      * @param activity The current Activity
      * @param destDir Directory to copy the .snbx file(s) to (for extraction)
+     * @param suffixes Other files than packages: what their names may end in, without the dot and with
+     *                 blanks between. Those that end in something else are reported, but not copied.
      */
-    public static void pickPackageFile(Activity activity, String destDir) {
+    public static void pickPackageFile(Activity activity, String destDir, String suffixes) {
         sActivity = activity;
         sPendingDestDir = destDir;
+        sPendingSuffixes = suffixes;
         
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -81,8 +85,10 @@ public class ImportHelper {
         
         final Context context = sActivity;
         final String destDir = sPendingDestDir;
+        final String suffixes = sPendingSuffixes;
         sActivity = null;
         sPendingDestDir = null;
+        sPendingSuffixes = "";
         
         final ArrayList<Uri> uris = new ArrayList<>();
         if (resultCode == Activity.RESULT_OK && data != null) {
@@ -113,6 +119,14 @@ public class ImportHelper {
             final ArrayList<String> paths = new ArrayList<>();
             for (Uri uri : uris) {
                 final String name = PdfFileHelper.nameOf(context, uri);
+                if (!suffixes.isEmpty()) {
+                    final String other = name == null ? "?" : name;
+                    final String end = other.substring(other.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+                    final boolean fits = java.util.Arrays.asList(suffixes.split(" ")).contains(end);
+                    final String path = fits ? copyUriToLocal(context, uri, destDir, "." + end) : null;
+                    paths.add(path != null ? path : new File(destDir, other).getPath());
+                    continue;
+                }
                 if (name == null || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".snbx")) {
                     Log.w(TAG, "Not a notebook: " + name);
                     continue;
@@ -136,6 +150,11 @@ public class ImportHelper {
      * This MUST be called while the SAF permission is still valid.
      */
     static String copyUriToLocal(Context context, Uri uri, String destDir) {
+        return copyUriToLocal(context, uri, destDir, ".snbx");
+    }
+
+    /** @param suffix What its name ends in there, in any case, with the dot */
+    private static String copyUriToLocal(Context context, Uri uri, String destDir, String suffix) {
         if (context == null || uri == null || destDir == null) {
             return null;
         }
@@ -143,12 +162,12 @@ public class ImportHelper {
         // Get the original filename
         String filename = PdfFileHelper.nameOf(context, uri);
         if (filename == null || filename.isEmpty()) {
-            filename = "imported_" + System.currentTimeMillis() + ".snbx";
+            filename = "imported_" + System.currentTimeMillis() + suffix;
         }
         
-        // Ensure it ends with .snbx
-        if (!filename.toLowerCase().endsWith(".snbx")) {
-            filename = filename + ".snbx";
+        // Ensure it ends with that
+        if (!filename.toLowerCase(java.util.Locale.ROOT).endsWith(suffix)) {
+            filename = filename + suffix;
         }
         
         // Ensure destination directory exists
@@ -163,10 +182,10 @@ public class ImportHelper {
         // Generate unique filename if needed
         File destFile = new File(destDir, filename);
         if (destFile.exists()) {
-            String baseName = filename.substring(0, filename.length() - 5); // Remove .snbx
+            String baseName = filename.substring(0, filename.length() - suffix.length());
             int counter = 1;
             while (destFile.exists()) {
-                filename = baseName + "_" + counter + ".snbx";
+                filename = baseName + "_" + counter + suffix;
                 destFile = new File(destDir, filename);
                 counter++;
                 

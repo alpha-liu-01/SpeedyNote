@@ -41,6 +41,12 @@ void pickSnbxFiles(std::function<void(const QStringList&)> completion);
  */
 void pickSnbxFiles(const QString& destDir, std::function<void(const QStringList&)> completion);
 
+/**
+ * The same for files with one of these suffixes (without the dot). The picker only
+ * offers files of the types that belong to them.
+ */
+void pickFiles(const QStringList& suffixes, std::function<void(const QStringList&)> completion);
+
 } // namespace SnbxPickerIOS
 
 #endif // Q_OS_IOS

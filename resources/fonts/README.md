@@ -14,7 +14,10 @@ changed. They may not be sold by themselves, and a changed Yozai may not have "Y
 
 ## Your own
 
-Put font files (`.ttf`, `.otf` or `.ttc`) into the folder `fonts` where SpeedyNote keeps its data, next to `styles`, and start it again:
+Under Settings, Appearance, "Your fonts and styles", the button "Add" takes font files (`.ttf`, `.otf` or `.ttc`) and ZIP files with fonts in them, as most
+sites give them. They can be used at once, and are removed in the same place. This works on every system.
+
+On a computer they can also be put by hand into the folder `fonts` where SpeedyNote keeps its data, next to `styles`. They are there after the next start:
 
 | System | Folder |
 |---|---|
@@ -26,8 +29,6 @@ Put font files (`.ttf`, `.otf` or `.ttc`) into the folder `fonts` where SpeedyNo
 They are then in the list of fonts of every text box. Under Settings, Language, "Letters that look written", one of them can take the place of Caveat. Yozai
 stands in for Chinese signs that they don't have. A file that can't be read is left out. Another device needs the same font,
 or it takes one of its own.
-
-On Android and iPad this folder can't be reached so far.
 
 ## How they are used
 

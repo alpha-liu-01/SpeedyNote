@@ -19,6 +19,7 @@
 #include "NoteText.h"
 #include "PdfsModel.h"
 #include "QuickOptions.h"
+#include "QuickOwn.h"
 #include "QuickTheme.h"
 #include "QuickTools.h"
 #include "QuickInk.h"
@@ -152,6 +153,7 @@ void AppWindow::registerTypes()
     registerPart<FormFactor>("Form");
     registerPart<Talk>("Talk");
     registerPart<QuickOptions>("Options");
+    registerPart<QuickOwn>("Own");
     registerPart<PagesModel>("Pages");
     registerPart<HeadingsModel>("Headings");
     registerPart<FindModel>("Find");
@@ -179,6 +181,7 @@ AppWindow::AppWindow(QObject* parent)
     , m_library(new LibraryModel(this))
     , m_shelf(new Shelf(this, m_library, m_talk, this))
     , m_options(new QuickOptions(m_app, this))
+    , m_own(new QuickOwn(m_talk, this))
     , m_pages(new PagesModel(this, m_app, m_talk, this))
     , m_headings(new HeadingsModel(m_app, m_pages, this))
     , m_find(new FindModel(m_app, m_pages, this))
@@ -228,6 +231,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->setProperty("Form", QVariant::fromValue<QObject*>(m_form));
     m_engine->setProperty("Talk", QVariant::fromValue<QObject*>(m_talk));
     m_engine->setProperty("Options", QVariant::fromValue<QObject*>(m_options));
+    m_engine->setProperty("Own", QVariant::fromValue<QObject*>(m_own));
     m_engine->setProperty("Pages", QVariant::fromValue<QObject*>(m_pages));
     m_engine->setProperty("Headings", QVariant::fromValue<QObject*>(m_headings));
     m_engine->setProperty("Find", QVariant::fromValue<QObject*>(m_find));
@@ -271,6 +275,11 @@ AppWindow::AppWindow(QObject* parent)
             view()->update();
             m_pages->redraw();
         }
+    });
+    connect(m_own, &QuickOwn::fontsChanged, this, [this, look] {
+        emit m_words->fontsChanged();
+        look();  // text that is in sight
+        m_pages->redraw();
     });
     Settings::instance().onChange(Option::readsByItself, m_ocr, [this] { m_ocr->settingsChanged(); });
     connect(m_alsoRead, &AlsoRead::usableChanged, m_ocr, &Ocr::settingsChanged);

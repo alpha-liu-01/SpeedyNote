@@ -9,6 +9,8 @@
 
 #include "AppWindowTests.h"
 #include "WheelGlide.h"
+#include "../../app/OwnFilesTests.h"
+#include "../../app/Thorough.h"
 #include "../../core/AutoSave.h"
 #include "../../core/BundleSave.h"
 
@@ -351,8 +353,38 @@ private:
         phone.notebook()->clearModified();
     }
 
+    /// Qt keeps the moves of a finger for the next frame. While nothing has changed there may be none
+    static void fingerAlone()
+    {
+        QQmlEngine engine;
+        QQmlComponent part(&engine);
+        part.setData("import QtQuick\nFlickable { contentHeight: 3000; boundsBehavior: Flickable.StopAtBounds }", QUrl());
+        struct Plain {
+            QuickWindow window;
+            QQuickWindow* content() const { return window.content(); }
+        } plain;
+        auto* const list = qobject_cast<QQuickItem*>(part.create());
+        list->setParent(&engine);
+        plain.content()->resize(400, 400);
+        plain.window.setItem(list);
+        plain.window.show();
+        Q::pump(500);
+        QPointF at(200, 350);
+        Q::fingers(plain, QEvent::TouchBegin, {{1, QEventPoint::Pressed, at}});
+        Q::pump(300);
+        for (int i = 0; i < 60; ++i) {
+            at -= QPointF(0, 2);
+            Q::fingers(plain, QEvent::TouchUpdate, {{1, QEventPoint::Updated, at}});
+        }
+        Q::pump(50);
+        check(list->property("contentY").toReal() > 60, "a list follows the finger, not only once it is lifted");
+        Q::fingers(plain, QEvent::TouchEnd, {{1, QEventPoint::Released, at}});
+        list->setParentItem(nullptr);
+    }
+
     static void settingsPage(const QTemporaryDir& folder)
     {
+        fingerAlone();
         Stage stage({1200, 800});
         book(stage, folder, QStringLiteral("Settings"));
         stage.app.run(QStringLiteral("app.settings"));
@@ -381,6 +413,69 @@ private:
         stage.click("style material");
         check(Settings::get(Option::style) == QLatin1String("material"), "another style");
         stage.click("settings", "style adwaita");
+        {
+            struct System final : OwnFilesTests::Place {
+                QStringList chosen;
+                void pickFiles(const QString&, const QString&, const QStringList&, const PickedFiles& done) override { done(chosen, true); }
+            } chooser;
+            const auto until = [](const std::function<bool()>& there) {
+                for (int i = 0; i < 60 && !there(); ++i) {
+                    Q::pump(50);
+                }
+                return there();
+            };
+            stage.click("option own");
+            Q::pump(400);
+            QQuickItem* own = find(stage, "own");
+            check(sheet(stage) == QLatin1String("own") && own && own->property("count").toInt() == 0, "a sheet for one's own fonts and styles");
+            chooser.chosen = QStringList{chooser.put(QStringLiteral("Kaveet.ttf"), OwnFilesTests::fontCalled("Kaveet")),
+                                        chooser.put(QStringLiteral("sea.json"), R"({"name": "Sea", "basedOn": "winui"})")};
+            stage.click("sheet", "add");
+            check(until([&] { return own->property("count").toInt() == 2; }), "what was chosen is there");
+            check(!QFileInfo::exists(chooser.chosen.first()), "the copy of it isn't");
+            if (const QString out = qEnvironmentVariable("SN_TEST_PICTURES"); !out.isEmpty() && QDir().mkpath(out)) {
+                for (const QSize& window : {QSize(1200, 800), QSize(360, 800)}) {
+                    size(stage, window);
+                    for (const char* look : {"light", "dark"}) {
+                        Settings::set(Option::look, QLatin1String(look));
+                        Settings::set(Option::style, QLatin1String(*look == 'l' ? "adwaita" : "material"));
+                        Q::pump(400);
+                        stage.grab().save(QStringLiteral("%1/own-%2-%3.png").arg(out).arg(window.width()).arg(QLatin1String(look)));
+                    }
+                }
+                stage.app.talk().close();
+                Q::pump(400);
+                stage.grab().save(out + QStringLiteral("/own-page.png"));
+                Settings::set(Option::look, QStringLiteral("light"));
+                Settings::set(Option::style, QStringLiteral("adwaita"));
+                size(stage, {1200, 800});
+                stage.grab().save(out + QStringLiteral("/own-page-wide.png"));
+                stage.app.talk().open(QStringLiteral("own"));
+                Q::pump(400);
+                own = find(stage, "own");
+            }
+            chooser.chosen = QStringList{chooser.from.filePath(QStringLiteral("film.mp4"))};
+            stage.click("sheet", "add");
+            check(until([&] { return sheet(stage) == QLatin1String("question"); }), "what can't be used is told");
+            stage.app.talk().close();
+            Q::pump(400);
+            stage.app.talk().close();
+            Q::pump(400);
+            check(find(stage, "style sea") != nullptr, "the style is among the others");
+            stage.click("style sea");
+            check(Settings::get(Option::style) == QLatin1String("sea"), "and can be chosen");
+            stage.app.talk().open(QStringLiteral("own"));
+            Q::pump(400);
+            clickIn(stage, find(stage, "own0"), "drop");
+            Q::pump(400);
+            check(sheet(stage) == QLatin1String("question"), "nothing goes without a question");
+            stage.app.talk().answer(0);
+            Q::pump(400);
+            check(find(stage, "own")->property("count").toInt() == 1 && !Settings::has(Option::style), "the usual style is back");
+            stage.app.talk().close();
+            Q::pump(400);
+            Settings::set(Option::style, QStringLiteral("adwaita"));
+        }
         stage.click("part paper");
         Q::pump(200);
         stage.click("option paper/size");
@@ -429,6 +524,33 @@ private:
             stage.click("part language");
             Q::pump(200);
             check(find(stage, "option app/language") && find(stage, "option handwriting/byItself") && find(stage, "option reading"), "the language has a page, with that of the handwriting");
+        }
+        // Every page to its end, with a finger, also where only a little of it fits
+        auto* const thorough = stage.app.findChild<Thorough*>();
+        const auto swipe = [&stage, thorough](QPointF from, QPointF to) {
+            Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, from}});
+            for (int i = 1; i <= 12; ++i) {
+                Q::pump(16);
+                emit thorough->changed();  // as while handwriting is read
+                emit stage.app.state().viewChanged(stage.app.state().view());
+                Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, from + (to - from) * i / 12.0}});
+            }
+            Q::pump(100);  // it stands still, so it doesn't go on by itself
+            Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, to}});
+        };
+        for (const QSize& window : {QSize(720, 360), QSize(1200, 800)}) {
+            size(stage, window);
+            for (const char* part : {"look", "language", "paper", "books", "about", "pen"}) {
+                stage.app.setPart(QLatin1String(part));
+                Q::pump(300);
+                const auto left = [&] { return list->property("originY").toReal() + list->property("contentHeight").toReal() - list->height() - list->property("contentY").toReal(); };
+                for (int i = 0; i < 12 && left() > 1; ++i) {
+                    const QPointF at = list->mapToScene(QPointF(list->width() - 20, list->height() - 20));
+                    swipe(at, at - QPointF(0, list->height() - 40));
+                    Q::pump(300);
+                }
+                check(left() < 2, part);
+            }
         }
         for (const char* part : {"books", "about", "look", "pen"}) {
             stage.click(qPrintable(QStringLiteral("part ") + QLatin1String(part)));

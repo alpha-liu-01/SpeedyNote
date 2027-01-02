@@ -191,6 +191,7 @@ short (§6). Each phase ends with something the group can try.
    wherever it reads better than the system's), then what of **O2** the numbers ask for. Most complaints come from Linux and Android.
    Decided on 2026-12-31: handwritten math is part of it, and recognized text no longer lies in boxes on the page; the ink itself can be selected, copied,
    corrected, tidied up and turned into text. O3 (lists of words) and O4 (a large model that can be fetched) came into 2.0.0 as well.
+   With it came **fonts and styles of one's own**: a button under Settings, Appearance, takes font files, styles and ZIP files with them, also on Android and iPad.
 3. **Sync in the app**: **S3a** and the GUI of **S3b**, WebDAV with automatic sync, labelled *Experimental*. It is a setting of a
    notes folder (F11). With it folder access on Android and iPad (**A9**, **I3**).
 4. **F5a**: page templates as files. **W4**: shell integration on Windows.

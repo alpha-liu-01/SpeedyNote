@@ -14,6 +14,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 namespace HandFonts {
 
@@ -27,6 +28,20 @@ void load();
 
 /// The families in the user's folder, sorted
 QStringList own();
+/// The same by files: several with the same families (regular, bold) are one
+struct Own {
+    QString name;  ///< Its families
+    QStringList files;
+};
+QVector<Own> ownFiles();
+/// Moves the file @p from into the user's folder as @p name. One of that name with the same families
+/// is replaced; any other stays, and this one gets a number.
+/// @return its families. Empty: it is no font, or can't be moved there
+QStringList add(const QString& from, const QString& name);
+/// So that nothing holds their files any more, which the caller deletes then
+void forget(const QStringList& files);
+/// Another number whenever fonts were added or forgotten: for whoever keeps text that was drawn
+int changes();
 QString userFolder();
 void setUserFolder(const QString& folder);  ///< Tests. Empty: the usual one. What was there is forgotten.
 

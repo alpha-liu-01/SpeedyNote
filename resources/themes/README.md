@@ -5,14 +5,18 @@ strange one can't harm anything. The four that come with the app (Adwaita, Plasm
 On a Mac and an iPad there is an Apple-like one as well.
 
 1. Copy one of the folders here, or make a new one, with a name of its own: small letters, digits, `-` and `_`.
-2. Put it into the folder `styles` where SpeedyNote keeps its data:
+2. Add it under Settings, Appearance, "Your fonts and styles": a ZIP file of the folder, or the `style.json` if it has no icons. This is also how
+   others get your style, and the only way on Android and iPad. Fonts that are in the ZIP file are added with it. Added again, a style with the
+   same file name and `name` takes the place of the one before.
+
+   While you work on it, a folder is easier. Put it into `styles`, where SpeedyNote keeps its data:
 
    | System | Folder |
    |---|---|
    | Linux | `~/.local/share/SpeedyNote/App/styles/` |
    | Windows | `%APPDATA%\SpeedyNote\App\styles\` |
 
-3. Start SpeedyNote again and choose it under Look. So far only the new interface uses styles, and it is unfinished.
+3. Choose it under Settings, Appearance. What was put into the folder by hand is there after the next start.
 
 **Everything may be left out.** What is missing comes from the style named in `basedOn`, and after that from Adwaita. A style that only changes
 the accent colour is four lines long.

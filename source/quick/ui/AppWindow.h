@@ -68,6 +68,7 @@ class QuickWindow;
 class FormFactor;
 class QuickCards;
 class QuickOptions;
+class QuickOwn;
 class Talk;
 
 class AppWindow final : public QObject
@@ -509,6 +510,7 @@ private:
     LibraryModel* m_library;
     Shelf* m_shelf;
     QuickOptions* m_options;
+    QuickOwn* m_own;
     PagesModel* m_pages;
     HeadingsModel* m_headings;
     FindModel* m_find;

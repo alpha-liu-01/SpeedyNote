@@ -18,6 +18,7 @@
 
 @interface SNSnbxPickerDelegate : NSObject <UIDocumentPickerDelegate>
 @property (nonatomic, copy) NSString *destDir;
+@property (nonatomic, copy) NSArray<NSString *> *suffixes;
 @property (nonatomic, copy) void (^completionBlock)(NSArray<NSString *> *localPaths);
 @property (nonatomic, strong) UIWindow *pickerWindow;
 @end
@@ -35,7 +36,7 @@
     for (NSURL *url in urls) {
         NSString *fileName = url.lastPathComponent;
 
-        if (![fileName.pathExtension.lowercaseString isEqualToString:@"snbx"])
+        if (![self.suffixes containsObject:fileName.pathExtension.lowercaseString])
             continue;
 
         BOOL accessed = [url startAccessingSecurityScopedResource];
@@ -126,7 +127,31 @@ void pickSnbxFiles(std::function<void(const QStringList&)> completion)
     pickSnbxFiles(destDir, std::move(completion));
 }
 
+static void pick(const QString& destDir, NSArray<NSString *> *suffixes, NSArray<UTType *> *types,
+                 std::function<void(const QStringList&)> completion);
+
 void pickSnbxFiles(const QString& destDir, std::function<void(const QStringList&)> completion)
+{
+    UTType *snbxType = [UTType typeWithIdentifier:@"org.speedynote.snbx"];
+    pick(destDir, @[@"snbx"], @[snbxType ? snbxType : UTTypeItem], std::move(completion));
+}
+
+void pickFiles(const QStringList& suffixes, std::function<void(const QStringList&)> completion)
+{
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    for (const QString& suffix : suffixes) {
+        [names addObject:suffix.toNSString()];
+        if (UTType *type = [UTType typeWithFilenameExtension:suffix.toNSString()]) {
+            [types addObject:type];
+        }
+    }
+    const QString destDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/imports");
+    pick(destDir, names, types.count > 0 ? types : @[UTTypeItem], std::move(completion));
+}
+
+static void pick(const QString& destDir, NSArray<NSString *> *suffixes, NSArray<UTType *> *types,
+                 std::function<void(const QStringList&)> completion)
 {
     if (s_active) {
         if (completion) completion({});
@@ -149,17 +174,14 @@ void pickSnbxFiles(const QString& destDir, std::function<void(const QStringList&
     pickerWindow.rootViewController.view.backgroundColor = [UIColor clearColor];
     [pickerWindow makeKeyAndVisible];
 
-    UTType *snbxType = [UTType typeWithIdentifier:@"org.speedynote.snbx"];
-    if (!snbxType)
-        snbxType = UTTypeItem;
-
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-        initForOpeningContentTypes:@[snbxType]];
+        initForOpeningContentTypes:types];
     picker.allowsMultipleSelection = YES;
     picker.modalPresentationStyle = UIModalPresentationFormSheet;
 
     s_delegate = [[SNSnbxPickerDelegate alloc] init];
     s_delegate.destDir = destDir.toNSString();
+    s_delegate.suffixes = suffixes;
     s_delegate.pickerWindow = pickerWindow;
 
     auto shared = std::make_shared<std::function<void(const QStringList&)>>(std::move(completion));
