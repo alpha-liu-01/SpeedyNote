@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -37,11 +38,26 @@ void say(ggml_log_level level, const char* text, void*)
 void addNpu()
 {
 #ifdef __ANDROID__
-    char chip[PROP_VALUE_MAX] = {};
-    __system_property_get("ro.soc.model", chip);
+    struct Chip {
+        const char* name;
+        int number;
+    };
+    // 8 Gen 2, 8 Gen 3, 8 Elite, 8 Elite Gen 5
+    constexpr Chip good[] = {{"SM8550", 519}, {"SM8650", 557}, {"SM8750", 618}, {"SM8850", 660}};
+    char name[PROP_VALUE_MAX] = {};
+    __system_property_get("ro.soc.model", name);
+    int number = 0;
+    if (!name[0]) {   // Waydroid doesn't know it, but the kernel does
+        if (std::FILE* const file = std::fopen("/sys/devices/soc0/soc_id", "r")) {
+            if (std::fscanf(file, "%d", &number) != 1) {
+                number = 0;
+            }
+            std::fclose(file);
+        }
+    }
     bool isKnown = false;
-    for (const char* const good : {"SM8550", "SM8650", "SM8750", "SM8850"}) {   // 8 Gen 2, 8 Gen 3, 8 Elite, 8 Elite Gen 5
-        isKnown = isKnown || std::strncmp(chip, good, std::strlen(good)) == 0;
+    for (const Chip& one : good) {
+        isKnown = isKnown || number == one.number || std::strncmp(name, one.name, std::strlen(one.name)) == 0;
     }
     if (!isKnown && !std::getenv("SPEEDYNOTE_ANY_NPU")) {
         return;

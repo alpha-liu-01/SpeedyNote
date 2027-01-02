@@ -25,6 +25,7 @@ NAMES(PLACE)
     __asm__(".text\n.globl " #name "\n.type " #name ", %function\n.balign 16\n" #name ":\n" \
             "  hint #34\n  adrp x16, real_" #name "\n  ldr x16, [x16, :lo12:real_" #name "]\n  br x16\n.size " #name ", . - " #name "\n");
 NAMES(PASS_ON)
+void rpcmem_alloc();  // the one from above
 }
 
 namespace {
@@ -50,8 +51,16 @@ bool open()
 {
     void* const support = dlopen("libvndksupport.so", RTLD_NOW);
     const auto load = support ? reinterpret_cast<void* (*)(const char*, int)>(dlsym(support, "android_load_sphal_library")) : nullptr;
-    void* const library = load ? load("libcdsprpc.so", RTLD_NOW | RTLD_LOCAL) : nullptr;
-    if (!library) {
+    void* library = load ? load("libcdsprpc.so", RTLD_NOW | RTLD_LOCAL) : nullptr;
+    // Where there is no special way, that finds this library by its name, which would call itself without an end
+    const auto isReal = [&library] {
+        void* const one = library ? dlsym(library, "rpcmem_alloc") : nullptr;
+        return one && one != reinterpret_cast<void*>(rpcmem_alloc);
+    };
+    if (!isReal()) {
+        library = dlopen("/vendor/lib64/libcdsprpc.so", RTLD_NOW | RTLD_LOCAL);
+    }
+    if (!isReal()) {
         return false;
     }
 #define FIND(name) real_##name = dlsym(library, #name);

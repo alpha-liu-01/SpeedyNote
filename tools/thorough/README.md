@@ -61,7 +61,8 @@ The app tries each chip once with a small picture. It takes the fastest one that
 - With less than 6 GB of memory, and on all other phones, the processor does it. A free driver for Mali (malisx2 0.8.1) was tried on
   a Mali-G68: the tablet's kernel refused its work.
 
-Six lines on a Nothing Phone 3 (Snapdragon 8s Gen 4), within an app: processor 12.7 s, graphics chip 4.6 s.
+Six lines: Nothing Phone 3 (Snapdragon 8s Gen 4) processor 12.7 s, graphics chip 4.6 s. OnePlus Ace 5 (8 Gen 3) processor 14.9 s,
+graphics chip 5.4 s, NPU 0.9 s.
 
 To look at it: `SPEEDYNOTE_THOROUGH_LOG=1` says what is found and why not, `SPEEDYNOTE_ANY_NPU=1` ignores the list.
 
