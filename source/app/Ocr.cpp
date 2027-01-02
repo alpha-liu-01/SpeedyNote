@@ -314,7 +314,7 @@ void Ocr::add(const Work& work)
         return;
     }
     for (Work& other : m_waiting) {
-        if (other.notebook == work.notebook && other.page == work.page && other.why == work.why) {
+        if (other.notebook == work.notebook && other.page == work.page && other.why == work.why && work.why != Work::Look) {
             for (const Document::TileCoord& tile : work.tiles) {
                 if (!other.tiles.contains(tile)) {
                     other.tiles.append(tile);
@@ -324,7 +324,7 @@ void Ocr::add(const Work& work)
         }
     }
     // What the user waits for comes first
-    const auto place = work.why == Work::Asked
+    const auto place = work.why == Work::Asked || work.why == Work::Look
         ? std::find_if(m_waiting.begin(), m_waiting.end(), [](const Work& other) { return other.why != Work::Asked; })
         : m_waiting.end();
     m_waiting.insert(place, work);
@@ -364,6 +364,25 @@ void Ocr::readPage()
         work.page = doc->pageUuidAt(i);
         add(work);
     }
+}
+
+int Ocr::look(const QString& notebook, const QString& page, const QVector<Document::TileCoord>& tiles, const QSet<QString>& only)
+{
+    Work work;
+    work.why = Work::Look;
+    work.notebook = notebook;
+    work.page = page;
+    work.tiles = tiles;
+    work.only = only;
+    work.number = ++m_looks;
+    // (not at once: who asks hasn't got the number yet)
+    QMetaObject::invokeMethod(this, [this, work] { add(work); }, Qt::QueuedConnection);
+    return work.number;
+}
+
+void Ocr::learn(const QVector<InkThorough>& said)
+{
+    inReader([reader = m_reader, said] { reader->learn(said); });
 }
 
 void Ocr::readChanged()
@@ -544,6 +563,8 @@ bool Ocr::begin(const Work& work)
     job.isCanvas = doc->isEdgeless();
     job.also = doc->alsoRead();
     job.onlyOutdated = work.why == Work::Rest;
+    job.thorough = work.why == Work::Look;
+    job.only = work.only;
     if (job.isCanvas) {
         job.changed = work.tiles;
         for (const Document::TileCoord& tile : work.tiles) {
@@ -596,6 +617,9 @@ void Ocr::goOn()
         if (!begun && work.why == Work::Rest) {
             restIsRead(work, false);  // a page that is gone
         }
+        if (!begun && work.why == Work::Look) {
+            emit looked(work.number, {}, 0, QStringLiteral("gone"));
+        }
         if (!begun && work.why == Work::Asked && std::none_of(m_waiting.cbegin(), m_waiting.cend(), [](const Work& w) { return w.why == Work::Asked; })) {
             emit reported(m_page);
         }
@@ -640,6 +664,10 @@ void Ocr::isRead(const InkReader::Result& result)
         }
     } else if (work.why == Work::Rest) {
         restIsRead(work, !result.failure.isEmpty());
+    } else if (work.why == Work::Look) {
+        emit looked(work.number, result.wanted, result.words, result.failure);
+    } else if (work.why == Work::Changed && result.failure.isEmpty()) {
+        emit changedIsRead(work.notebook, work.page, work.tiles);
     } else if (!result.failure.isEmpty()) {
         Report report;
         report.what = Report::Failed;
@@ -647,7 +675,7 @@ void Ocr::isRead(const InkReader::Result& result)
         report.failure = result.failure;
         emit reported(report);
     }
-    if (!result.failure.isEmpty() && doc && doc == notebook() && work.why != Work::Rest) {
+    if (!result.failure.isEmpty() && doc && doc == notebook() && work.why != Work::Rest && work.why != Work::Look) {
         emit told(QCoreApplication::translate("MainWindow", "OCR error: %1").arg(result.failure), 8000);
     }
     goOn();

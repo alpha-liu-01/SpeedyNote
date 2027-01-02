@@ -37,6 +37,7 @@
 #include "../../objects/LinkObject.h"
 #include "../../objects/TextBoxObject.h"
 #include "../../app/AlsoRead.h"
+#include "../../app/Thorough.h"
 #include "../../app/DownloadTests.h"
 #include "../../ocr/OcrBench.h"
 #include "../../ocr/ReaderFiles.h"
@@ -73,7 +74,7 @@ public:
             {"pages", pages}, {"between", between}, {"dragging", dragging}, {"copying", copying}, {"fromPdf", fromPdf}, {"headings", headings},
             {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting}, {"dropping", dropping}, {"map", map}, {"darkness", darkness}, {"oneFinger", oneFinger}, {"shapes", shapes}, {"shapesOnCanvas", shapesOnCanvas},
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"viewLocks", viewLocks},
-            {"handwriting", handwriting}, {"readLanguages", readLanguages}, {"readAlone", readAlone}, {"readOffer", readOffer}, {"inkWords", inkWords}, {"inkWordsPhone", inkWordsPhone}, {"pdfs", pdfs},
+            {"handwriting", handwriting}, {"readLanguages", readLanguages}, {"readAlone", readAlone}, {"readOffer", readOffer}, {"fetchThoroughly", fetchThoroughly}, {"fetchThoroughlySmall", fetchThoroughlySmall}, {"chipThoroughly", chipThoroughly}, {"readThoroughly", readThoroughly}, {"aloneThoroughly", aloneThoroughly}, {"inkWords", inkWords}, {"inkWordsPhone", inkWordsPhone}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
             {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"ownFormulas", ownFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
             {"notes", notes}, {"notesOnWords", notesOnWords}, {"noteLinks", noteLinks}, {"pinned", pinned}, {"pinnedOnCanvas", pinnedOnCanvas}, {"notesPhone", notesPhone},
@@ -3195,7 +3196,10 @@ private:
             Shell::tools(stage)->pick(QStringLiteral("lasso"));
             stage.app.run(QStringLiteral("edit.select_all"));
             Q::pump(200);
-            check(stage.click("selection", "others") && stage.click("selectionMore", "entry0"), "to the other layer");
+            stage.click("selection", "others");
+            const QVariantList others = Q::Stage::find(stage.app.root(), QLatin1String("selectionMore"))->property("entries").value<QJSValue>().toVariant().toList();
+            const auto layer = std::find_if(others.cbegin(), others.cend(), [](const QVariant& e) { return e.toMap().value(QStringLiteral("key")).toString().startsWith(QLatin1String("layer ")); });
+            check(layer != others.cend() && stage.click("selectionMore", qPrintable(QStringLiteral("entry%1").arg(layer - others.cbegin()))), "to the other layer");
             check(strokesOn(0) == 0 && strokesOn(1) == below + above, "it is there now");
             stage.app.run(QStringLiteral("edit.undo"));
             check(strokesOn(0) == above && strokesOn(1) == below, "undo");
@@ -3772,7 +3776,7 @@ private:
                 stage.app.talk().open(QStringLiteral("pen"));
                 look(name + QStringLiteral("phone-pen"));
                 stage.app.back();
-                for (const char* sheet : {"handwriting", "reading"}) {
+                for (const char* sheet : {"handwriting", "reading", "thorough"}) {
                     stage.app.talk().open(QLatin1String(sheet), {{QStringLiteral("book"), true}});
                     look(name + QLatin1String(sheet));
                     stage.app.talk().close();
@@ -3781,7 +3785,7 @@ private:
             }
         }
         qInstallMessageHandler(s_before);
-        check(pictures > 0 && pictures % 18 == 0, "every style can be seen");
+        check(pictures > 0 && pictures % 20 == 0, "every style can be seen");
         check(s_warnings == 0, "and has all its icons");
         Settings::set(Option::look, QStringLiteral("light"));
     }
@@ -4094,6 +4098,257 @@ private:
         check(stage.click("selection", "copy"), "a sentence selected and copied");
         check(QGuiApplication::clipboard()->text() == QLatin1String("A catalyst does not change the balance"), qPrintable(QGuiApplication::clipboard()->text()));
         shot(stage, "alone_copied");
+    }
+
+    /// The large model, played by another program: see ThoroughTests::fake()
+    struct Large {
+        const QVector<ReaderFiles::File> before = ReaderFiles::large();
+        const QByteArray content = QByteArray(900000, 'k');
+        const QString answers = s_folder + QStringLiteral("/answers.txt");
+        const QString sample = QStringLiteral("Reading 12 and 34"), formula = QStringLiteral(" $x^{2}$");
+        QString first, second;       ///< Two lines that the quick way can read
+        OcrBench::Page written;
+
+        Large()
+        {
+            const QByteArray sum = QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex();
+            ReaderFiles::replaceLarge({{QStringLiteral("text"), QStringLiteral("test-text.gguf"), content.size(), sum, true},
+                                       {QStringLiteral("pictures"), QStringLiteral("test-pictures.gguf"), content.size(), sum, true}});
+            qputenv("SPEEDYNOTE_THOROUGH_PROGRAM", QCoreApplication::applicationFilePath().toLocal8Bit());
+            qputenv("SN_FAKE_THOROUGH", ReaderFiles::path(ReaderFiles::large().first()).toLocal8Bit());
+            qputenv("SN_FAKE_ANSWERS", answers.toLocal8Bit());
+            qputenv("SN_FAKE_DEVICES", "Fake0\t0\t8000000000\tFake Graphics 9\nFake1\t0\t1000000\tToo small\nCPU\t1\t8000000000\tA processor\n");
+            check(OcrBench::loadPage(QStringLiteral(SPEEDYNOTE_SOURCE_DIR "/tests/ocr/pages/en-usual.json"), written) && written.lines.size() > 2, "a page that somebody wrote");
+            first = written.lines[0].text;
+            second = written.lines[1].text;
+            forget();
+        }
+        ~Large()
+        {
+            forget();
+            for (const char* name : {"SPEEDYNOTE_MODELS", "SPEEDYNOTE_THOROUGH_PROGRAM", "SN_FAKE_THOROUGH", "SN_FAKE_ANSWERS", "SN_FAKE_DEVICES"}) {
+                qunsetenv(name);
+            }
+            ReaderFiles::replaceLarge(before);
+        }
+        static void forget()
+        {
+            QDir(ReaderFiles::folder(true)).removeRecursively();
+            Settings::remove(Option::thoroughChip);
+            Settings::remove(Option::thoroughSeconds);
+            Settings::remove(Option::thoroughLater);
+            Settings::remove(Option::thoroughComing);
+            Settings::remove(Option::thoroughOn);
+        }
+        void say(const QStringList& lines) const
+        {
+            QFile file(answers);
+            check(file.open(QIODevice::WriteOnly) && file.write(lines.join(QLatin1Char('\n')).toUtf8()) > 0, "answers");
+        }
+        void place() const
+        {
+            check(QDir().mkpath(ReaderFiles::folder(true)), "a folder");
+            for (const ReaderFiles::File& file : ReaderFiles::large()) {
+                QFile out(ReaderFiles::path(file));
+                check(out.open(QIODevice::WriteOnly) && out.write(content) == content.size(), "its files");
+            }
+        }
+        QString page(const QString& name) const
+        {
+            const QString path = s_folder + QLatin1Char('/') + name + QStringLiteral(".snb");
+            const std::unique_ptr<Document> doc = Document::createNew(name, Document::Mode::Paged);
+            QRectF box;
+            for (const VectorStroke& stroke : std::as_const(written.strokes)) {
+                box = box.united(stroke.boundingBox);
+            }
+            for (VectorStroke stroke : std::as_const(written.strokes)) {
+                if (const int line = written.lineOf.value(stroke.id); line == 0 || line == 1) {
+                    for (StrokePoint& point : stroke.points) {
+                        point.pos += QPointF(40, 120) - box.topLeft();
+                    }
+                    stroke.updateBoundingBox();
+                    stroke.id = NewId::make();
+                    doc->page(0)->layer(0)->addStroke(stroke);
+                }
+            }
+            check(doc->saveBundle(path), "a notebook");
+            return path;
+        }
+    };
+
+    /// Fetched once, when it is wanted for the first time, and then the page is read
+    static void fetchThoroughly() { fetchThoroughlyAt({QSize(1200, 800), QSize(730, 1100)}); }
+    static void fetchThoroughlySmall() { fetchThoroughlyAt({QSize(400, 800), QSize(800, 380)}); }
+    static void fetchThoroughlyAt(const QList<QSize>& sizes)
+    {
+        const Large large;
+        for (const QSize& size : sizes) {
+            large.forget();
+            const QString name = QStringLiteral("thorough_%1").arg(size.width());
+            DownloadTests::Server server(large.content);
+            server.isSlow = true;
+            qputenv("SPEEDYNOTE_MODELS", QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()).toUtf8());
+            Stage stage(size);
+            const QString path = large.page(QStringLiteral("Thorough %1").arg(size.width()));
+            open(stage, path);
+            Thorough& thorough = part<Thorough>(stage);
+            check(wait([&] { return thorough.isPossible(); }, 15000), "this device can do it");
+            check(thorough.state() == QLatin1String("away"), "nothing is here");
+            const auto text = [&](int line) {
+                const auto& lines = stage.notebook()->page(0)->inkText.lines;
+                return line < lines.size() ? lines[line].text() : QString();
+            };
+            check(wait([&] { return !text(1).isEmpty(); }, 30000) && !text(0).contains(QLatin1Char('$')), "read the quick way");
+
+            stage.app.run(QStringLiteral("ocr.thorough_page"));
+            Q::pump(500);
+            check(sheet(stage) == QLatin1String("thorough"), "it says what is needed first");
+            shot(stage, qPrintable(name));
+            check(stage.click("sheet", "less") && sheet(stage).isEmpty() && thorough.state() == QLatin1String("away"), "not now");
+            Q::pump(300);
+            large.say({large.sample, large.sample, large.first + large.formula + QLatin1Char('|') + large.second});
+            stage.app.run(QStringLiteral("ocr.thorough_page"));
+            Q::pump(500);
+            check(stage.click("sheet", "more") && wait([&] { return thorough.state() == QLatin1String("coming"); }), "it comes");
+            shot(stage, qPrintable(name + QStringLiteral("_coming")));
+            check(stage.click("sheet", "less") && wait([&] { return thorough.state() == QLatin1String("paused"); }), "paused");
+            shot(stage, qPrintable(name + QStringLiteral("_paused")));
+            check(stage.click("sheet", "more") && wait([&] { return thorough.state() == QLatin1String("coming"); }), "it goes on");
+            check(stage.click("sheet", "more") && sheet(stage).isEmpty(), "back to writing");
+            const auto ringOf = [](Stage& of) {
+                QQuickItem* const item = Q::Stage::find(of.app.root(), QLatin1String("thoroughRing"));
+                return item && item->isVisible() ? item : nullptr;
+            };
+            check(wait([&] { return ringOf(stage) != nullptr; }), "a small ring is left");
+            Q::pump(300);
+            shot(stage, qPrintable(name + QStringLiteral("_ring")));
+            QQuickItem* const ring = ringOf(stage);
+            QQuickItem* const tools = Q::Stage::find(stage.app.root(), QLatin1String("tray"));
+            const auto placeOf = [](QQuickItem* item) { return item->mapRectToScene(QRectF(0, 0, item->width(), item->height())); };
+            check(ring && (!tools || !tools->isVisible() || !placeOf(tools).intersects(placeOf(ring))), "not on the tools");
+            check(ring && stage.click(ring) && sheet(stage) == QLatin1String("thorough"), "it leads back");
+            server.isSlow = false;
+            check(wait([&] { return thorough.state() == QLatin1String("here"); }, 20000) && wait([&] { return sheet(stage).isEmpty(); }), "all of it is here");
+            check(server.from.size() >= 3 && server.from[1] > 0, "from where it was");
+
+            check(wait([&] { return text(0).endsWith(QLatin1String("$x^{2}$")); }, 20000), qPrintable(QStringLiteral("the page that was wanted is read: ") + text(0)));
+            check(text(1) == large.second, qPrintable(text(1)));
+            check(Settings::get(Option::thoroughChip).value(1) == QLatin1String("Fake0") && thorough.chip() == QLatin1String("Fake Graphics 9"), "on the graphics chip");
+            check(wait([&] { return !thorough.isReading(); }), "done");
+            Q::pump(300);
+            check(stage.app.talk().told().contains(QLatin1Char('2')), qPrintable(stage.app.talk().told()));
+            stage.app.run(QStringLiteral("ocr.thorough_page"));
+            check(wait([&] { return stage.app.talk().told().contains(QLatin1String("already")); }), "once is enough");
+            shot(stage, qPrintable(name + QStringLiteral("_read")));
+
+            // Whatever was learned is in the file
+            check(stage.notebook()->page(0)->inkText.lines[0].thorough.size() == 1, "and it is kept");
+            stage.app.talk().open(QStringLiteral("thorough"));
+            Q::pump(500);
+            shot(stage, qPrintable(name + QStringLiteral("_here")));
+            check(stage.click("option remove", "push") && wait([&] { return thorough.state() == QLatin1String("away"); }), "deleted, its space is free");
+            check(text(0).contains(QLatin1Char('$')), "what was read stays");
+        }
+    }
+
+    static void chipThoroughly()
+    {
+        const Large large;
+        // A graphics chip that calculates nonsense, then one that dies later
+        struct Case { const char* name; QStringList answers; QString chip; };
+        for (const Case& one : {Case{"nonsense", {QStringLiteral("@@@@"), QStringLiteral("@@@@"), large.sample, large.sample, large.first + large.formula + QLatin1Char('|') + large.second}, QString()},
+                                Case{"dies", {large.sample, large.sample, QStringLiteral("!die"), QStringLiteral("!die"), large.first + large.formula + QLatin1Char('|') + large.second}, QString()}}) {
+            large.forget();
+            large.place();
+            large.say(one.answers);
+            Stage stage;
+            open(stage, large.page(QString::fromLatin1(one.name)));
+            Thorough& thorough = part<Thorough>(stage);
+            check(wait([&] { return thorough.isPossible() && stage.notebook()->page(0)->inkText.lines.size() >= 2; }, 30000), "ready");
+            stage.app.run(QStringLiteral("ocr.thorough_page"));
+            check(wait([&] { return stage.notebook()->page(0)->inkText.lines[0].text().endsWith(QLatin1Char('$')); }, 40000), qPrintable(QLatin1String(one.name) + QStringLiteral(": then the processor does it")));
+            check(Settings::get(Option::thoroughChip).value(1) == one.chip, "and is kept");
+        }
+    }
+
+    static void readThoroughly()
+    {
+        const Large large;
+        // A selection, and the whole notebook that is stopped and goes on
+        {
+            large.forget();
+            large.place();
+            Settings::set(Option::thoroughOn, QStringLiteral("processor"));
+            large.say({large.first + large.formula});
+            Stage stage;
+            open(stage, large.page(QStringLiteral("Selection")));
+            Thorough& thorough = part<Thorough>(stage);
+            const auto text = [&](int line) { return stage.notebook()->page(0)->inkText.lines.value(line).text(); };
+            check(wait([&] { return thorough.isPossible() && !text(1).isEmpty(); }, 30000), "ready");
+            part<QuickTools>(stage).pick(QStringLiteral("highlighter"));
+            Q::pump(300);
+            drag(stage, onWord(stage, 0, 0), onWord(stage, 0, 1));
+            Q::pump(300);
+            check(stage.click("selection", "others"), "more");
+            Q::pump(300);
+            shot(stage, "thorough_selection");
+            stage.app.run(QStringLiteral("ocr.thorough_selection"));
+            check(wait([&] { return text(0).endsWith(QLatin1Char('$')) && !thorough.isReading(); }, 20000), "the selected line");
+            check(stage.notebook()->page(0)->inkText.lines[1].thorough.isEmpty(), "and only that one");
+
+            large.say({QStringLiteral("!slow"), large.second});
+            stage.app.run(QStringLiteral("ocr.thorough_all"));
+            check(wait([&] { return thorough.isReading(); }) && Settings::get(Option::thoroughLater).size() == 1, "the notebook is begun");
+            check(wait([&] { return Q::Stage::find(stage.app.root(), QLatin1String("thoroughRing")) != nullptr; }, 500), "the ring shows how far it is");
+            shot(stage, "thorough_reads");
+            thorough.stop();
+            check(!thorough.isReading() && Settings::get(Option::thoroughLater).isEmpty(), "stopped");
+            large.say({large.second});
+            stage.app.run(QStringLiteral("ocr.thorough_all"));
+            check(wait([&] { return !thorough.isReading() && !stage.notebook()->page(0)->inkText.lines[1].thorough.isEmpty(); }, 20000), "and it goes on");
+        }
+    }
+
+    /// By itself: on a fast device if one wants that, and a notebook that was begun
+    static void aloneThoroughly()
+    {
+        const Large large;
+        large.place();
+        Settings::set(Option::thoroughOn, QStringLiteral("processor"));
+        Settings::set(Option::thoroughSeconds, 0.1);
+        large.say({large.first + large.formula + QLatin1Char('|') + large.second + QStringLiteral("|~")});
+        const QString path = large.page(QStringLiteral("Alone"));
+        const auto line = [](Stage& stage) { return stage.notebook()->page(0)->inkText.lines.value(0).text(); };
+        for (const bool wanted : {false, true}) {
+            Settings::set(Option::thoroughByItself, wanted);
+            Stage stage;
+            open(stage, wanted ? large.page(QStringLiteral("Alone too")) : path);
+            check(wait([&] { return !line(stage).isEmpty(); }, 30000), "read the quick way");
+            part<QuickTools>(stage).pick(QStringLiteral("pen"));
+            Q::pump(300);
+            for (int i = 0; i <= 20; ++i) {  // something is written below it
+                const QPointF to = at(stage, {100 + 3.0 * i, 420 + 12 * std::sin(i / 2.0)});
+                Q::pen(stage, i == 0 ? QEvent::TabletPress : QEvent::TabletMove, to);
+                if (i == 20) {
+                    Q::pen(stage, QEvent::TabletRelease, to);
+                }
+            }
+            check(wait([&] { return line(stage).endsWith(QLatin1Char('$')); }, wanted ? 20000 : 2500) == wanted, wanted ? "and thoroughly, by itself" : "not without being asked");
+        }
+        Settings::remove(Option::thoroughByItself);
+        {
+            Stage stage;
+            open(stage, path);
+            const QString id = stage.notebook()->id;
+            check(!line(stage).endsWith(QLatin1Char('$')), "still the quick way");
+            large.say({large.first + large.formula + QLatin1Char('|') + large.second + QStringLiteral("|~")});
+            Settings::set(Option::thoroughLater, QStringList{id});
+            stage.app.run(QStringLiteral("file.close_tab"));
+            Q::pump(300);
+            open(stage, path);
+            check(wait([&] { return line(stage).endsWith(QLatin1Char('$')); }, 30000), "a notebook that was begun goes on");
+            check(wait([&] { return Settings::get(Option::thoroughLater).isEmpty(); }), "until it is done");
+        }
     }
 
     /// A page with lines of handwriting that were read: each word is a wave of ink

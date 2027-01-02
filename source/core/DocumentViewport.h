@@ -1331,6 +1331,13 @@ public:
     void selectInkLine(const InkPlace& ink);
     /// The selected words as strokes, like with the lasso. False: they are on another layer
     bool selectInkStrokes();
+    /// The lines with selected words, or the strokes that the lasso has
+    struct InkChosen {
+        int page = -1;             ///< Of a notebook with pages
+        QVector<Document::TileCoord> tiles;  ///< Of a canvas: those they are in
+        QSet<QString> strokes;
+    };
+    InkChosen chosenInk() const;
     /// Around a line, on the canvas
     QRectF boundsOf(const InkPlace& ink) const;
     /// A person says what a line says. False: that is what it said, or its ink has changed.

@@ -22,6 +22,7 @@
 #include "../quick/QuickFrames.h"
 #include "../quick/QuickWindow.h"
 #include "../app/Ocr.h"
+#include "../ocr/ThoroughReader.h"
 #include "../quick/ui/AppWindow.h"
 #include "../quick/ui/LibraryModel.h"
 #include "../quick/ui/Talk.h"
@@ -34,6 +35,8 @@
 
 #include <QPainter>
 #include <QTemporaryDir>
+#include <QPointer>
+#include <QThread>
 #include <QTimer>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -148,6 +151,91 @@ private:
     CanvasItem* m_canvas = nullptr;
 };
 
+/// The large model at work beside, see BenchReader.h
+class LargeBeside final : public QObject {
+public:
+    LargeBeside()
+    {
+        const QStringList words = qEnvironmentVariable("SPEEDYNOTE_BENCH_LARGE").split(QLatin1Char(';'));
+        if (words.size() < 3) {
+            return;
+        }
+        m_reader = new ThoroughReader;
+        m_reader->moveToThread(&m_thread);
+        connect(&m_thread, &QThread::finished, m_reader, &QObject::deleteLater);
+        connect(m_reader, &ThoroughReader::learned, this, [this](const QVector<InkThorough>& said, double seconds) {
+            m_lines += said.size();  // none, where it found no words in the loops
+            ++m_answers;
+            m_seconds += seconds;
+        });
+        connect(m_reader, &ThoroughReader::finished, this, [this] { more(); });
+        connect(m_reader, &ThoroughReader::failed, this, [](ThoroughReader::Trouble, const QString& why) { printf("BenchStage: the large model: %s\n", qPrintable(why)); });
+        m_isPenUp.setInterval(150);
+        m_isPenUp.callOnTimeout(this, [this] { giveWay(); });
+        m_thread.start(QThread::LowPriority);
+        const ThoroughReader::Setup setup{words[0], words[1], words[2], words.value(3), words.value(4).toInt()};
+        QMetaObject::invokeMethod(m_reader, [reader = m_reader, setup] { reader->setUp(setup); });
+        more();
+    }
+    ~LargeBeside() override
+    {
+        if (m_reader) {
+            printf("BenchStage: %d answers of the large model beside, %d lines, %.1f s of work, held %d times\n", m_answers, int(m_lines), m_seconds, m_held);
+            m_reader->rest(false);
+            m_thread.quit();
+            m_thread.wait();
+        }
+    }
+    /// From now on it works: the model is loaded, and the first line read
+    void follow(DocumentViewport* view)
+    {
+        QElapsedTimer time;
+        time.start();
+        while (m_reader && m_answers == 0 && time.elapsed() < 300000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 50);
+        }
+        if (m_reader && view != m_view) {
+            m_view = view;
+            connect(view, &DocumentViewport::useBegins, this, [this] { ++m_held; giveWay(); });
+        }
+    }
+
+private:
+    void giveWay()
+    {
+        const bool inUse = m_view && m_view->isInUse();
+        m_reader->rest(inUse);
+        inUse ? m_isPenUp.start() : m_isPenUp.stop();
+    }
+    void more()
+    {
+        QVector<InkReader::Wanted> lines;
+        for (int i = 0; i < (m_answers == 0 ? 1 : 6); ++i) {
+            InkReader::Wanted line;
+            line.ink = QString::number(++m_number);
+            line.small = QStringLiteral("line");
+            for (int letter = 0; letter < 24; ++letter) {
+                LinePicture::Stroke stroke;
+                for (int k = 0; k < 20; ++k) {  // loops, no two lines the same
+                    const double t = k * 0.33;
+                    stroke.push_back({letter * 16 + 8 * std::cos(t + letter) + k * 0.4, 8 * std::sin(t * (1 + (letter + m_number) % 3))});
+                }
+                line.strokes.push_back(std::move(stroke));
+            }
+            lines.append(line);
+        }
+        QMetaObject::invokeMethod(m_reader, [reader = m_reader, lines] { reader->read(lines); });
+    }
+
+    QThread m_thread;
+    ThoroughReader* m_reader = nullptr;
+    QPointer<DocumentViewport> m_view;
+    QTimer m_isPenUp;
+    qsizetype m_lines = 0;
+    double m_seconds = 0;
+    int m_number = 0, m_held = 0, m_answers = 0;
+};
+
 /// The new UI, with a notebook of its own in place of which the canvas shows another one.
 class AppStage final : public BenchStage {
 public:
@@ -179,6 +267,7 @@ public:
         m_app.window().frame()->resize(window()->screen()->size());
         m_app.window().showFullScreen();
         waitFor(window());
+        m_large.follow(m_app.state().view());
     }
     void hide() override
     {
@@ -305,6 +394,7 @@ private:
 
     QTemporaryDir m_folder;
     AppWindow m_app;
+    LargeBeside m_large;
     QTimer m_read;
 };
 

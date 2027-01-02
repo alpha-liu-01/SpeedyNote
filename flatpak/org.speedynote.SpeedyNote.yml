@@ -64,7 +64,7 @@ modules:
   # SpeedyNote - main application
   # =========================================================================
   # Everything it needs to read handwriting (ncnn and the model) is part of the
-  # source, so the build needs no network and no further sources.
+  # source, so the build needs no network. Only graphics chips need something more, below.
   #
   # NOTE: this file is a MIRROR of the manifest in the Flathub repository; the
   # same changes must be made there, with the release's tag and checksum.
@@ -74,7 +74,31 @@ modules:
       - -DCMAKE_BUILD_TYPE=Release
       - -DMUPDF_INCLUDE_DIR=/app/include
       - -DSPEEDYNOTE_GPU_CANVAS=ON  # an error if the SDK lacks what it needs; from 2.0
+      - -DSPEEDYNOTE_THOROUGH_VULKAN=ON
+      - -DGGML_VULKAN_SHADERC_SOURCE_DIR=/run/build/speedynote/shaderc
     sources:
       - type: archive
         url: https://github.com/alpha-liu-01/SpeedyNote/archive/refs/tags/v1.6.3.tar.gz
         sha256: a26e5a4e18acaa8e37a82489fec3e0ca9f852e6859297cb0306e825bdeb9c019
+      # Shaderc, with which "Read thoroughly" compiles what graphics chips calculate. The same as in
+      # thirdparty/llama/ggml/src/ggml-vulkan/cmake/shaderc/sources.json
+      - type: archive
+        url: https://codeload.github.com/google/shaderc/tar.gz/b64fd42c4a2a9d501c47aca5d3571f7673a5e9cc
+        sha256: b0f73c2f50df5f24e78fae6d04f1e95131c65ea3ea13fd8998a317a5d632a51f
+        archive-type: tar-gzip
+        dest: shaderc
+      - type: archive
+        url: https://codeload.github.com/KhronosGroup/glslang/tar.gz/e1b562a8bed273a02f30b59b66a5d499793cede5
+        sha256: 907174a24713c6202c146f164bf81783f1fbc79c8cb821a30f18f159eb980312
+        archive-type: tar-gzip
+        dest: shaderc/third_party/glslang
+      - type: archive
+        url: https://codeload.github.com/KhronosGroup/SPIRV-Tools/tar.gz/ef96ed763b43b59b33b31b362f09a02b729fa1c9
+        sha256: 82c62146083fd558735a3171cf97cfc47903ca7d368482e87f94bd44883c0f00
+        archive-type: tar-gzip
+        dest: shaderc/third_party/spirv-tools
+      - type: archive
+        url: https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/04fd3caa1e8267e4d95c806cad901181728e1006
+        sha256: 392f4801409aad9c4f1b77745f179952fd6264e4c8bd0fc1bc45dfa6807bf6d0
+        archive-type: tar-gzip
+        dest: shaderc/third_party/spirv-headers

@@ -248,6 +248,14 @@ inline const Declared<QString> language(QStringLiteral("languageOverride"), QStr
 // ----- Handwriting recognition -----
 inline const Declared<bool> readsByItself(QStringLiteral("handwriting/byItself"), true);  // in all notebooks
 inline const Setting<QStringList> alsoRead{QStringLiteral("handwriting/alsoRead")};  // further scripts, see ReaderFiles
+// Read thoroughly (Thorough)
+inline const Declared<QString> thoroughOn(QStringLiteral("handwriting/thoroughOn"), QStringLiteral("auto"));  // auto, processor
+inline const Declared<bool> thoroughByItself(QStringLiteral("handwriting/thoroughByItself"), false);  // where it is fast
+inline const Declared<bool> thoroughOnlyWifi(QStringLiteral("handwriting/onlyWifi"), true);
+inline const Setting<bool> thoroughComing{QStringLiteral("handwriting/thoroughComing"), false};  // it isn't all there yet, and wasn't paused
+inline const Setting<QStringList> thoroughChip{QStringLiteral("handwriting/thoroughChip")};  // what there was to choose from, and what was best
+inline const Setting<double> thoroughSeconds{QStringLiteral("handwriting/thoroughSeconds"), 0};  // for a line
+inline const Setting<QStringList> thoroughLater{QStringLiteral("handwriting/thoroughLater")};  // notebooks that were begun
 inline const Setting<bool> offeredScript{QStringLiteral("handwriting/offered"), false};
 inline const Declared<QString> ocrLanguage(QStringLiteral("ocrLanguage"));  // until beta1. What it was helps to offer a script
 

@@ -320,6 +320,18 @@ QByteArray InkText::toData() const
         if (line.math) {
             o[QStringLiteral("math")] = true;
         }
+        if (!line.thorough.isEmpty()) {
+            QJsonArray pieces;
+            for (const InkThorough& piece : line.thorough) {
+                QJsonObject own{{QStringLiteral("ink"), piece.ink}};
+                if (!piece.text.isEmpty()) {
+                    own[QStringLiteral("text")] = piece.text;
+                    own[QStringLiteral("sure")] = QString::fromLatin1(piece.sure);
+                }
+                pieces.append(own);
+            }
+            o[QStringLiteral("thorough")] = pieces;
+        }
         all.append(o);
     }
     QJsonObject json{{QStringLiteral("version"), 2}, {QStringLiteral("lines"), all}};
@@ -402,6 +414,15 @@ InkText InkText::fromJson(const QJsonObject& json)
             word.others = QStringList(others.cbegin(), others.cend());
             word.typed = w.value(QLatin1String("typed")).toBool();
             line.words.append(word);
+        }
+        const QJsonArray pieces = o.value(QLatin1String("thorough")).toArray();
+        for (const auto& entry : pieces) {
+            const QJsonObject own = entry.toObject();
+            InkThorough piece{own.value(QLatin1String("ink")).toString(), own.value(QLatin1String("text")).toString(),
+                              own.value(QLatin1String("sure")).toString().toLatin1()};
+            if (!piece.ink.isEmpty() && piece.sure.size() == piece.text.size()) {
+                line.thorough.append(piece);
+            }
         }
         text.lines.append(line);
     }

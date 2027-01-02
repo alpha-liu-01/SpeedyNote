@@ -112,6 +112,10 @@ public:
         bool isPlenty() const { return percent < 0 || plugged || (percent >= 30 && !saving); }
     };
     virtual Power power() const;
+    /// The network that is used now costs money for each megabyte, as far as the system knows
+    virtual bool isNetworkMetered() const { return false; }
+    /// Of all programs, in bytes. 0: nobody knows
+    virtual qint64 memory() const;
 
     // ===== Files =====
 

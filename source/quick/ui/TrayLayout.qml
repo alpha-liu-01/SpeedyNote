@@ -8,6 +8,7 @@ Item {
     required property Item room         // of the panes
     property var carrier
     readonly property bool sideLeft: Form.side === "left"
+    readonly property alias tools: tray
 
     Tray {
         id: tray

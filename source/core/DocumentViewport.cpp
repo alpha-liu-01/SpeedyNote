@@ -4560,6 +4560,43 @@ bool DocumentViewport::selectInkStrokes()
     return true;
 }
 
+DocumentViewport::InkChosen DocumentViewport::chosenInk() const
+{
+    InkChosen chosen;
+    if (!m_document) {
+        return chosen;
+    }
+    const bool isCanvas = m_document->isEdgeless();
+    const auto add = [&](const Document::TileCoord& tile, const QString& id) {
+        chosen.strokes.insert(id);
+        if (isCanvas && !chosen.tiles.contains(tile)) {
+            chosen.tiles.append(tile);
+        }
+    };
+    if (m_lassoTool->hasSelection()) {
+        const auto& selection = m_lassoTool->selection();
+        chosen.page = isCanvas ? -1 : selection.sourcePageIndex;
+        if (isCanvas) {
+            for (const StrokeTiles::StrokePiece& piece : selection.pieces) {
+                add(piece.tile, piece.stroke.id);
+            }
+        } else {
+            for (const VectorStroke& stroke : selection.selectedStrokes) {
+                chosen.strokes.insert(stroke.id);
+            }
+        }
+        return chosen;
+    }
+    const QVector<InkOnCanvas::Line> lines = m_highlighter->selectedLines();
+    chosen.page = isCanvas ? -1 : m_highlighter->textSelection().pageIndex;
+    for (const InkOnCanvas::Line& line : lines) {
+        for (const QString& id : line.line.strokes) {
+            add(line.tile, id);
+        }
+    }
+    return chosen;
+}
+
 QRectF DocumentViewport::boundsOf(const InkPlace& ink) const
 {
     const QPointF origin = ink.page >= 0 ? pagePosition(ink.page) : QPointF();

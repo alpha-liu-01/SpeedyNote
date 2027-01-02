@@ -14,9 +14,10 @@ Item {
     readonly property bool link: type === "link"                // a sign or highlight
     readonly property bool marked: link && App.selected.marked === true
     readonly property bool ink: kind === "text" && App.selected.ink === true      // words in handwriting
+    readonly property var thorough: Thorough.possible && !App.readOnly ? [{ icon: "formula", text: qsTr("Read thoroughly"), key: "ocr.thorough_selection" }] : []
     readonly property var others: {     // what isn't in the row
         const all = []
-        if (ink && !App.readOnly) return [{ icon: "highlighter", text: qsTr("Highlight"), key: "annotation.highlight" }, { icon: "note", text: qsTr("Note"), key: "annotation.note" }, { icon: "lasso", text: qsTr("Select the ink"), key: "ink.select" }]
+        if (ink && !App.readOnly) return [{ icon: "highlighter", text: qsTr("Highlight"), key: "annotation.highlight" }, { icon: "note", text: qsTr("Note"), key: "annotation.note" }, { icon: "lasso", text: qsTr("Select the ink"), key: "ink.select" }].concat(thorough)
         if (!changes) return all
         if (type === "textbox") all.push({ icon: "text-style", text: qsTr("Font and colours"), key: "letters" })
         if (type === "image") all.push({ icon: "image", text: qsTr("Keep the shape"), key: "object.keep_shape", on: App.selected.keepsShape === true })
@@ -36,6 +37,7 @@ Item {
             all.push({ text: qsTr("To the back"), key: "object.send_back" })
             all.push({ icon: "link", text: qsTr("Copy a link to this"), key: "place" })
         }
+        if (kind === "strokes" && thorough.length > 0) all.push(thorough[0])
         if (Layers.count > 1) {
             if (all.length > 0) all.push({ text: "" })
             const names = Layers.names

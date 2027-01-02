@@ -21,11 +21,15 @@
 // for more than kMaxTiles, it is cut into fixed squares. So there is a limit to the work,
 // however large the canvas is.
 //
+// What the large model has said about a piece of a line (ThoroughReader) is laid onto the
+// words that were read here. A thorough job says what it still has to be asked.
+//
 // It gives way to the pen: between two lines it stops as long as rest() says so.
 // ============================================================================
 
 #include "InkLineFinder.h"
 #include "InkPieces.h"
+#include "LinePicture.h"
 #include "OcrEngine.h"
 
 #include <QCache>
@@ -61,6 +65,14 @@ public:
         QVector<Tile> changed;                ///< Of a canvas. Some may not be there any more
         QStringList also;                     ///< Further scripts to look for (ReaderFiles)
         bool onlyOutdated = false;            ///< Nothing is done for what was read well before
+        bool thorough = false;                ///< Say what the large model is to look at
+        QSet<QString> only;                   ///< Then only lines with one of these strokes. Empty: all
+    };
+    /// A piece of a line that the large model hasn't seen
+    struct Wanted {
+        QString ink;                          ///< Its name, see InkThorough
+        std::vector<LinePicture::Stroke> strokes;  ///< Level
+        QString small;                        ///< What was read here
     };
     struct Read {
         QString page;
@@ -76,6 +88,7 @@ public:
         int lines = 0;                        ///< That had to be read
         QString failure;                      ///< If not empty, nothing is different
         QStringList broken;                   ///< Further scripts whose file is damaged
+        QVector<Wanted> wanted;               ///< Of a thorough job
     };
 
     explicit InkReader(QObject* parent = nullptr);
@@ -94,6 +107,9 @@ public:
     void start(const Job& job);
     /// What needs() asked for. Tiles that aren't there are left out.
     void give(int id, const std::map<Tile, Source>& tiles);
+
+    /// What the large model has said. Is used from now on, whatever is read
+    void learn(const QVector<InkThorough>& said);
 
     /// For tests: without signals and thread. @p find gives the tiles asked for
     Result readNow(Job job, const std::function<std::map<Tile, Source>(const QVector<Tile>&)>& find = {});
@@ -120,7 +136,10 @@ private:
     /// The lines of some strokes that belong together
     QVector<InkLine> readBlock(const QVector<InkPieces::Stroke>& all, const QVector<int>& block, Result& result);
     /// Text of ink that was straightened, with places from its beginning
-    QVector<InkWord> readSegment(const Line& line, const QVector<int>& strokes, Result& result);
+    QVector<InkWord> readSegment(const Line& line, const QVector<int>& strokes, const QByteArray& key, Result& result);
+    /// With what the large model says about it, if that is known
+    QVector<InkWord> readWell(const Line& line, const QVector<int>& strokes, Result& result);
+    void remember(const InkText& text);
     InkLineFinder& finderFor(const QVector<VectorStroke>& strokes);
     QString name() const;                 ///< Of what reads: a newer one reads everything again
 
@@ -135,6 +154,8 @@ private:
     };
     std::vector<Finder> m_finders;        ///< The last used first
     QCache<QByteArray, QVector<InkWord>> m_segments{4000};
+    QCache<QString, InkThorough> m_said{8000};
+    QVector<InkThorough> m_ofLine;        ///< What was used of it for the line that is being read
 
     mutable QMutex m_mutex;
     mutable QWaitCondition m_wake;

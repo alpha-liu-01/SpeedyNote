@@ -457,6 +457,10 @@ create_app_bundle() {
     
     # Copy executable
     cp build/speedynote "${APP_BUNDLE}/Contents/MacOS/"
+    # Reads handwriting thoroughly. A program of its own, it needs nothing but the system
+    if [[ -f build/thorough/speedynote-thorough ]]; then
+        cp build/thorough/speedynote-thorough "${APP_BUNDLE}/Contents/MacOS/"
+    fi
     
     # Create macOS icon (.icns)
     echo -e "${CYAN}  → Creating macOS icon...${NC}"
@@ -908,7 +912,10 @@ codesign_app() {
         echo -e "${CYAN}    Signed ${plugin_count} plugins${NC}"
     fi
     
-    # Step 4: Sign the main executable
+    # Step 4: Sign the main executable, and before it the program beside it
+    if [[ -f "${app_path}/Contents/MacOS/speedynote-thorough" ]]; then
+        codesign --force --sign - --timestamp=none "${app_path}/Contents/MacOS/speedynote-thorough"
+    fi
     echo -e "${CYAN}  → Signing main executable...${NC}"
     codesign --force --sign - --timestamp=none "${app_path}/Contents/MacOS/speedynote"
     

@@ -34,6 +34,7 @@
 #include "../../app/AppState.h"
 #include "../../app/Notebooks.h"
 #include "../../app/AlsoRead.h"
+#include "../../app/Thorough.h"
 #include "../../app/Ocr.h"
 #include "../../app/Search.h"
 #include "../../app/Settings.h"
@@ -156,6 +157,7 @@ void AppWindow::registerTypes()
     registerPart<LayersModel>("Layers");
     registerPart<Ocr>("Ocr");
     registerPart<AlsoRead>("AlsoRead");
+    registerPart<Thorough>("Thorough");
     registerPart<PdfsModel>("Pdfs");
     registerPart<HistoryModel>("History");
 }
@@ -187,6 +189,7 @@ AppWindow::AppWindow(QObject* parent)
         }
         return open;
     }, this))
+    , m_thorough(new Thorough(m_app, m_ocr, this))
     , m_notebookOptions(new NotebookOptions(m_app, this))
     , m_pdfs(new PdfsModel(this, m_app, m_talk, this))
     , m_history(new HistoryModel(this, m_app, m_talk, this))
@@ -228,6 +231,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->setProperty("Layers", QVariant::fromValue<QObject*>(m_layers));
     m_engine->setProperty("Ocr", QVariant::fromValue<QObject*>(m_ocr));
     m_engine->setProperty("AlsoRead", QVariant::fromValue<QObject*>(m_alsoRead));
+    m_engine->setProperty("Thorough", QVariant::fromValue<QObject*>(m_thorough));
     m_engine->setProperty("Pdfs", QVariant::fromValue<QObject*>(m_pdfs));
     m_engine->setProperty("History", QVariant::fromValue<QObject*>(m_history));
     m_options->setNotebook(m_notebookOptions);
@@ -390,6 +394,7 @@ AppWindow::AppWindow(QObject* parent)
 
 AppWindow::~AppWindow()
 {
+    m_thorough->quit();
     m_ocr->quit();
     m_shelf->finish();
     m_window->content()->removeEventFilter(this);  // closing sends it events once more

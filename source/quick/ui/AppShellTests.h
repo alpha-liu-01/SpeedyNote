@@ -261,7 +261,7 @@ private:
         talk.open(QStringLiteral("licences"));
         Q::pump(400);
         QQuickItem* second = top(stage);
-        check(second && qAbs(place(second).center().x() - 600) < 1 && place(second).bottom() < 760, "in the middle of a large window");
+        check(second && qAbs(place(second).center().x() - 600) < 1 && qAbs(place(second).center().y() - 400) < 20 && place(second).bottom() < 790, "in the middle of a large window");
         check(sheet(stage) == QLatin1String("licences"), "one over the other");
         stage.app.back();
         Q::pump(400);

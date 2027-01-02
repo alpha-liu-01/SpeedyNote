@@ -313,6 +313,21 @@ inline bool runAccentTests()
     ok &= check(count(QStringLiteral("kuche"), true) == 1 && count(QStringLiteral("k\u00fcche"), false) == 1, "written: u finds \u00fc");
     ok &= check(count(QStringLiteral("t\u00fcr"), true) == 1, "written: \u00fc finds the u whose dots weren't read");
     ok &= check(count(QStringLiteral("kuch"), true) == 0, "but not as a part, if it is to be a whole word");
+
+    // Formulas, which the words have as LaTeX
+    InkWord solve, formula;
+    solve.text = QStringLiteral("Solve");
+    solve.to = 60;
+    formula.text = QStringLiteral("$x^2-\\frac{5}{y}=\\pi$");
+    formula.from = 80;
+    formula.to = 200;
+    line.words = {solve, formula};
+    doc->page(0)->inkText.lines = {line};
+    engine.setDocument(nullptr);
+    engine.setDocument(doc.get());
+    ok &= check(count(QStringLiteral("x2"), false) == 1 && count(QStringLiteral("x^2 - \\frac{5}"), false) == 1 && count(QString(QChar(0x3C0)), false) == 1, "a formula: as one sees it, and as LaTeX");
+    ok &= check(count(QStringLiteral("frac"), false) == 0 && count(QStringLiteral("a"), false) == count(QStringLiteral("a"), true) + 2, "but not by the names in it");
+    ok &= check(count(QStringLiteral("solve x2"), false) == 1, "with the word before it");
     engine.cancelAndWait();
     engine.setDocument(nullptr);
     return ok;

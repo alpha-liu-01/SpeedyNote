@@ -7,6 +7,7 @@
 #include "../core/Page.h"
 #include "../ocr/CjkText.h"
 #include "../ocr/InkOnCanvas.h"
+#include "../ocr/ThoroughText.h"
 #include "../objects/TextBoxObject.h"
 #include "../objects/LinkObject.h"
 #include "../text/PlainLetters.h"
@@ -338,23 +339,66 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchInk(
     if (lines.isEmpty() || text.isEmpty()) {
         return matches;
     }
+    // Formulas as one sees them, not as LaTeX. What is found in one is all of it
+    struct Formula {
+        int line, from, to;   ///< In all
+        int first, last;      ///< In the text of the line
+        QString says;
+    };
     QString all;
     QVector<int> starts, ends;  // of each line
-    for (const InkLine& line : lines) {
-        const QString says = line.text();
+    QVector<int> places;        // of each character in the text of its line
+    QVector<Formula> formulas;
+    for (int i = 0; i < lines.size(); ++i) {
+        const QString says = lines.at(i).text();
         if (!all.isEmpty() && InkText::isApart(all, says)) {
             all += QLatin1Char(' ');
+            places.append(0);
         }
         starts.append(int(all.size()));
-        all += says;
+        qsizetype done = 0;
+        const auto take = [&](qsizetype to) {
+            for (; done < to; ++done) {
+                all += says.at(done);
+                places.append(int(done));
+            }
+        };
+        for (const InkWord& word : lines.at(i).words) {
+            const QString bare = word.text.trimmed();
+            const qsizetype at = ThoroughText::isFormula(bare) ? says.indexOf(bare, done) : -1;
+            if (at < 0) {
+                continue;
+            }
+            take(at);
+            const QString seen = ThoroughText::seen(bare);
+            formulas.append({i, int(all.size()), int(all.size() + seen.size()), int(at), int(at + bare.size()) - 1, ThoroughText::plain(bare)});
+            all += seen;
+            places.resize(all.size(), int(at));
+            done = at + bare.size();
+        }
+        take(says.size());
         ends.append(int(all.size()));
     }
+    // From which to which character of its line a part of a line goes
+    const auto within = [&](int from, int last) {
+        std::pair<int, int> in(places.at(from), places.at(last));
+        for (const Formula& formula : std::as_const(formulas)) {
+            if (from >= formula.from && from < formula.to) {
+                in.first = formula.first;
+            }
+            if (last >= formula.from && last < formula.to) {
+                in.second = formula.last;
+            }
+        }
+        return in;
+    };
 
     const auto isLetter = [&](qsizetype at) {
         return at >= 0 && at < all.size() && (all.at(at).isLetterOrNumber() || all.at(at) == QLatin1Char('_'));
     };
     const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
     const QString plainAll = plainLetters(all), plainText = plainLetters(text);
+    QSet<int> found;  // the formulas
     int line = 0;
     for (qsizetype at = plainAll.indexOf(plainText, 0, cs); at >= 0; at = plainAll.indexOf(plainText, at + 1, cs)) {
         const qsizetype end = at + text.size();
@@ -366,11 +410,11 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchInk(
         }
         PdfSearchMatch match;
         for (int i = line; i < lines.size() && starts.at(i) < end; ++i) {
-            const int first = int(qMax<qsizetype>(0, at - starts.at(i)));
-            const int last = int(qMin<qsizetype>(end, ends.at(i)) - starts.at(i)) - 1;
-            if (last < first) {
+            const int begins = int(qMax<qsizetype>(starts.at(i), at)), finishes = int(qMin<qsizetype>(end, ends.at(i))) - 1;
+            if (finishes < begins) {
                 continue;  // only the space between two lines
             }
+            const auto [first, last] = within(begins, finishes);
             const auto from = lines.at(i).reach(first);
             const auto to = lines.at(i).reach(last);
             if (to.second > from.first) {
@@ -388,6 +432,37 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchInk(
         match.tileY = tileY;
         if (matches.isEmpty()) {
             match.around = textAround(all, int(at), int(text.size()));
+        }
+        matches.append(match);
+        for (const Formula& formula : std::as_const(formulas)) {
+            if (at < formula.to && end > formula.from) {
+                found.insert(formula.from);
+            }
+        }
+    }
+
+    // Who types x^2 - 5x or \frac12 means the same
+    const QString wanted = wholeWord ? QString() : ThoroughText::plain(text);
+    for (const Formula& formula : std::as_const(formulas)) {
+        const qsizetype at = wanted.isEmpty() || found.contains(formula.from) ? -1 : formula.says.indexOf(wanted);
+        if (at < 0) {
+            continue;
+        }
+        const auto from = lines.at(formula.line).reach(formula.first);
+        const auto to = lines.at(formula.line).reach(formula.last);
+        if (to.second <= from.first) {
+            continue;
+        }
+        PdfSearchMatch match;
+        match.bands.append(lines.at(formula.line).band(from.first, to.second));
+        match.boundingRect = match.bands.last().boundingRect();
+        match.source = source;
+        match.pageIndex = pageIndex;
+        match.matchIndex = matchIndexOffset + int(matches.size());
+        match.tileX = tileX;
+        match.tileY = tileY;
+        if (matches.isEmpty()) {
+            match.around = textAround(all, formula.from, formula.to - formula.from);
         }
         matches.append(match);
     }

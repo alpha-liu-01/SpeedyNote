@@ -150,6 +150,20 @@ Item {
         anchors.fill: parent; enabled: page.used
         sourceComponent: TextBar { card: annotation.item ? annotation.item.box : Qt.rect(0, 0, 0, 0); leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; topLimit: page.tabbed ? page.bar + App.covered : 66 + Form.insetTop }
     }
+    Loader {
+        id: thorough
+        readonly property bool besideLayers: layers.active && Form.side === "left"
+        active: Thorough.reading || Thorough.state === "coming" || Thorough.state === "paused"
+        enabled: page.used
+        // At the corner, but not on the tools: below them, or beside them if they are at that edge
+        readonly property Item tools: page.tabbed && layout.item && layout.item.tools ? layout.item.tools : null
+        readonly property real corner: page.width - page.rightLimit - Form.insetRight - width - 14
+        readonly property real high: besideLayers ? layers.y + layers.height + 10 : annotation.topLimit + 2
+        readonly property bool meets: tools !== null && tools.visible && tools.x + tools.width > corner - 10 && tools.y < high + height + 10 && tools.y + tools.height > high - 10
+        readonly property bool beside: meets && tools.height > tools.width
+        x: beside ? tools.x - width - 10 : corner; y: meets && !beside ? tools.y + tools.height + 10 : high
+        sourceComponent: ThoroughRing {}
+    }
     Surface {                           // what the user should know
         id: notice
         objectName: "notice"

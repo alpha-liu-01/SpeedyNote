@@ -22,12 +22,25 @@ done; wait
 python train.py pages inklines.bin 2400     # seconds
 ```
 
+Since January 2027 `maker.py` also makes long and uneven fraction bars and roots whose top is a stroke of its own. For that, the
+network was trained on from where it was, with new made-up pages (`maker.py data pages/p$i.npz 50$i 110`, then `60$i`), and the mean of
+both was taken:
+
+```sh
+python train.py pages a.bin 900 inklines.pt
+python train.py pages b.bin 2000 a.pt
+python mean.py inklines.bin a.pt b.pt
+```
+
+On made-up pages that none of them had seen, 94.5 % of the lines with formulas were found whole (93.5 % before), and 94.7 % of the others (94.5 %).
+
 | | |
 |---|---|
 | `maker.py` | Pages made up of many hands: paragraphs, lists, columns, notes at the edge, formulas, tables, diagrams, drawings, underlines; corrections made later, pasted parts, no order at all |
 | `notes.py` | Pages from photographs of real notes, where somebody marked each word and its line |
 | `train.py` | The network and its training. At the end it checks that the app's code calculates the same |
 | `inklines.py` | The app's code for Python. `test` says how many lines are found exactly |
+| `mean.py` | The mean of several networks from the same training |
 | `show.py`, `mistakes.py` | Pictures of pages, and of those with the most mistakes |
 | `speed.cpp` | Time for a page, and for one more stroke, and the fingerprint |
 

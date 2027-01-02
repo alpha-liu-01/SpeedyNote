@@ -52,6 +52,8 @@ public:
     bool hasOwnTicks() const;
     void setOwnTicks(bool own);
 
+    static QString textOf(Download::Trouble trouble);
+
     /// A script that somebody with these languages may want, and hasn't been asked about yet. Or empty
     static QString toOffer(const QStringList& languages);
 
@@ -72,7 +74,6 @@ private:
     QStringList ticks(bool ofNotebook) const;
     bool isUsed(const QString& id) const;
     void dropIfUnused(const QString& id);
-    static QString textOf(Download::Trouble trouble);
 
     AppState* m_app;
     std::function<QList<Document*>()> m_open;

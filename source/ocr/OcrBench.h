@@ -13,6 +13,10 @@
 //   ms        for one line that was given
 //   network   lines found exactly and wrong characters, if InkLines finds the lines.
 //             Lines over the borders of a canvas' tiles stay whole there
+// With OCR_THOROUGH="program;text model;picture model[;device[;threads]]" also, all as the app does it:
+//   quick     wrong characters after the quick reading
+//   thorough  after the large model; better and worse: lines with fewer and more wrong characters
+//             than before; the time for one line
 // Spaces, upper and lower case don't count: made-up pages can't tell o from O.
 //
 // The pages are made by docs/private/ocr_plan/pages.py, six small ones are in
@@ -26,16 +30,19 @@
 
 #include "InkLineFinder.h"
 #include "OcrEngine.h"
+#include "ThoroughReader.h"
 #include "../strokes/VectorStroke.h"
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMap>
+#include <QRegularExpression>
 #include <QSet>
 #include <QString>
 #include <QVector>
@@ -138,6 +145,35 @@ inline QString plain(QString text, bool math)
     return out;
 }
 
+/// The same for what the large model writes: it has more commands, and other quotes
+inline QString plainer(QString text, bool math)
+{
+    math = math || text.contains(QLatin1Char('$')) || text.contains(QLatin1Char('\\'));
+    if (math) {
+        static const QVector<QPair<QString, QString>> names = {
+            {"\\times", QStringLiteral("×")}, {"\\rightarrow", QStringLiteral("→")}, {"\\le ", QStringLiteral("≤")}, {"\\ne ", QStringLiteral("≠")},
+            {"\\Rightarrow", QStringLiteral("⇒")}, {"\\lim", "lim"}, {"\\sin", "sin"}, {"\\cos", "cos"}, {"\\ln", "ln"}, {"\\log", "log"}};
+        static const QRegularExpression form(QStringLiteral(R"x(\\(left|right|quad|qquad|displaystyle|begin\{[a-z*]+\}|end\{[a-z*]+\}|text|mathrm|[,;:! ]))x"));
+        text.remove(form);
+        for (const auto& name : names) {
+            text.replace(name.first, name.second);
+        }
+    }
+    text = plain(text, math);
+    for (QChar& c : text) {
+        if (QStringLiteral("„“”‘’").contains(c)) {
+            c = c == QChar(0x2018) || c == QChar(0x2019) ? QLatin1Char('\'') : QLatin1Char('"');
+        } else if (QStringLiteral("–—−").contains(c)) {
+            c = QLatin1Char('-');
+        } else if (c == QChar(0x3002)) {
+            c = QLatin1Char('.');
+        } else if (c == QChar(0x3001)) {
+            c = QLatin1Char(',');
+        }
+    }
+    return text;
+}
+
 inline int distance(const QString& a, const QString& b)
 {
     QVector<int> row(b.size() + 1);
@@ -200,20 +236,27 @@ inline double peakMegabytes()
 struct Sum {
     int lines = 0, exact = 0, letters = 0, wrongGiven = 0, wrongFound = 0, netExact = 0, wrongNet = 0;
     double ms = 0, msPage = 0, msNet = 0;
+    int plainLetters = 0, wrongQuick = 0, wrongThorough = 0, better = 0, worse = 0, asked = 0;
+    double seconds = 0;
     void add(const Sum& o)
     {
         lines += o.lines; exact += o.exact; letters += o.letters;
         wrongGiven += o.wrongGiven; wrongFound += o.wrongFound;
         netExact += o.netExact; wrongNet += o.wrongNet;
         ms += o.ms; msPage += o.msPage; msNet += o.msNet;
+        plainLetters += o.plainLetters; wrongQuick += o.wrongQuick; wrongThorough += o.wrongThorough;
+        better += o.better; worse += o.worse; asked += o.asked; seconds += o.seconds;
     }
     QString row(const QString& name) const
     {
         const double l = qMax(1, letters), n = qMax(1, lines);
+        const double p = qMax(1, plainLetters);
+        const QString thorough = plainLetters == 0 ? QString() : QStringLiteral("  %1 % %2 % %3 %4 %5 s")
+            .arg(100.0 * wrongQuick / p, 6, 'f', 1).arg(100.0 * wrongThorough / p, 6, 'f', 1).arg(better, 5).arg(worse, 5).arg(seconds / qMax(1, asked), 6, 'f', 2);
         return QStringLiteral("%1 %2 %3 % %4 % %5 % %6 %7 % %8 %")
             .arg(name, -22).arg(lines, 5).arg(100.0 * exact / n, 7, 'f', 0).arg(100.0 * wrongGiven / l, 9, 'f', 1)
             .arg(100.0 * wrongFound / l, 9, 'f', 1).arg(ms / n, 8, 'f', 0)
-            .arg(100.0 * netExact / n, 9, 'f', 1).arg(100.0 * wrongNet / l, 9, 'f', 1);
+            .arg(100.0 * netExact / n, 9, 'f', 1).arg(100.0 * wrongNet / l, 9, 'f', 1) + thorough;
     }
 };
 
@@ -245,7 +288,104 @@ inline bool onlyGiven()
     return qEnvironmentVariableIsSet("OCR_ONLY_GIVEN");
 }
 
-inline Sum readPage(OcrEngine& engine, const Page& page, QJsonArray& details)
+/// The large model, if it is there
+struct Thorough {
+    InkReader reader;
+    ThoroughReader large;
+    QString failure;
+    QJsonArray pieces;   ///< Each piece that was asked for, with both answers: for finding better limits
+
+    /// Empty: none
+    static std::unique_ptr<Thorough> fromEnvironment()
+    {
+        const QStringList words = qEnvironmentVariable("OCR_THOROUGH").split(QLatin1Char(';'));
+        if (words.size() < 3) {
+            return nullptr;
+        }
+        auto it = std::make_unique<Thorough>();
+        it->reader.initEngine();
+        it->large.setUp({words[0], words[1], words[2], words.value(3), words.value(4).toInt()});
+        return it;
+    }
+    static QVector<OcrEngine::Result> linesOf(const InkText& text)
+    {
+        QVector<OcrEngine::Result> all;
+        for (const InkLine& line : text.lines) {
+            OcrEngine::Result result;
+            result.text = line.text();
+            result.sourceStrokeIds = line.strokes;
+            all.append(result);
+        }
+        return all;
+    }
+    /// What the page says at first, and then
+    std::pair<QVector<OcrEngine::Result>, QVector<OcrEngine::Result>> read(const Page& page, Sum& sum)
+    {
+        InkPieces::Container container;
+        container.layers = {page.strokes};
+        container.ink = page.name;
+        const auto once = [&](bool thorough) {
+            InkReader::Job job;
+            job.page = page.name;
+            job.thorough = thorough;
+            job.containers[{0, 0}] = [&container] { return container; };
+            const InkReader::Result result = reader.readNow(job);
+            if (!result.read.isEmpty()) {
+                container.text = result.read.first().text;
+            }
+            return result.wanted;
+        };
+        const QVector<InkReader::Wanted> wanted = once(true);
+        const QVector<OcrEngine::Result> quick = linesOf(container.text);
+        QHash<QString, QJsonArray> sureOf;
+        for (const InkLine& line : std::as_const(container.text.lines)) {
+            for (const QString& id : line.strokes) {
+                for (const InkWord& word : line.words) {
+                    sureOf[id].append(QJsonArray{word.text, word.sure});
+                }
+            }
+        }
+        if (!wanted.isEmpty()) {
+            QEventLoop loop;
+            const auto said = QObject::connect(&large, &ThoroughReader::learned, &loop, [&](const QVector<InkThorough>& lines, double seconds) {
+                reader.learn(lines);
+                sum.asked += int(lines.size());
+                sum.seconds += seconds;
+            });
+            QObject::connect(&large, &ThoroughReader::finished, &loop, &QEventLoop::quit);
+            QObject::connect(&large, &ThoroughReader::failed, &loop, [&](ThoroughReader::Trouble, const QString& why) {
+                failure = why;
+                loop.quit();
+            });
+            QTimer::singleShot(0, &loop, [&] { large.read(wanted); });
+            loop.exec();
+            QObject::disconnect(said);
+            once(true);
+            QHash<QString, QString> small;
+            for (const InkReader::Wanted& line : wanted) {
+                small.insert(line.ink, line.small);
+            }
+            for (const InkLine& line : std::as_const(container.text.lines)) {
+                QMap<int, int> votes;
+                for (const QString& id : line.strokes) {
+                    ++votes[page.lineOf.value(id, -1)];
+                }
+                int truth = -1;
+                for (auto it = votes.cbegin(); it != votes.cend(); ++it) {
+                    truth = it.key() >= 0 && (truth < 0 || it.value() > votes[truth]) ? it.key() : truth;
+                }
+                for (const InkThorough& piece : line.thorough) {
+                    pieces.append(QJsonObject{{"page", page.name}, {"truth", truth >= 0 ? page.lines[truth].text : QString()}, {"small", small.value(piece.ink)},
+                        {"large", piece.text}, {"sure", QString::fromLatin1(piece.sure)}, {"words", line.strokes.isEmpty() ? QJsonArray() : sureOf.value(line.strokes.first())},
+                        {"of", int(line.thorough.size())}});
+                }
+            }
+        }
+        return {quick, linesOf(container.text)};
+    }
+};
+
+inline Sum readPage(OcrEngine& engine, const Page& page, QJsonArray& details, Thorough* thorough = nullptr)
 {
     Sum sum;
     QHash<QString, const VectorStroke*> byId;
@@ -384,14 +524,36 @@ inline Sum readPage(OcrEngine& engine, const Page& page, QJsonArray& details)
     QVector<bool> foundExact, netExact;
     compare(found, sum.exact, sum.wrongFound, foundTexts, foundExact);
     compare(byNetwork, sum.netExact, sum.wrongNet, netTexts, netExact);
+    QVector<QString> quickTexts, thoroughTexts;
+    if (thorough) {
+        const auto read = thorough->read(page, sum);
+        int count = 0, wrong = 0;
+        QVector<bool> exacts;
+        compare(read.first, count, wrong, quickTexts, exacts);
+        compare(read.second, count, wrong, thoroughTexts, exacts);
+    }
     for (int i = 0; i < page.lines.size(); ++i) {
         const Line& line = page.lines[i];
         const QString want = plain(line.text, line.math);
         sum.lines += 1;
         sum.letters += int(want.size());
         sum.wrongGiven += qMin(int(want.size()), distance(plain(given[i], line.math), want));
-        details.append(QJsonObject{{"page", page.name}, {"want", line.text}, {"given", given[i]}, {"found", foundTexts[i]}, {"exact", bool(foundExact[i])},
-                                   {"network", netTexts[i]}, {"networkExact", bool(netExact[i])}});
+        QJsonObject detail{{"page", page.name}, {"want", line.text}, {"given", given[i]}, {"found", foundTexts[i]}, {"exact", bool(foundExact[i])},
+                           {"network", netTexts[i]}, {"networkExact", bool(netExact[i])}};
+        if (thorough) {
+            const QString truth = plainer(line.text, line.math);
+            const int quick = qMin(int(truth.size()), distance(plainer(quickTexts[i], line.math), truth));
+            const int large = qMin(int(truth.size()), distance(plainer(thoroughTexts[i], line.math), truth));
+            sum.plainLetters += int(truth.size());
+            sum.wrongQuick += quick;
+            sum.wrongThorough += large;
+            sum.better += large < quick;
+            sum.worse += large > quick;
+            detail["quick"] = quickTexts[i];
+            detail["thorough"] = thoroughTexts[i];
+            detail["wrong"] = QJsonArray{quick, large, int(truth.size())};
+        }
+        details.append(detail);
     }
     return sum;
 }
@@ -423,6 +585,7 @@ inline int run(const QString& folder, const QString& resultFile)
     // Changing the language loads something, so one after the other
     std::stable_sort(pages.begin(), pages.end(), [](const Page& a, const Page& b) { return a.lang < b.lang; });
 
+    const std::unique_ptr<Thorough> thorough = Thorough::fromEnvironment();
     const double before = peakMegabytes();
     QMap<QString, Sum> byKind;
     QMap<QString, QString> used;
@@ -440,7 +603,7 @@ inline int run(const QString& folder, const QString& resultFile)
             if (used.size() == 1)
                 text += QStringLiteral("the first page with loading: %1 ms, %2 lines\n").arg(timer.elapsed()).arg(page.lines.size());
         }
-        const Sum sum = readPage(*engine, page, details);
+        const Sum sum = readPage(*engine, page, details, thorough.get());
         const QString failure = engine->takeFailure();
         if (!failure.isEmpty())
             text += QStringLiteral("%1: %2\n").arg(page.name, failure);
@@ -449,10 +612,13 @@ inline int run(const QString& folder, const QString& resultFile)
         if (page.layout != QLatin1String("math"))
             all.add(sum);
     }
+    if (thorough && !thorough->failure.isEmpty())
+        text += QStringLiteral("the large model failed: %1\n").arg(thorough->failure);
     for (auto it = used.cbegin(); it != used.cend(); ++it)
         text += QStringLiteral("%1: %2\n").arg(it.key(), it.value().isEmpty() ? QStringLiteral("not known, left to the engine") : it.value());
     text += QStringLiteral("\n%1 %2 %3 %4 %5 %6").arg(QStringLiteral("pages"), -22).arg(QStringLiteral("lines"), 5).arg(QStringLiteral("exact"), 9)
-                .arg(QStringLiteral("given"), 11).arg(QStringLiteral("found"), 11).arg(QStringLiteral("ms"), 8) + QStringLiteral("     network: exact, wrong\n");
+                .arg(QStringLiteral("given"), 11).arg(QStringLiteral("found"), 11).arg(QStringLiteral("ms"), 8) + QStringLiteral("     network: exact, wrong")
+        + (thorough ? QStringLiteral("     quick, thorough, better, worse, a line\n") : QStringLiteral("\n"));
     for (auto it = byKind.cbegin(); it != byKind.cend(); ++it)
         text += it.value().row(it.key()) + QLatin1Char('\n');
     text += all.row(QStringLiteral("all but formulas")) + QLatin1Char('\n');
@@ -471,7 +637,7 @@ inline int run(const QString& folder, const QString& resultFile)
             printf("Can't write %s\n", qPrintable(resultFile));
             return 1;
         }
-        file.write(QJsonDocument(QJsonObject{{"engine", engine->engineId()}, {"text", text}, {"kinds", kinds}, {"lines", details}}).toJson());
+        file.write(QJsonDocument(QJsonObject{{"engine", engine->engineId()}, {"text", text}, {"kinds", kinds}, {"lines", details}, {"pieces", thorough ? thorough->pieces : QJsonArray()}}).toJson());
     }
     return 0;
 }

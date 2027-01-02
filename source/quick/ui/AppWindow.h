@@ -52,6 +52,7 @@ class PdfsModel;
 class LayersModel;
 class LibraryModel;
 class AlsoRead;
+class Thorough;
 class Ocr;
 class Pane;
 class PagesModel;
@@ -513,6 +514,7 @@ private:
     LayersModel* m_layers;
     Ocr* m_ocr;
     AlsoRead* m_alsoRead;
+    Thorough* m_thorough;
     NotebookOptions* m_notebookOptions;
     PdfsModel* m_pdfs;
     HistoryModel* m_history;

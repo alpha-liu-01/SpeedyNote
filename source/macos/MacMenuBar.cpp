@@ -117,7 +117,7 @@ void MacMenuBar::create()
          {"layer.new", "layer.toggle_visibility", "layer.select_all", "layer.select_top",
           "layer.select_bottom", "layer.merge"});
     fill(tools->addMenu(tr("Handwriting")),
-         {"ocr.show_sheet", "-", "ocr.scan_page", "ocr.scan_all", "ocr.auto_ocr", "-", "ink.correct"});
+         {"ocr.show_sheet", "-", "ocr.scan_page", "ocr.scan_all", "ocr.auto_ocr", "-", "ocr.thorough_page", "ocr.thorough_all", "-", "ink.correct"});
 
     // The system adds what windows can do, and the windows.
     fill(bar->addMenu(tr("&Window")), {"-", "navigation.next_tab", "navigation.prev_tab"});

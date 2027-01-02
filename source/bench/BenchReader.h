@@ -6,6 +6,8 @@
 // SPEEDYNOTE_BENCH_READ=150 (ms of work for each line): everything that is written during the
 // benchmark is read at once. So it shows what that costs the pen, on every device the same.
 // SPEEDYNOTE_BENCH_READ=real: the same with the engine of the app
+// SPEEDYNOTE_BENCH_LARGE="program;text model;picture model[;device[;threads]]": the large model
+// reads lines without an end, and is held while the pen is in use, as the app does it
 // ============================================================================
 
 #include "../ocr/OcrEngine.h"

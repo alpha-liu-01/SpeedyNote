@@ -17,10 +17,11 @@
 #include <QDBusUnixFileDescriptor>
 
 #include <fcntl.h>
-#include <unistd.h>
 #endif
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#else
+#include <unistd.h>
 #endif
 
 #include <QApplication>
@@ -139,6 +140,18 @@ void PlatformServices::keepAwake(bool) {}
 void PlatformServices::tick() {}
 
 PlatformServices::Power PlatformServices::power() const { return {}; }
+
+qint64 PlatformServices::memory() const
+{
+#ifdef Q_OS_WIN
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    return GlobalMemoryStatusEx(&status) ? qint64(status.ullTotalPhys) : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
+    return pages > 0 && size > 0 ? qint64(pages) * size : 0;
+#endif
+}
 
 // ===== Files =====
 

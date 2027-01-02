@@ -434,7 +434,7 @@ inline bool testReader()
 }
 
 /// Changes only if the network is trained again. tools/inklines/README.md says how to get it
-constexpr quint64 Fingerprint = 0x975981e52776b554ull;
+constexpr quint64 Fingerprint = 0xa1421743cc8ab147ull;
 
 inline bool testSameBits()
 {

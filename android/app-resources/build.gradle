@@ -78,7 +78,9 @@ android {
 
     packagingOptions {
         jniLibs {
-            useLegacyPackaging = legacyPackaging.toBoolean()
+            // As files on the device, not only within the package: one of them is a program of its
+            // own, which reads handwriting thoroughly (libspeedynote-thorough.so)
+            useLegacyPackaging = true
             excludes += '**/libplugins_qmltooling_*'  // only for debugging QML from a computer
         }
     }

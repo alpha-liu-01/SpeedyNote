@@ -360,6 +360,11 @@ aren't merged, and nothing unknown in them is kept. What a person typed isn't in
   begin and end. `cuts`, `sure` (0 to 1) and `others` (what else it could be) may be missing. `"math": true`: it looks like a formula.
 - `strokes` are those in this file. In an edgeless notebook, a line belongs to the tile it begins in and may go on in others;
   `beside` has the strokes there. `with` lists the tiles that have to be looked at again if something in this one changes.
+- **Formulas** are words in LaTeX, `"$x^2$"`, or `"$$\\frac{1}{2}$$"` if the line is nothing else. Everything between the signs is
+  one word. A dollar that somebody wrote is a word as well, but has no second one.
+- `thorough` is what "Read thoroughly" said about the line: `[{"ink": "5e1f…", "text": "…", "sure": "9987…"}]`. `words` already has it, in
+  its places. `ink` is made from the strokes, `sure` has a digit for each character of `text`. If the page is read again and the
+  strokes of the line are the same, it is used again, so that nothing has to be asked twice.
 - `"wide": true`: the writing goes on over so many tiles that it was read in parts.
 - A line of which a stroke is gone is out of date.
 - `engine` begins with a number that grows with what SpeedyNote can read, then has a name and the further scripts that were

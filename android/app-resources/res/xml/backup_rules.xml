@@ -3,4 +3,5 @@
      take each other's changes to a notebook for their own. -->
 <full-backup-content>
     <exclude domain="file" path="devicestore/device.json"/>
+    <exclude domain="file" path="models/"/>
 </full-backup-content>

@@ -11,6 +11,7 @@
 // (Says) and only shows here.
 // ============================================================================
 
+#include <QByteArray>
 #include <QJsonObject>
 #include <QMetaType>
 #include <QPointF>
@@ -39,6 +40,16 @@ struct InkWord {
     }
 };
 
+/// What the large model said about a piece of a line (ThoroughReader). It takes long, so it is kept,
+/// and holds as long as the ink is the same
+struct InkThorough {
+    QString ink;              ///< Which strokes, see InkReader
+    QString text;             ///< With formulas as $…$. Empty: it had nothing better to say
+    QByteArray sure;          ///< Of each character, '0' to '9'
+
+    bool operator==(const InkThorough& o) const { return ink == o.ink && text == o.text && sure == o.sure; }
+};
+
 struct InkLine {
     QPointF at;                     ///< Its beginning, in the middle of its height
     double slope = 0;               ///< Down for each step to the right
@@ -47,6 +58,7 @@ struct InkLine {
     QVector<InkWord> words;         ///< Along the line
     QVector<QString> strokes;       ///< Ids, of those in the same page or tile
     QVector<QString> beside;        ///< Of those in other tiles
+    QVector<InkThorough> thorough;  ///< Of its pieces. The words have it already
 
     /// What it says, with spaces between words where there are any
     QString text() const;
@@ -64,7 +76,7 @@ struct InkLine {
 
     bool operator==(const InkLine& o) const
     {
-        return at == o.at && slope == o.slope && top == o.top && bottom == o.bottom && math == o.math && words == o.words && strokes == o.strokes && beside == o.beside;
+        return at == o.at && slope == o.slope && top == o.top && bottom == o.bottom && math == o.math && words == o.words && strokes == o.strokes && beside == o.beside && thorough == o.thorough;
     }
 };
 

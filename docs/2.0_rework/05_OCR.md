@@ -142,6 +142,19 @@ there, which is no base to build on. So:
 - **Handwritten math is part of 2.0.0.** It needs a large model, which is an optional download and also reads hard handwriting better. It runs on the processor, through Vulkan, and for those who build SpeedyNote themselves through CUDA and ROCm. Better graphics drivers (Turnip) and the NPU of phones are tried.
 - **No more boxes with recognized text on the page.** The ink itself knows its text: it can be searched, selected, copied and corrected, and on request be tidied up or turned into text.
 
+**How "Read thoroughly" works** (January 2027):
+
+- It is PaddleOCR-VL-1.8 with llama.cpp, in a **program of its own** (`source/thorough`), which the app starts when it is needed. If the
+  system stops it, the app goes on. While the pen is down it is held. The 900 MB are fetched once, after asking
+  (`tools/thorough/README.md`).
+- The small engine has always read first. The large one gets pictures of up to six lines of it. Its answer is laid onto **our** lines and
+  strokes, so searching, selecting and correcting work as before. A line that looks doubtful is asked again by itself.
+- **A large model makes things up when it can't read something.** So both answers are compared, word by word: where the small engine was
+  sure and the large one wasn't, the small one's word stays. So does the whole line if the large one left it out, repeated itself, or took
+  scribbles for a formula. The limits come from 2,282 lines by other people (`source/ocr/ThoroughText`).
+- What a person typed or corrected is never changed.
+- A chip is tried once with a small picture, and the fastest one that reads it right is used: Vulkan, Metal or the processor.
+
 **O1, small.** 20 to 30 pages by several people, in Chinese, English and both mixed: neat and fast, small and large, slanted, on
 blank, lined and squared paper. Each with its right text and where its lines are. Only from people who agree; what may not be
 published stays out of the repository. The maintainer asks in the group and says when there are pages; until then O6 is built and tested with

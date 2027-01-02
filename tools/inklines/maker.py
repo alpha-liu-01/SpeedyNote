@@ -309,16 +309,24 @@ class Formula:
                 return self.pack(g)
             return a
         if q < .62:                                 # a fraction
-            a, b = self.sum(deep - 1, 2), self.sum(deep - 1, 2)
+            a, b = self.sum(deep - 1, r.choice((2, 2, 3, 4))), self.sum(deep - 1, r.choice((1, 2, 2, 3)))
             k = r.uniform(.65, 1)
-            w = max(a[1], b[1]) * k + .15
-            gap = r.uniform(.08, .2)
-            bar = np.array([[0, 0], [w, r.gauss(0, .04)]])
-            return self.pack(self.put(a, (w - a[1] * k) / 2, -gap - a[3] * k, k) + [dense(bar)] + self.put(b, (w - b[1] * k) / 2, gap + b[2] * k, k))
+            w = max(a[1], b[1]) * k + r.choice((.15, .15, r.uniform(.1, .9), r.uniform(.5, 2)))
+            gap, low = r.uniform(.08, .2) if r.random() < .6 else r.uniform(.15, .45), r.uniform(.08, .3)
+            x, y = r.gauss(0, .06) * w, r.gauss(0, .03) * min(w, 6)     # nobody hits the middle, and long bars aren't level
+            bar = np.array([[0, 0], [w * .5, y * .5 + r.gauss(0, .02)], [w, y]])
+            return self.pack(self.put(a, (w - a[1] * k) / 2 + x, -gap - a[3] * k, k) + [dense(bar)] + self.put(b, (w - b[1] * k) / 2, low + b[2] * k, k))
         if q < .72:                                 # a root
             a = self.sum(deep - 1, 2)
-            t, b, w = -a[2] - .12, a[3], a[1]
-            return self.pack([dense(np.array([(0, .05), (.1, 0), (.22, b), (.38, t), (.48 + w, t)]), .15, 14)] + self.put(a, .42, 0, 1))
+            t, b, w = -a[2] - r.uniform(.06, .3), a[3] + r.uniform(-.1, .15), a[1] + r.choice((0, 0, r.uniform(-.25, .5), r.uniform(.5, 2)))
+            end = t + r.gauss(0, .05)
+            hook = [(0, .05), (.1, 0), (.22, b), (.38, t)]
+            if r.random() < .4:                     # its top is a stroke of its own
+                x = .38 + r.uniform(-.06, .12)
+                g = [dense(np.array(hook), .15, 14), dense(np.array([(x, t + r.gauss(0, .04)), (.48 + w, end)]), .15, 14)]
+            else:
+                g = [dense(np.array(hook + [(.48 + w, end)]), .15, 14)]
+            return self.pack(g + self.put(a, .42, 0, 1))
         if q < .84:                                 # sum, integral, limit
             big = r.choice(('sum', 'int', 'int', 'lim'))
             if big == 'sum':
@@ -368,7 +376,7 @@ class Formula:
 
     def make(self, S, deep=None):
         r = self.r
-        deep = r.choice((0, 1, 1, 2)) if deep is None else deep
+        deep = r.choice((0, 1, 1, 2, 2)) if deep is None else deep
         p = [self.sum(deep, r.choice((1, 2, 3)))]
         for _ in range(r.choice((0, 1, 1, 1, 2))):
             p += [self.sign(r.choice(('=', '=', '=', '=', 'to', '<', '>', '~'))), self.sum(deep, r.choice((1, 2, 3)))]
@@ -477,6 +485,10 @@ class Page:
         elif kind == 'math':
             y, n = 0, r.choice((1, 1, 2, 3, 4, 5))
             for i in range(n):
+                if r.random() < .15:                         # words above it
+                    parts, _ = self.text(S * r.uniform(2, 12), r.uniform(0, 3) * S, y, words=r.choice((1, 1, 2, 3, None)))
+                    line(parts)
+                    y += S * r.uniform(1, 1.5)
                 g, w, u, d = Formula(r, h).make(S)
                 if w > 30 * S:
                     continue

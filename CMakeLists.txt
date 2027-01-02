@@ -1099,6 +1099,7 @@ set(APP_SOURCES
     source/app/Notebooks.cpp
     source/app/Ocr.cpp
     source/app/AlsoRead.cpp
+    source/app/Thorough.cpp
     source/app/Download.cpp
     source/app/Search.cpp
     source/theme/Style.cpp
@@ -1127,11 +1128,14 @@ set(OCR_SOURCES
     source/ocr/NotebookText.cpp
     source/ocr/InkText.cpp
     source/ocr/InkWords.cpp
+    source/ocr/LargePicture.cpp
     source/ocr/LinePicture.cpp
     source/ocr/LineReader.cpp
     source/ocr/LineReaderData.cpp
     source/ocr/ReadBefore.cpp
     source/ocr/ReaderFiles.cpp
+    source/ocr/ThoroughReader.cpp
+    source/ocr/ThoroughText.cpp
     source/ocr/engines/LineOcrEngine.cpp
     source/ocr/OldRecognizedText.cpp
 )
@@ -1866,6 +1870,41 @@ if(SN_QUICK)
         target_link_libraries(speedynote PRIVATE Qt6::Quick Qt6::QuickPrivate Qt6::Qml)
     else()
         target_link_libraries(speedynote Qt6::Quick Qt6::QuickPrivate Qt6::Qml)
+    endif()
+endif()
+
+# ============================================================================
+# "Read thoroughly": a program of its own with llama.cpp (source/thorough). The app finds it
+# beside itself and works the same without it. A processor is enough; SPEEDYNOTE_THOROUGH_VULKAN
+# also uses graphics chips and needs Vulkan's headers and loader, and shaderc with its parts: from
+# the folder GGML_VULKAN_SHADERC_SOURCE_DIR, or else fetched. CUDA, ROCm: thirdparty/llama/README.md
+# ============================================================================
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT IOS AND NOT OHOS AND NOT USE_QT5)
+    set(_thorough_default ON)
+else()
+    set(_thorough_default OFF)
+endif()
+option(SPEEDYNOTE_THOROUGH "Build the program that reads handwriting thoroughly (llama.cpp)" ${_thorough_default})
+option(SPEEDYNOTE_THOROUGH_VULKAN "It can use graphics chips through Vulkan" OFF)
+if(SPEEDYNOTE_THOROUGH)
+    if(SPEEDYNOTE_THOROUGH_VULKAN)
+        set(GGML_VULKAN ON)
+    endif()
+    add_subdirectory(source/thorough)
+    if(ANDROID)
+        # Only what is called lib….so comes along, and can be started from there
+        set(_thorough_files ${CMAKE_BINARY_DIR}/thorough/libspeedynote-thorough.so)
+        foreach(_part ${SPEEDYNOTE_LLAMA_PARTS})
+            list(APPEND _thorough_files ${CMAKE_BINARY_DIR}/thorough/lib${_part}.so)
+        endforeach()
+        set_property(TARGET speedynote APPEND PROPERTY QT_ANDROID_EXTRA_LIBS ${_thorough_files})
+        add_dependencies(speedynote speedynote-thorough ${SPEEDYNOTE_LLAMA_PARTS})
+    endif()
+    if(UNIX AND NOT APPLE AND NOT ANDROID)
+        install(TARGETS speedynote-thorough RUNTIME DESTINATION lib/speedynote COMPONENT thorough)
+        if(SPEEDYNOTE_LLAMA_PARTS)
+            install(TARGETS ${SPEEDYNOTE_LLAMA_PARTS} LIBRARY DESTINATION lib/speedynote COMPONENT thorough NAMELINK_SKIP)
+        endif()
     endif()
 endif()
 

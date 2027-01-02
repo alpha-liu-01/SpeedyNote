@@ -26,6 +26,15 @@ QVector<ReaderFiles::File>& files()
     return list;
 }
 
+QVector<ReaderFiles::File>& largeFiles()
+{
+    // PaddleOCR-VL-1.8 by PaddlePaddle, Apache 2.0
+    static QVector<ReaderFiles::File> list{
+        {QStringLiteral("text"), QStringLiteral("large-text-1.gguf"), 300221984, "fbce17d05967a45dac61e902fc4f05b6a1f15579d2e7df0630bd29d0f1460fa2", true},
+        {QStringLiteral("pictures"), QStringLiteral("large-pictures-1.gguf"), 597566080, "17f1c8b426921d7dfe88e9c58385d4767d444ba934ec18cb73e0ded53f128c5f", true}};
+    return list;
+}
+
 /// GitHub is slow there, or can't be reached at all
 bool isInChina()
 {
@@ -39,19 +48,23 @@ const QVector<ReaderFiles::File>& ReaderFiles::all() { return files(); }
 
 void ReaderFiles::replace(const QVector<File>& other) { files() = other; }
 
+const QVector<ReaderFiles::File>& ReaderFiles::large() { return largeFiles(); }
+
+void ReaderFiles::replaceLarge(const QVector<File>& other) { largeFiles() = other; }
+
 const ReaderFiles::File* ReaderFiles::find(const QString& id)
 {
     const auto found = std::find_if(all().cbegin(), all().cend(), [&id](const File& file) { return file.id == id; });
     return found == all().cend() ? nullptr : &*found;
 }
 
-QString ReaderFiles::folder()
+QString ReaderFiles::folder(bool large)
 {
     const QString other = qEnvironmentVariable("SPEEDYNOTE_MODEL_FOLDER");  // for tests
-    return !other.isEmpty() ? other : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/models");
+    return !other.isEmpty() ? other : QStandardPaths::writableLocation(large ? QStandardPaths::AppLocalDataLocation : QStandardPaths::AppDataLocation) + QStringLiteral("/models");
 }
 
-QString ReaderFiles::path(const File& file) { return folder() + QLatin1Char('/') + file.name; }
+QString ReaderFiles::path(const File& file) { return folder(file.isLarge) + QLatin1Char('/') + file.name; }
 
 bool ReaderFiles::isThere(const File& file) { return QFileInfo(path(file)).size() == file.size; }
 

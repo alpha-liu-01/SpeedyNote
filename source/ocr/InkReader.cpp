@@ -2,6 +2,7 @@
 
 #include "CjkText.h"
 #include "InkWords.h"
+#include "ThoroughText.h"
 #include "../platform/BackgroundThread.h"
 
 #include <QCryptographicHash>
@@ -154,8 +155,27 @@ QString InkReader::name() const
     return QString::number(InkText::kGeneration) + QLatin1Char(' ') + (m_engine ? m_engine->engineId() : QString());
 }
 
+void InkReader::learn(const QVector<InkThorough>& said)
+{
+    for (const InkThorough& piece : said) {
+        m_said.insert(piece.ink, new InkThorough(piece));
+    }
+}
+
+void InkReader::remember(const InkText& text)
+{
+    for (const InkLine& line : text.lines) {
+        for (const InkThorough& piece : line.thorough) {
+            if (!m_said.contains(piece.ink)) {
+                m_said.insert(piece.ink, new InkThorough(piece));
+            }
+        }
+    }
+}
+
 void InkReader::forget()
 {
+    m_said.clear();
     m_segments.clear();
     m_finders.clear();
 }
@@ -248,6 +268,7 @@ InkReader::Result InkReader::readPage()
     if (m_job.onlyOutdated && !page.text.isOutdated(page.ink, m_job.also)) {
         return result;
     }
+    remember(page.text);
     const QVector<Stroke> strokes = InkPieces::join({{Tile(0, 0), page}}, false);
 
     Read read;
@@ -276,7 +297,8 @@ std::unique_ptr<InkReader::Result> InkReader::readTiles(QVector<Tile>& missing)
 {
     // All that came, before anything is joined
     for (const auto& [tile, source] : std::exchange(m_job.containers, {})) {
-        m_loaded.emplace(tile, source());
+        const auto loaded = m_loaded.emplace(tile, source());
+        remember(loaded.first->second.text);
     }
     if (std::exchange(m_job.onlyOutdated, false)) {
         m_job.changed.removeIf([this](const Tile& tile) {
@@ -894,11 +916,12 @@ QVector<InkLine> InkReader::readBlock(const QVector<Stroke>& all, const QVector<
 
         InkLine out;
         out.math = line.math;
+        m_ofLine.clear();
         QVector<int> free;
         const auto readFree = [&] {
             if (!free.isEmpty()) {
                 std::sort(free.begin(), free.end());
-                out.words += readSegment(line, free, result);
+                out.words += readWell(line, free, result);
                 free.clear();
             }
         };
@@ -923,6 +946,8 @@ QVector<InkLine> InkReader::readBlock(const QVector<Stroke>& all, const QVector<
         if (out.words.isEmpty()) {
             continue;  // nothing that can be read
         }
+
+        out.thorough = std::exchange(m_ofLine, {});
 
         // As high as most of it, without the longest tails
         const auto level = [&](double part) {
@@ -966,20 +991,8 @@ QVector<InkLine> InkReader::readBlock(const QVector<Stroke>& all, const QVector<
 // A piece of a line
 // ============================================================================
 
-QVector<InkWord> InkReader::readSegment(const Line& line, const QVector<int>& strokes, Result& result)
+QVector<InkWord> InkReader::readWell(const Line& line, const QVector<int>& strokes, Result& result)
 {
-    const Line::Extent whole = line.extentOf(strokes);
-    const auto shifted = [&](QVector<InkWord> words) {
-        for (InkWord& word : words) {
-            word.from += whole.from;
-            word.to += whole.from;
-            for (double& cut : word.cuts) {
-                cut += whole.from;
-            }
-        }
-        return words;
-    };
-
     QCryptographicHash hash(QCryptographicHash::Sha1);
     hash.addData(QByteArray::number(line.slope, 'f', 4));
     for (const int i : strokes) {
@@ -997,9 +1010,63 @@ QVector<InkWord> InkReader::readSegment(const Line& line, const QVector<int>& st
         }
     }
     const QByteArray key = hash.result();
-    if (const QVector<InkWord>* known = m_segments.object(key)) {
-        return shifted(*known);
+    QVector<InkWord> words = readSegment(line, strokes, key, result);
+    if (isCancelled() || !result.failure.isEmpty()) {
+        return {};
     }
+
+    const Line::Extent whole = line.extentOf(strokes);
+    const QString ink = QString::fromLatin1(key.toHex().left(24));
+    if (const InkThorough* said = m_said.object(ink)) {
+        m_ofLine.append(*said);
+        if (!said->text.isEmpty()) {
+            ThoroughText::Said text{said->text, {}};
+            for (const char sure : said->sure) {
+                text.sure.append(float(sure - '0') / 9);
+            }
+            QVector<Span> spans;
+            for (const int i : strokes) {
+                const Line::Extent extent = line.extentOf(i);
+                spans.append({extent.from - whole.from, extent.to - whole.from});
+            }
+            words = ThoroughText::lay(text, words, spans, {0, whole.to - whole.from});
+        }
+    } else if (m_job.thorough && (m_job.only.isEmpty() || std::any_of(strokes.cbegin(), strokes.cend(), [&](int i) {
+                   const auto& pieces = (*line.all)[i].pieces;
+                   return std::any_of(pieces.cbegin(), pieces.cend(), [&](const InkPieces::Piece& piece) { return m_job.only.contains(piece.id); });
+               }))) {
+        Wanted wanted;
+        wanted.ink = ink;
+        for (const int i : strokes) {
+            LinePicture::Stroke stroke;
+            for (const StrokePoint& point : (*line.all)[i].ink.points) {
+                const QPointF p = line.turned(point.pos);
+                stroke.push_back({p.x() - whole.from, p.y() - whole.top});
+            }
+            wanted.strokes.push_back(std::move(stroke));
+        }
+        InkLine own;
+        own.words = words;
+        wanted.small = own.text();
+        result.wanted.append(wanted);
+    }
+    for (InkWord& word : words) {
+        word.from += whole.from;
+        word.to += whole.from;
+        for (double& cut : word.cuts) {
+            cut += whole.from;
+        }
+    }
+    return words;
+}
+
+/// Places from the beginning of the piece
+QVector<InkWord> InkReader::readSegment(const Line& line, const QVector<int>& strokes, const QByteArray& key, Result& result)
+{
+    if (const QVector<InkWord>* known = m_segments.object(key)) {
+        return *known;
+    }
+    const Line::Extent whole = line.extentOf(strokes);
 
     // Level, and at the same place wherever it is on the canvas
     QVector<VectorStroke> ink;
@@ -1129,5 +1196,5 @@ QVector<InkWord> InkReader::readSegment(const Line& line, const QVector<int>& st
         }
     }
     m_segments.insert(key, new QVector<InkWord>(words));
-    return shifted(words);
+    return words;
 }

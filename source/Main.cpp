@@ -71,6 +71,7 @@
 #include "input/InputRecordingTests.h"
 #include "core/RandomEditsTests.h"
 #include "ocr/InkTextTests.h"
+#include "ocr/ThoroughTests.h"
 #include "library/NotesFolderTests.h"
 #include "sync/MergeTests.h"
 #include "sync/SyncTests.h"
@@ -436,6 +437,8 @@ static int runTests(const QString& testType)
 #endif
     } else if (testType == "ink-lines") {
         success = InkLinesTests::runAllTests();
+    } else if (testType == "thorough") {
+        success = ThoroughTests::runAll();
     } else if (testType == "line-reader") {
         success = LineReaderTests::runAllTests();
     } else if (testType == "ocr-raster") {
@@ -634,6 +637,12 @@ static int runApp(QApplication& app, const QStringList& files)
 
 int main(int argc, char* argv[])
 {
+#ifdef SPEEDYNOTE_DEBUG
+    if (const bool devices = argc > 1 && qstrcmp(argv[1], "--devices") == 0;
+        qEnvironmentVariableIsSet("SN_FAKE_THOROUGH") && argc > 1 && (devices || qstrcmp(argv[1], qgetenv("SN_FAKE_THOROUGH")) == 0)) {
+        return ThoroughTests::fake(devices);
+    }
+#endif
     // ========== CLI Mode Detection (Desktop Only) ==========
     // Check for CLI commands before creating QApplication to avoid full GUI overhead.
     // CLI mode uses QGuiApplication (not QCoreApplication) because:
@@ -888,6 +897,8 @@ int main(int argc, char* argv[])
             return OcrBench::run(pages, i + 1 < args.size() ? args[i + 1] : QString());
         } else if (arg == "--test-ink-lines") {
             testToRun = "ink-lines";
+        } else if (arg == "--test-thorough") {
+            testToRun = "thorough";
         } else if (arg == "--test-line-reader") {
             testToRun = "line-reader";
         } else if (arg == "--test-ocr-raster") {

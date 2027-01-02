@@ -65,6 +65,14 @@ public:
     /// Of readAll(). 0 to 1, or -1: nothing is read
     qreal progress() const;
 
+    // ===== For Thorough =====
+
+    /// Reads a page or some tiles once more, with what was learned, and says what the large model
+    /// still has to be asked. @p only: as in InkReader::Job. @return the number that looked() has
+    int look(const QString& notebook, const QString& page, const QVector<Document::TileCoord>& tiles, const QSet<QString>& only);
+    void learn(const QVector<InkThorough>& said);
+    Document* notebookBySession(const QString& id) const;
+
     // ===== By itself =====
 
     static bool isAutomatic();
@@ -90,6 +98,10 @@ signals:
     void reported(const Ocr::Report& report);
     void progressChanged();
     void leftChanged();
+    /// @p failure: not empty if it couldn't be read, or is gone. @p words: that are there now
+    void looked(int number, const QVector<InkReader::Wanted>& wanted, int words, const QString& failure);
+    /// Something that was changed has been read. Of a canvas @p page is empty
+    void changedIsRead(const QString& notebook, const QString& page, const QVector<Document::TileCoord>& tiles);
     /// The file of a further script (ReaderFiles) can't be used.
     void scriptBroken(const QString& id);
     /// @p forMs: how long it is worth showing. 0: until there is something else
@@ -98,13 +110,14 @@ signals:
 private:
     /// Something to read: a page or tiles of one notebook
     struct Work {
-        enum Why { Changed, Asked, All, Rest } why = Changed;
+        enum Why { Changed, Asked, All, Rest, Look } why = Changed;
         QString notebook;                    ///< Its session id
         QString page;                        ///< UUID. Empty for a canvas
         QVector<Document::TileCoord> tiles;
+        QSet<QString> only;                  ///< Of a look
+        int number = 0;                      ///< Of a look
     };
     Document* notebook() const;
-    Document* notebookBySession(const QString& id) const;
     template <typename What>
     void inReader(What what)
     {
@@ -144,6 +157,7 @@ private:
     Work m_work;              ///< What is being read
     int m_job = 0;            ///< Its number. They grow
     bool m_reading = false;
+    int m_looks = 0;
     Report m_page;            ///< Of what the user has asked for
 
     bool m_available = false;

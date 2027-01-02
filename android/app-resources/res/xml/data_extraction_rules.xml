@@ -3,8 +3,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="devicestore/device.json"/>
+        <exclude domain="file" path="models/"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="devicestore/device.json"/>
+        <exclude domain="file" path="models/"/>
     </device-transfer>
 </data-extraction-rules>

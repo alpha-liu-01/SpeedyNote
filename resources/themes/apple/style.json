@@ -20,7 +20,7 @@
         "back": "chevron.backward", "beside": ["rectangle.split.2x1", "rectangle.split.2x1.fill"], "bold": "bold",
         "bookmark": ["bookmark", "bookmark.fill"], "boxes": "checklist", "canvas": "squareshape.dashed.squareshape|rectangle.dashed",
         "check": "checkmark", "close": "xmark", "copy": "doc.on.doc", "cut": "scissors", "deeper": "increase.indent", "delete": "trash",
-        "down": "chevron.down", "eraser": ["eraser", "eraser.fill"], "eye-off": "eye.slash", "eye": "eye", "folder-add": "folder.badge.plus",
+        "down": "chevron.down", "download": "arrow.down.to.line", "eraser": ["eraser", "eraser.fill"], "eye-off": "eye.slash", "eye": "eye", "folder-add": "folder.badge.plus",
         "folder": ["folder", "folder.fill"], "formula": "function", "front": "square.2.layers.3d.top.filled",
         "hand": ["hand.raised", "hand.raised.fill"], "highlighter": "textformat.abc.dottedunderline",
         "home": ["books.vertical", "books.vertical.fill"], "image": ["photo", "photo.fill"], "info": ["info.circle", "info.circle.fill"],

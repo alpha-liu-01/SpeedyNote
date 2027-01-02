@@ -41,6 +41,16 @@ show_usage() {
     echo "If no option is specified, the script will auto-detect the distribution."
 }
 
+# "Read thoroughly" can use graphics chips if there is what it needs to be built for them. CMake fetches
+# shaderc and its parts then (sources.json in thirdparty/llama/ggml/src/ggml-vulkan/cmake/shaderc)
+vulkan_option() {
+    if [[ -f /usr/include/vulkan/vulkan.hpp ]]; then
+        echo "-DSPEEDYNOTE_THOROUGH_VULKAN=ON"
+    else
+        echo -e "${YELLOW}Reading thoroughly will only use the processor. For graphics chips, install the headers of Vulkan (Debian: libvulkan-dev).${NC}" >&2
+    fi
+}
+
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -610,7 +620,7 @@ build_project() {
     
     # Configure and build with optimizations
     echo -e "${YELLOW}Configuring build with maximum performance optimizations...${NC}"
-    cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr .. || exit 1
+    cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(vulkan_option) .. || exit 1
     
     # Determine number of parallel jobs based on architecture
     # ARM64 devices often have limited memory/thermal headroom, so use half the cores
@@ -704,6 +714,7 @@ EOF
     
     # Install files
     cp build/speedynote "$PKG_DIR/usr/bin/speedynote"
+    DESTDIR="$PWD/$PKG_DIR" cmake --install build --component thorough --strip
     cp README.md "$PKG_DIR/usr/share/doc/$PKGNAME/"
     
     # Install icons (name must match Icon= in .desktop file: org.speedynote.SpeedyNote)
@@ -785,6 +796,7 @@ mkdir -p %{buildroot}/usr/share/icons/hicolor/scalable/apps
 mkdir -p %{buildroot}/usr/share/doc/%{name}
 
 install -m755 %{_vpath_builddir}/speedynote %{buildroot}/usr/bin/speedynote
+DESTDIR=%{buildroot} cmake --install %{_vpath_builddir} --prefix /usr --component thorough
 install -m644 resources/icons/mainicon.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/org.speedynote.SpeedyNote.svg
 install -m644 resources/icons/mainicon.svg %{buildroot}/usr/share/pixmaps/org.speedynote.SpeedyNote.svg
 install -m644 README.md %{buildroot}/usr/share/doc/%{name}/
@@ -820,6 +832,7 @@ install -Dm644 data/org.speedynote.SpeedyNote.desktop %{buildroot}/usr/share/app
 
 %files
 /usr/bin/speedynote
+/usr/lib/speedynote/
 /usr/share/applications/org.speedynote.SpeedyNote.desktop
 /usr/share/icons/hicolor/scalable/apps/org.speedynote.SpeedyNote.svg
 /usr/share/pixmaps/org.speedynote.SpeedyNote.svg
@@ -897,6 +910,7 @@ build() {
 package() {
     cd "\$srcdir/\${pkgname}-\${pkgver}"
     install -Dm755 "build/speedynote" "\$pkgdir/usr/bin/speedynote"
+    DESTDIR="\$pkgdir" cmake --install build --component thorough
     install -Dm644 "resources/icons/mainicon.svg" "\$pkgdir/usr/share/icons/hicolor/scalable/apps/org.speedynote.SpeedyNote.svg"
     install -Dm644 "resources/icons/mainicon.svg" "\$pkgdir/usr/share/pixmaps/org.speedynote.SpeedyNote.svg"
     install -Dm644 README.md "\$pkgdir/usr/share/doc/\$pkgname/README.md"
@@ -983,6 +997,7 @@ create_apk_package() {
     cp README.md alpine-pkg/speedynote-src/
     cp CMakeLists.txt alpine-pkg/speedynote-src/
     cp build/speedynote alpine-pkg/speedynote-src/prebuilt/
+    DESTDIR="$PWD/alpine-pkg/speedynote-src/prebuilt" cmake --install build --component thorough --strip
     
     cd alpine-pkg
     tar -czf "${PKGNAME}-${PKGVER}.tar.gz" speedynote-src/
@@ -1012,6 +1027,9 @@ build() {
 
 package() {
     install -Dm755 "prebuilt/speedynote" "\$pkgdir/usr/bin/speedynote"
+    if [ -d prebuilt/usr ]; then
+        cp -a prebuilt/usr/. "\$pkgdir/usr/"
+    fi
     install -Dm644 "resources/icons/mainicon.svg" "\$pkgdir/usr/share/icons/hicolor/scalable/apps/org.speedynote.SpeedyNote.svg"
     install -Dm644 "resources/icons/mainicon.svg" "\$pkgdir/usr/share/pixmaps/org.speedynote.SpeedyNote.svg"
     install -Dm644 README.md "\$pkgdir/usr/share/doc/\$pkgname/README.md"

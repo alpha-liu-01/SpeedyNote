@@ -9,7 +9,8 @@
 // gives another file, knows nothing of parts, or never answers.
 //
 // SN_TEST_REAL=1: also fetches the files for further languages from where the app gets them,
-// from each place by itself. After an upload, or after a change in ReaderFiles.cpp.
+// and the 900 MB of the large model, from each place by itself. After an upload, or after a
+// change in ReaderFiles.cpp.
 // ============================================================================
 
 #include "../ocr/ReaderFiles.h"
@@ -222,11 +223,11 @@ private:
         if (!qEnvironmentVariableIsSet("SN_TEST_REAL")) {
             return;
         }
-        for (const ReaderFiles::File& file : ReaderFiles::all()) {
+        for (const ReaderFiles::File& file : ReaderFiles::all() + ReaderFiles::large()) {
             for (const QString& place : ReaderFiles::places(file.name)) {
                 Try one;
                 one.download.start({{place}, one.path, file.size, file.sha256});
-                const bool came = one.ended(120000) && one.trouble == Download::Trouble::None && QFileInfo(one.path).size() == file.size;
+                const bool came = one.ended(file.isLarge ? 1800000 : 120000) && one.trouble == Download::Trouble::None && QFileInfo(one.path).size() == file.size;
                 check(came, qPrintable(place));
             }
         }

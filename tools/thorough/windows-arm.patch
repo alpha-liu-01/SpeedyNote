@@ -1,0 +1,14 @@
+--- a/thirdparty/llama/ggml/src/CMakeLists.txt
++++ b/thirdparty/llama/ggml/src/CMakeLists.txt
+@@ -544,6 +544,11 @@
+             ggml_add_cpu_backend_variant(apple_m1             DOTPROD)
+             ggml_add_cpu_backend_variant(apple_m2_m3          DOTPROD MATMUL_INT8)
+             ggml_add_cpu_backend_variant(apple_m4             DOTPROD MATMUL_INT8 NOSVE SME)
++        elseif (WIN32)
++            # SpeedyNote: the Snapdragon 835 and 850 have no DOTPROD. Older versions of Windows don't tell about FP16
++            ggml_add_cpu_backend_variant(armv8.0_1)
++            ggml_add_cpu_backend_variant(armv8.2_1    DOTPROD)
++            ggml_add_cpu_backend_variant(armv8.6_1    DOTPROD FP16_VECTOR_ARITHMETIC MATMUL_INT8)
+         else()
+             message(FATAL_ERROR "Unsupported ARM target OS: ${CMAKE_SYSTEM_NAME}")
+         endif()

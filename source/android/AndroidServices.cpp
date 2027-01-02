@@ -122,6 +122,16 @@ public:
         return power;
     }
 
+    bool isNetworkMetered() const override
+    {
+        const QJniObject context = QNativeInterface::QAndroidApplication::context();
+        const QJniObject network = context.callObjectMethod("getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;",
+                                                            QJniObject::fromString(QStringLiteral("connectivity")).object<jstring>());
+        QJniEnvironment env;
+        const bool metered = network.isValid() && network.callMethod<jboolean>("isActiveNetworkMetered", "()Z");
+        return !env.checkAndClearExceptions() && metered;
+    }
+
     void tick() override { QJniObject::callStaticMethod<void>(kActivity, "tick", "()V"); }
 
     void makesRoomForKeyboard() override

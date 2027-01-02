@@ -24,6 +24,7 @@
 #include "Talk.h"
 #include "../CanvasItem.h"
 #include "../../app/AlsoRead.h"
+#include "../../app/Thorough.h"
 #include "../../app/AppState.h"
 #include "../../app/Notebooks.h"
 #include "../../app/Ocr.h"
@@ -292,6 +293,15 @@ void AppWindow::followOcr()
 {
     QTimer::singleShot(kEngineMs, m_ocr, &Ocr::start);
     QTimer::singleShot(kEngineMs, m_alsoRead, &AlsoRead::start);
+    QTimer::singleShot(kEngineMs, m_thorough, &Thorough::start);
+    connect(m_thorough, &Thorough::wantsModel, this, [this] { m_talk->open(QStringLiteral("thorough")); });
+    connect(m_thorough, &Thorough::told, m_talk, [this](const QString& text) { m_talk->say(text); });
+    connect(m_thorough, &Thorough::isHere, this, [this] {
+        if (m_talk->sheet().value(QStringLiteral("name")) == QLatin1String("thorough")) {
+            m_talk->close();
+        }
+        m_talk->say(tr("Formulas and difficult handwriting can be read now."));
+    });
     // Who writes Korean would never know that there is something to tick
     QTimer::singleShot(kOfferMs, this, [this] {
         const QString script = AlsoRead::toOffer(QStringList(Settings::get(Option::ocrLanguage)) + QLocale::system().uiLanguages().mid(0, 4));
@@ -517,6 +527,12 @@ void AppWindow::provideNotebookActions()
     };
     provide("ocr.scan_page", [this, canRead] { if (canRead()) m_ocr->readPage(); });
     provide("ocr.scan_all", [this, canRead] { if (canRead()) m_ocr->readAll(); });
+    name("ocr.thorough_selection", tr("Read the Selection Thoroughly"), tr("OCR"));
+    provide("ocr.thorough_selection", [this, canRead] { if (canRead()) m_thorough->readSelection(); });
+    name("ocr.thorough_page", tr("Read This Page Thoroughly"), tr("OCR"));
+    provide("ocr.thorough_page", [this, canRead] { if (canRead()) m_thorough->readPage(); });
+    name("ocr.thorough_all", tr("Read All Pages Thoroughly"), tr("OCR"));
+    provide("ocr.thorough_all", [this, canRead] { if (canRead()) m_thorough->readAll(); });
     provide("ocr.auto_ocr", [this] { m_ocr->setAutomatic(!m_ocr->isAutomatic()); },
             [this] { return m_ocr->isAutomatic(); });
 }

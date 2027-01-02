@@ -40,6 +40,8 @@ jobs:
             mingw-w64-clang-x86_64-qt6-translations
             mingw-w64-clang-x86_64-mupdf
             mingw-w64-clang-x86_64-ntldd
+            mingw-w64-clang-x86_64-vulkan-headers
+            mingw-w64-clang-x86_64-vulkan-loader
 
       - name: Install Inno Setup
         run: |
@@ -105,6 +107,7 @@ jobs:
             "-DENABLE_DEBUG_OUTPUT=OFF",
             "-DSPEEDYNOTE_GPU_CANVAS=ON",
             "-DSPEEDYNOTE_QUICK=ON",
+            "-DSPEEDYNOTE_THOROUGH_VULKAN=ON",  # CMake fetches shaderc for it
             "-DQT_PATH=$toolchainPath"
           )
           
@@ -218,6 +221,7 @@ jobs:
             "*.qrc.depends",
             "*.rc",
             "CMakeFiles",             # CMake internal files
+            "source", "thirdparty", "vk-shaderc", "Release", "bin",  # What the program in "thorough" is made from
             "CMakeCache.txt",         # CMake cache
             "cmake_install.cmake",    # CMake install script
             "Makefile",               # Generated Makefile
@@ -332,6 +336,8 @@ jobs:
             mingw-w64-clang-aarch64-qt6-translations
             mingw-w64-clang-aarch64-mupdf
             mingw-w64-clang-aarch64-ntldd
+            mingw-w64-clang-aarch64-vulkan-headers
+            mingw-w64-clang-aarch64-vulkan-loader
 
       - name: Install Inno Setup
         run: |
@@ -414,6 +420,7 @@ jobs:
             "-DENABLE_DEBUG_OUTPUT=OFF",
             "-DSPEEDYNOTE_GPU_CANVAS=ON",
             "-DSPEEDYNOTE_QUICK=ON",
+            "-DSPEEDYNOTE_THOROUGH_VULKAN=ON",  # CMake fetches shaderc for it
             "-DQT_PATH=$toolchainPathFwd"
           )
 
@@ -516,7 +523,8 @@ jobs:
           $cleanupItems = @(
             ".qt", "speedynote_autogen", "qmlcache", "CMakeFiles", "CMakeCache.txt",
             "cmake_install.cmake", "Makefile", "compile_commands.json",
-            "qrc_*.cpp", "*.o", "*.obj", "qmltooling", "*.qrc", "*.qrc.depends", "*.rc"
+            "qrc_*.cpp", "*.o", "*.obj", "qmltooling", "*.qrc", "*.qrc.depends", "*.rc",
+            "source", "thirdparty", "vk-shaderc", "Release", "bin"  # What the program in "thorough" is made from
           )
 
           $cleanedCount = 0
