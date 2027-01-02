@@ -145,17 +145,3 @@ QVector<InkLineFinder::Line> InkLineFinder::find(const QVector<VectorStroke>& st
     }
     return found;
 }
-
-QVector<StrokeLineGroup> InkLineFinder::linesOf(const QVector<VectorStroke>& strokes)
-{
-    QVector<StrokeLineGroup> groups;
-    const QVector<Line> lines = find(strokes);
-    for (const Line& line : lines) {
-        StrokeLineGroup group;
-        group.strokeIndices = line.strokes;
-        for (const int i : line.strokes)
-            group.boundingRect = group.boundingRect.united(strokes[i].boundingBox);
-        groups.append(group);
-    }
-    return groups;
-}

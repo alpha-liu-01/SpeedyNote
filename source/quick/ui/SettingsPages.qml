@@ -53,7 +53,8 @@ QtObject {
             { name: qsTr("Handwriting"), rows: [
                 { kind: "switch", key: "handwriting/byItself", name: qsTr("Read handwriting by itself"), note: qsTr("The search finds what you wrote, and words can be selected. Nothing leaves this device."), words: "ocr recognition text automatic" },
                 { kind: "go", key: "reading", name: qsTr("Languages of the handwriting"), note: qsTr("English, Chinese, Japanese and many others need nothing."), words: "ocr recognition language korean russian greek" } ]
-                .concat(Thorough.possible ? [ { kind: "go", key: "thorough", name: qsTr("Read thoroughly"), note: qsTr("Reads formulas, and writing that the quick way gets wrong."), words: "ocr recognition math formula latex large model download" } ] : []) } ] },
+                .concat(Thorough.possible ? [ { kind: "go", key: "thorough", name: qsTr("Read thoroughly"), note: qsTr("Reads formulas, and writing that the quick way gets wrong."), words: "ocr recognition math formula latex large model download" } ] : [])
+                .concat(Words.handFonts.length ? [ { kind: "one", key: "handwriting/font", name: qsTr("Letters that look written"), note: qsTr("What handwriting becomes with \"Make text\"."), choices: Words.handFonts, words: "font handwriting caveat" } ] : []) } ] },
         { id: "paper", icon: "paper", name: qsTr("New notebooks"), about: qsTr("Page size, lines, colours"), groups: [
             { name: "", rows: [
                 { kind: "paper", words: "page background" } ] },

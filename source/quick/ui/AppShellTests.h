@@ -768,8 +768,12 @@ private:
             for (int i = 0; i < 100 && !stage.app.talk().work().isEmpty(); ++i) {
                 Q::pump(100);
             }
-            check(!closed && stage.app.tabs().size() == 1, "a large one shows how far it is, and can be stopped: it stays open");
-            stage.app.closeAll([&] { closed = true; });
+            if (closed) {
+                printf("       (the copy was there before it could be stopped)\n");
+            } else {
+                check(stage.app.tabs().size() == 1, "a large one shows how far it is, and can be stopped: it stays open");
+                stage.app.closeAll([&] { closed = true; });
+            }
         } else {
             printf("       (the disk is too fast to see the copy being made)\n");
         }
@@ -780,6 +784,9 @@ private:
         }
         printf("       (copied in %.1f s)\n", double(copying.elapsed()) / 1000.0);
         check(closed && stage.app.tabs().isEmpty(), "and closes when the copy is there");
+        for (int i = 0; i < 20 && stage.app.talk().isOpen(); ++i) {
+            Q::pump(50);
+        }
         check(!stage.app.talk().isOpen(), "nothing is left to say");
     }
 

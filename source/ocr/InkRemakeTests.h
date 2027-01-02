@@ -26,6 +26,7 @@
 #include <QFontDatabase>
 #include <QJsonArray>
 #include <QPainterPath>
+#include <QRawFont>
 #include <QTemporaryDir>
 #include <QTextLayout>
 
@@ -133,12 +134,13 @@ private:
         }
     };
 
-    static QVector<VectorStroke> written(const QStringList& texts, const QPointF& at = {80, 120}, double size = 24, double apart = 44)
+    static QVector<VectorStroke> written(const QStringList& texts, const QPointF& at = {80, 120}, double size = 24, double apart = 44,
+                                         const QVector<double>& lower = {})
     {
         Writer writer;
         QVector<VectorStroke> all;
         for (int i = 0; i < texts.size(); ++i) {
-            all += writer.line(texts[i], at + QPointF(writer.off(0.3 * size), apart * i + writer.off(0.2 * size)), size, writer.off(0.03));
+            all += writer.line(texts[i], at + QPointF(writer.off(0.3 * size), apart * i + writer.off(0.2 * size) + lower.value(i)), size, writer.off(0.03));
         }
         return all;
     }
@@ -186,7 +188,8 @@ private:
 
     static void even()
     {
-        const QVector<VectorStroke> strokes = written(someText());
+        // (uneven enough with every font)
+        const QVector<VectorStroke> strokes = written(someText(), {80, 120}, 24, 44, {0, 4, -4, 3, 0});
         InkLineFinder finder;
         const QVector<QVector<QPointF>> none(strokes.size());
         const double before = unevenness(basesOf(strokes, none, 5));
@@ -825,5 +828,49 @@ private:
             }
         }
         check(HandFonts::families(QStringLiteral("DejaVu Sans")) == QStringList{QStringLiteral("DejaVu Sans")}, QStringLiteral("others stand alone"));
+        ownFonts();
+    }
+
+    /// Files in a folder, one of them a font with another name, the others broken
+    static void ownFonts()
+    {
+        const QTemporaryDir folder;
+        QFile ours(QStringLiteral(":/fonts/Caveat.ttf"));
+        check(folder.isValid() && ours.open(QIODevice::ReadOnly), QStringLiteral("a folder"));
+        const QByteArray font = ours.readAll();
+        const auto put = [&folder](const char* name, const QByteArray& bytes) {
+            QFile file(folder.filePath(QLatin1String(name)));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        QByteArray mine = font;  // its names are in UTF-16
+        const auto wide = [](const char* text) {
+            QByteArray all;
+            for (; *text; ++text) {
+                all.append('\0').append(*text);
+            }
+            return all;
+        };
+        QByteArray other = mine;
+        mine.replace(wide("Caveat"), wide("Kaveet"));
+        other.replace(wide("Caveat"), wide("Kabeet"));
+        bool all = put("mine.ttf", mine) && put("empty.ttf", {}) && put("words.otf", "this is no font") && put("half.ttf", font.left(font.size() / 2))
+            && put("notes.txt", mine);
+        std::mt19937 random(7);
+        for (int i = 0; i < 20; ++i) {
+            QByteArray broken = other;
+            for (int k = 0; k < 400; ++k) {
+                broken[qsizetype(random() % quint32(broken.size()))] = char(random());
+            }
+            all = all && put(qPrintable(QStringLiteral("x%1.ttf").arg(i)), broken);
+        }
+        check(all, QStringLiteral("files"));
+        HandFonts::setUserFolder(folder.path());
+        const QString name = QStringLiteral("Kaveet");
+        check(HandFonts::families(name) == QStringList{name, QStringLiteral("Yozai")}, QStringLiteral("a font of one's own, with ours for Chinese"));
+        check(HandFonts::own().contains(name) && QFontDatabase::hasFamily(name), QStringLiteral("it is in the list"));
+        check(QRawFont::fromFont(QFont(name)).supportsCharacter(QLatin1Char('a')), QStringLiteral("it has letters"));
+        HandFonts::setUserFolder(folder.filePath(QStringLiteral("nothing")));
+        check(HandFonts::own().isEmpty() && HandFonts::families(name) == QStringList{name}, QStringLiteral("no folder, no fonts"));
+        HandFonts::setUserFolder(QString());
     }
 };

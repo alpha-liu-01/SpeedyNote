@@ -393,7 +393,7 @@ private:
         const QString id = stroke->id;
         InkRemake::Where at = whereOf(place);
         at.only = {id};
-        const InkRemake::Ink ink = InkRemake::inkAt(m_doc, at);
+        InkRemake::Ink ink = InkRemake::inkAt(m_doc, at);
         if (ink.strokes.isEmpty()) return {};
         // correct() does single pieces, the app all of a stroke
         for (const InkRemake::Piece& piece : ink.pieces.first()) {
@@ -410,10 +410,8 @@ private:
             word.text = QStringLiteral("made %1").arg(qRound(stroke->points.first().pos.x() * 8));  // (whoever reads it reads the same)
             word.to = std::max(1.0, stroke->boundingBox.width());
             line.words = {word};
-            const InkText was = std::exchange(place.page->inkText, {});
-            place.page->inkText.lines = {line};
+            ink.lines = {line};
             action = InkRemake::asText(m_doc, ink, QString());
-            place.page->inkText = was;
         } else {
             QVector<QVector<QPointF>> to(ink.strokes.size());
             const double by = between(1, 9);

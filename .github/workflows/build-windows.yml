@@ -31,7 +31,6 @@ jobs:
             mingw-w64-clang-x86_64-cmake
             mingw-w64-clang-x86_64-pkgconf
             mingw-w64-clang-x86_64-pkg-config
-            mingw-w64-clang-x86_64-cppwinrt
             mingw-w64-clang-x86_64-qt6-base
             mingw-w64-clang-x86_64-qt6-tools
             mingw-w64-clang-x86_64-qt6-svg
@@ -327,7 +326,6 @@ jobs:
             mingw-w64-clang-aarch64-cmake
             mingw-w64-clang-aarch64-pkgconf
             mingw-w64-clang-aarch64-pkg-config
-            mingw-w64-clang-aarch64-cppwinrt
             mingw-w64-clang-aarch64-qt6-base
             mingw-w64-clang-aarch64-qt6-tools
             mingw-w64-clang-aarch64-qt6-svg
@@ -625,7 +623,6 @@ jobs:
             mingw-w64-clang-aarch64-cmake
             mingw-w64-clang-aarch64-ninja
             mingw-w64-clang-aarch64-pkgconf
-            mingw-w64-clang-aarch64-cppwinrt
             mingw-w64-clang-aarch64-qt6-base
             mingw-w64-clang-aarch64-qt6-tools
             mingw-w64-clang-aarch64-qt6-svg

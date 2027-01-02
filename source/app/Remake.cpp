@@ -84,7 +84,11 @@ Remake::Remake(AppState* app, Ocr* ocr, QObject* parent)
 
 Remake::~Remake() = default;
 
-QString Remake::handFont() { return HandFonts::family(); }
+QString Remake::handFont()
+{
+    const QString chosen = Settings::get(Option::handFont);
+    return !chosen.isEmpty() && HandFonts::own().contains(chosen) ? chosen : HandFonts::family();
+}
 
 Document* Remake::notebook() const { return m_app->notebook(); }
 

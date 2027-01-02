@@ -298,8 +298,10 @@ private:
         window.up(Qt::Key_H);
         check(window.tool() == ToolType::Marker && !Actions::instance().isHolding(), "and back");
 
+#ifndef Q_OS_MACOS  // there it hides the app
         window.type(Qt::Key_H, Qt::ControlModifier);
         check(window.tool() == ToolType::Highlighter, "Ctrl+H is another shortcut, not a held H");
+#endif
         window.app.pickTool(ToolType::Pen);
 
         shortcuts().setHow(QStringLiteral("tool.eraser"), How::Hold);

@@ -488,6 +488,7 @@ See [LICENSE](./LICENSE) for details.
 | Caveat, Yozai     | OFL 1.1 | The letters that handwriting becomes, see [their page](./resources/fonts/README.md) |
 | ncnn              | BSD 3-Clause | Runs the network that reads handwriting |
 | PP-OCRv6          | Apache 2.0 | That network, by PaddlePaddle |
+| Lists of words    | CC BY-SA 4.0 | From FrequencyWords (film subtitles) and Wikipedia, for reading handwriting, see [their page](./tools/words/README.md) |
 | llama.cpp         | MIT     | Runs the large network for "Read thoroughly" |
 | PaddleOCR-VL      | Apache 2.0 | That network, by PaddlePaddle. Not in the packages, fetched after asking |
 | shaderc, glslang, SPIRV-Tools, SPIRV-Headers | Apache 2.0 and others | Programs for graphics chips, for "Read thoroughly" |

@@ -16,6 +16,15 @@
     <file>resources/translations/app_pt.qm</file>
     <!-- Which strokes are one line of writing. Made by tools/inklines -->
     <file alias="ocr/inklines.bin">resources/ocr/inklines.bin</file>
+    <!-- Words of some languages, and how usual they are. Made by tools/words -->
+    <file alias="ocr/words/en.words">resources/ocr/words/en.words</file>
+    <file alias="ocr/words/de.words">resources/ocr/words/de.words</file>
+    <file alias="ocr/words/fr.words">resources/ocr/words/fr.words</file>
+    <file alias="ocr/words/es.words">resources/ocr/words/es.words</file>
+    <file alias="ocr/words/pt.words">resources/ocr/words/pt.words</file>
+    <file alias="ocr/words/it.words">resources/ocr/words/it.words</file>
+    <file alias="ocr/words/nl.words">resources/ocr/words/nl.words</file>
+    <file alias="ocr/words/zh.pairs">resources/ocr/words/zh.pairs</file>
 </qresource>
     <!-- Not compressed: 10 MB that stay in the file until something is drawn with them -->
     <qresource prefix="/fonts">

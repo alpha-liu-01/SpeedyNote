@@ -81,7 +81,8 @@ file is mostly that list, written down.
 - **Fields (F5b)** are named rectangles, for example one per day. OCR reads each field by
   itself, which also helps recognition, and results can be found and exported by name
   (CSV, iCalendar).
-- F5a ships with a few built-in templates (calendar, Cornell, to-do) made in this format.
+- F5a ships with a few built-in templates (calendar, Cornell, to-do) made in this format. People add their own the way they add
+  styles and fonts: a folder in the app's data, and on phones and tablets a button, which all three need.
 
 **F6 Shapes.** *Done:* line, arrow, rectangle, ellipse, triangle and polygon, pulled open or drawn by hand and held still
 at the end. A shape stays editable: its corners, colour and width. Erasing a part of it turns it into ink, and undo brings it back.

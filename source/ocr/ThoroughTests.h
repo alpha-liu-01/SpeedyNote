@@ -279,7 +279,7 @@ private:
         const QVector<InkWord> rank{word("矩", 0, 20, 1), word("阵", 20, 40, 1), word("A的", 40, 80, 0.9), word("rank", 90, 150, 0.95), word("是", 160, 180, 1), word("二", 190, 210, 1)};
         check(both(QStringLiteral("矩阵A的$r_{an}k$是二"), 0.95f, rank) == QStringLiteral("矩阵A的rank是二"), both(QStringLiteral("矩阵A的$r_{an}k$是二"), 0.95f, rank));
         const QVector<InkWord> exam{word("in", 0, 40, 1), word("the", 60, 100, 1), word("exam", 110, 210, 0.98)};
-        check(both(QStringLiteral("in the example"), 0.5f, exam) == QLatin1String("in the exam") && both(QStringLiteral("in the example"), 0.9f, exam) == QLatin1String("in the example"), "the surer word");
+        check(both(QStringLiteral("in the example"), 0.5f, exam) == QLatin1String("in the exam") && both(QStringLiteral("in the example"), 0.97f, exam) == QLatin1String("in the example"), "the surer word");
         const QVector<InkWord> power{word("E", 0, 40, 1), word("=", 60, 100, 1), word("mc2", 110, 210, 0.7)};
         check(both(QStringLiteral("$$E=mc^2$$"), 0.9f, power) == QLatin1String("$$E=mc^2$$"), both(QStringLiteral("$$E=mc^2$$"), 0.9f, power));
         // All strokes are in words, in order, whatever it says

@@ -104,11 +104,7 @@ private:
         int* count = nullptr;
         QString engineId() const override { return QStringLiteral("shapes"); }
         bool isAvailable() const override { return true; }
-        QStringList availableLanguages() const override { return {}; }
-        void setLanguage(const QString&) override {}
-        QString language() const override { return {}; }
         void addStrokes(const QVector<VectorStroke>& more) override { strokes += more; }
-        void removeStrokes(const QVector<QString>&) override {}
         void clearStrokes() override { strokes.clear(); }
         QVector<Result> analyze() override
         {

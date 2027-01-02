@@ -257,6 +257,7 @@ inline const Setting<QStringList> thoroughChip{QStringLiteral("handwriting/thoro
 inline const Setting<double> thoroughSeconds{QStringLiteral("handwriting/thoroughSeconds"), 0};  // for a line
 inline const Setting<QStringList> thoroughLater{QStringLiteral("handwriting/thoroughLater")};  // notebooks that were begun
 inline const Declared<QString> madeTextFont(QStringLiteral("handwriting/madeTextFont"), QStringLiteral("hand"));  // what ink becomes: hand, print
+inline const Declared<QString> handFont(QStringLiteral("handwriting/font"));  // "hand" is this one of the user's own; empty: ours
 inline const Setting<bool> offeredScript{QStringLiteral("handwriting/offered"), false};
 inline const Declared<QString> ocrLanguage(QStringLiteral("ocrLanguage"));  // until beta1. What it was helps to offer a script
 

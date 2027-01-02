@@ -45,6 +45,7 @@ struct Ink {
     QVector<QVector<Piece>> pieces;          ///< What each of them is now
     QVector<StrokeWas::Pieces> ids;                ///< Of their pieces as they were written
     InkTidy::Paper paper;
+    QVector<InkLine> lines;                 ///< What was read there. The page forgets it once the ink is gone
 };
 
 /// All that is shown there and may be changed. @p without: strokes to leave alone

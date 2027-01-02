@@ -12,5 +12,24 @@ look the same on every device, two fonts are in every package. They are only loa
 Both are under the SIL Open Font License 1.1 ([Caveat](Caveat-OFL.txt), [Yozai](Yozai-OFL.txt)): they may be in a program, also in a sold one, and
 changed. They may not be sold by themselves, and a changed Yozai may not have "Y.Oz" or "YOz" in its name.
 
+## Your own
+
+Put font files (`.ttf`, `.otf` or `.ttc`) into the folder `fonts` where SpeedyNote keeps its data, next to `styles`, and start it again:
+
+| System | Folder |
+|---|---|
+| Linux | `~/.local/share/SpeedyNote/App/fonts/` |
+| Linux, Flatpak | `~/.var/app/org.speedynote.SpeedyNote/data/SpeedyNote/App/fonts/` |
+| Windows | `%APPDATA%\SpeedyNote\App\fonts\` |
+| Mac | `~/Library/Application Support/SpeedyNote/App/fonts/` |
+
+They are then in the list of fonts of every text box. Under Settings, Language, "Letters that look written", one of them can take the place of Caveat. Yozai
+stands in for Chinese signs that they don't have. A file that can't be read is left out. Another device needs the same font,
+or it takes one of its own.
+
+On Android and iPad this folder can't be reached so far.
+
+## How they are used
+
 Text boxes name only the first font. The second one stands in where that has no sign. An app without these
 fonts takes another one, and the text stays what it is.

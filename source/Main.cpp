@@ -2,6 +2,7 @@
 // SpeedyNote - Main Entry Point
 // ============================================================================
 
+#include <algorithm>
 #include <functional>
 #include <QApplication>
 #include <QTranslator>
@@ -116,14 +117,9 @@
 #include "app/DownloadTests.h"
 #include "app/ModelTests.h"
 #include "viewport/ObjectLocatorTests.h"
-#include "ocr/OcrRasterTests.h"
 #include "ocr/LineReaderTests.h"
-#include "ocr/OcrGoldenTests.h"
 #include "ocr/OcrBench.h"
 #include "ocr/InkLinesTests.h"
-#ifdef SPEEDYNOTE_HAS_VISION_OCR
-#include "ocr/OcrVisionTests.h"
-#endif
 #endif
 
 #ifdef SPEEDYNOTE_BENCH
@@ -207,7 +203,10 @@ static void loadTranslations(QApplication& app, QTranslator& translator)
     // catalogs (e.g. qtbase_zh_CN.qm exists; qtbase_zh.qm does not).
     QString fullLocale;
     QString langCode;
-    if (useSystemLanguage) {
+    const QStringList args = app.arguments();
+    if (std::any_of(args.begin(), args.end(), [](const QString& arg) { return arg.startsWith(QLatin1String("--test-")); })) {
+        langCode = fullLocale = QStringLiteral("en");  // the tests look for English texts
+    } else if (useSystemLanguage) {
         fullLocale = QLocale::system().name();
         langCode   = fullLocale.section('_', 0, 0);
     } else {
@@ -444,14 +443,6 @@ static int runTests(const QString& testType)
         success = ThoroughTests::runAll();
     } else if (testType == "line-reader") {
         success = LineReaderTests::runAllTests();
-    } else if (testType == "ocr-raster") {
-        success = OcrRasterTests::runAllTests();
-    } else if (testType == "ocr-golden") {
-        success = OcrGoldenTests::runAllTests();
-#ifdef SPEEDYNOTE_HAS_VISION_OCR
-    } else if (testType == "ocr-vision") {
-        success = OcrVisionTests::runAllTests();
-#endif
     }
 
     // What is to be deleted later isn't a leak, though there is no later here
@@ -906,12 +897,6 @@ int main(int argc, char* argv[])
             testToRun = "thorough";
         } else if (arg == "--test-line-reader") {
             testToRun = "line-reader";
-        } else if (arg == "--test-ocr-raster") {
-            testToRun = "ocr-raster";
-        } else if (arg == "--test-ocr-golden") {
-            testToRun = "ocr-golden";
-        } else if (arg == "--test-ocr-vision") {
-            testToRun = "ocr-vision";
         }
 #endif
 #ifdef SPEEDYNOTE_BENCH

@@ -26,16 +26,12 @@ public:
 
     QString engineId() const override { return QStringLiteral("bench"); }
     bool isAvailable() const override { return true; }
-    QStringList availableLanguages() const override { return {}; }
-    void setLanguage(const QString&) override {}
-    QString language() const override { return {}; }
     void addStrokes(const QVector<VectorStroke>& strokes) override
     {
         for (const VectorStroke& stroke : strokes) {
             m_box |= stroke.boundingBox;
         }
     }
-    void removeStrokes(const QVector<QString>&) override {}
     void clearStrokes() override { m_box = {}; }
     QVector<Result> analyze() override
     {

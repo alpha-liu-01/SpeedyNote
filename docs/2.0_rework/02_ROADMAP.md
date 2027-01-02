@@ -83,7 +83,7 @@ to 6.12.1 (`docs/ANDROID_BUG_TRACKING.md`).
                                                 P1 touch, A2, A4   A8, A10, W1–W3,
                                                                    I1, I2)
  Sync                                           S3b (CLI only)                      S3b (GUI)
- OCR                                                                                O1, O6, O5, O2  O3, O4
+ OCR                                                                                O1–O6 ✔         more words
  Asked for                                                                          F8b, U8, #406
 ```
 
@@ -186,11 +186,11 @@ short (§6). Each phase ends with something the group can try.
    - **F8b, formulas as people know them from LaTeX** (built 2026-12-31; [08 §2](08_FEATURES.md#2-new-features)): `$…$` in the line, `$$…$$` always on
      a line of its own and centred, also when it is typed over several lines. Tall formulas no longer run into the next line.
    - **U8, a style for Plasma** (built 2026-12-31; [04 §3](04_UI_AND_PLATFORM.md#styles)), chosen by itself there.
-2. **OCR that needs no grid** ([05 §3](05_OCR.md#3-what-20-does-reading-without-a-grid)): **O1** in a small form (what is
+2. **OCR that needs no grid**, built in January 2027 ([what it reached and what not](05_OCR.md#5-how-well-it-reads), [05 §3](05_OCR.md#3-what-20-does-reading-without-a-grid)): **O1** in a small form (what is
    right is measured, not guessed), then **O6** (finding lines and characters from the strokes), **O5** (one engine of our own on every system, the default
    wherever it reads better than the system's), then what of **O2** the numbers ask for. Most complaints come from Linux and Android.
-   The least certain part of 2.0: how good it gets is known only after O1. Decided on 2026-12-31: handwritten math is part of it, and recognized text no longer lies in boxes on the page; the ink itself can be selected, copied,
-   corrected, tidied up and turned into text.
+   Decided on 2026-12-31: handwritten math is part of it, and recognized text no longer lies in boxes on the page; the ink itself can be selected, copied,
+   corrected, tidied up and turned into text. O3 (lists of words) and O4 (a large model that can be fetched) came into 2.0.0 as well.
 3. **Sync in the app**: **S3a** and the GUI of **S3b**, WebDAV with automatic sync, labelled *Experimental*. It is a setting of a
    notes folder (F11). With it folder access on Android and iPad (**A9**, **I3**).
 4. **F5a**: page templates as files. **W4**: shell integration on Windows.
@@ -205,9 +205,12 @@ short (§6). Each phase ends with something the group can try.
 - Opacity and lock of layers: both are in the file and are drawn, but had no switch in the old UI either.
 - **F12**: things beside the page. More than two panes (F4).
 - Preview of the back gesture on Android 13 and newer. Qt has nothing for it yet.
-- **O4, A11**, a possible App Store release (D16), HarmonyOS on official Qt.
+- OCR: lists of words for more languages, the NPU of smaller Snapdragons.
+- **A11**, a possible App Store release (D16), HarmonyOS on official Qt.
 
 ### OCR
+**Built in January 2027**, all of it, O3 and O4 too. The engines of Windows, Apple and Google are gone: on the same pages ours makes fewer mistakes ([05 §5](05_OCR.md#5-how-well-it-reads)).
+
 **Changed on December 31, 2026:** O1 and O6 belong to 2.0.0 now, because that is what the community misses most. O3 (decoding with a
 language model) and O4 (other models) come after 2.0, unless O1 shows that one of them is what counts. O5 was among them until the same
 day: the engine that reads best runs only on Windows, and what works on one system only can't be the answer. Issue #380 (OCR does nothing in the Flatpak): the Flatpak reads and finds the text,
@@ -228,7 +231,7 @@ from the 1.6.3 release.
 | Android Back (A2) | Done for the old UI: menu or dialog, search, sidebars, selection, leaving the notebook (saved first), background. In beta1 also sheets, panels, choosing pages and text. | alpha3 and beta1 |
 | Adaptive icon and splash on Android (A4) | Done, with a themed icon | alpha3 |
 | Edge-to-edge on Android 15 and newer (A1) | Done in beta1, on all Android versions: the page goes on under the bars | beta1 |
-| OCR preprocessing (O2) | Open | 2.0.0, as far as O1 asks for it |
+| OCR preprocessing (O2) | Done: lines are drawn for the engine in a new way | 2.0.0 |
 
 ## 5. Release criteria for 2.0
 
@@ -242,7 +245,7 @@ from the 1.6.3 release.
 5. A v3 notebook opens, edits, saves as v4 and round-trips through `.snbx` on all
    platforms.
 6. OCR without a grid makes no more mistakes on the O1 set than with one today, in Chinese and
-   in English, on Windows, Android and Linux. The exact target is set after the O1 baseline.
+   in English, on Windows, Android and Linux. Reached in January 2027: one engine on every system ([05 §5](05_OCR.md#5-how-well-it-reads)).
 7. Killing the app at any moment, also in the middle of a save, loses at most the last
    few seconds and never the notebook.
 8. No separate top-level windows on Android and iPadOS.
@@ -278,7 +281,7 @@ F5a is now the first to go.
 | New chrome over the canvas brings back repaint bugs (black bars on Android and iPadOS) | Medium | Known cause and rule: next to a GPU canvas, at least one widget in the window stays non-opaque. Test on real devices early in U7. |
 | One maintainer, six platforms | High | Phase gates. Cut lines (§6). Keep the 1.x branch narrow (serious fixes only). |
 | Qt Quick makes the pen slower or needs too much memory on small devices | High | Measured in U0b on seven devices: pen lag is no worse than alpha2, memory is within the limits. Both are checked again when the real UI is built. |
-| **OCR stays unreliable without a grid** however well lines are found, because the engine itself misreads | Medium | O1 separates the two: lines given by hand against lines found. Grid mode stays. Nothing about OCR is promised before the numbers are there. |
+| **OCR stays unreliable without a grid** however well lines are found, because the engine itself misreads | Medium | O1 separates the two: lines given by hand against lines found. The numbers are there now ([05 §5](05_OCR.md#5-how-well-it-reads)). What is left: hasty and joined writing, and that few people's pages were measured. |
 | Nobody outside the group has tried anything since alpha1 when 2.0.0 comes out | High | A release candidate first. Every notebook of the group must open. The v3 copy stays for 30 days or longer. |
 | Sync data loss | Critical | Version history first. Merge property tests. Experimental label. Never silently drop. |
 

@@ -29,16 +29,13 @@ pacman -S mingw-w64-clang-x86_64-toolchain mingw-w64-clang-x86_64-cmake mingw-w6
 # Qt6
 pacman -S mingw-w64-clang-x86_64-qt6-base mingw-w64-clang-x86_64-qt6-tools mingw-w64-clang-x86_64-qt6-declarative mingw-w64-clang-x86_64-qt6-translations mingw-w64-clang-x86_64-qt6-svg mingw-w64-clang-x86_64-qt6-shadertools
 
-# Headers for the handwriting recognition of Windows, only for comparing
-pacman -S mingw-w64-clang-x86_64-cppwinrt
-
 # PDF (MuPDF and dependencies)
 pacman -S mingw-w64-clang-x86_64-mupdf mingw-w64-clang-x86_64-harfbuzz mingw-w64-clang-x86_64-freetype mingw-w64-clang-x86_64-libjpeg-turbo mingw-w64-clang-x86_64-openjpeg2 mingw-w64-clang-x86_64-gumbo-parser mingw-w64-clang-x86_64-mujs
 ```
 
 > **Note:** PDF export requires MuPDF. If `mingw-w64-clang-x86_64-mupdf` is not available, PDF export will be disabled on Windows. The app will still function normally for viewing and annotating PDFs.
 > ``mingw-w64-clang-x86_64-pkgconf`` is only used for ``lupdate-qt6.exe`` to parse the new translations.
-> **Handwriting** is read by the app itself, with a small model that is part of the source. The `cppwinrt` package is only for comparing it with the recognition of Windows (start with `SPEEDYNOTE_OCR=system`).
+> **Handwriting** is read by the app itself, with a small model that is part of the source. Nothing has to be installed for it.
 
 **For ARM64 systems:** Replace `x86_64` with `aarch64` in the commands above, and use `clangarm64` instead of `clang64` in the paths below. 
 

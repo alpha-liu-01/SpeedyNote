@@ -32,11 +32,6 @@ QStringList LineOcrEngine::broken() const
     return scripts;
 }
 
-void LineOcrEngine::removeStrokes(const QVector<QString>& strokeIds)
-{
-    m_strokes.removeIf([&](const VectorStroke& stroke) { return strokeIds.contains(stroke.id); });
-}
-
 QVector<OcrEngine::Result> LineOcrEngine::analyze()
 {
     // Nearly always it is one line, which InkReader has found and straightened. Only the bench

@@ -10,11 +10,14 @@
 > One engine reads on every system, and it is part of the app: PP-OCRv6 small, run by ncnn (`ocr/LineReader`). The line is
 > drawn for it from the strokes (`ocr/LinePicture`): straightened, and with its height taken from the small letters, so that an
 > "o" stays smaller than an "O". It is never squashed; long lines are cut between words. ML Kit and ONNX Runtime are gone.
-> Windows Ink and Apple Vision are only used for comparing (`SPEEDYNOTE_OCR=system`).
+> Then lists of words in seven languages (`ocr/LineWords`, `tools/words`) choose between what the network takes for possible. That was O3
+> below. It takes a fifth to three quarters off the wrong characters in those languages, and hardly any time.
+> Windows Ink and Apple Vision are gone: on the same pages they made more mistakes (numbers in section 5).
 > Handwriting is read by itself in all notebooks, unless somebody turns it off (`app/Ocr`): what was written and what can be seen
 > first, the rest of the open notebook while nothing else happens and the battery isn't low. Korean, Cyrillic and Greek are
 > files that are fetched when they are ticked (`app/AlsoRead`, `ocr/ReaderFiles`).
-> What follows describes how it was before. Next: a large model for math and hard handwriting.
+> A large model that can be fetched reads formulas and hard handwriting when asked. Ink can be tidied up or made into text (section 3).
+> Sections 1, 2 and 4 describe how it was before and what was planned. How well it reads now is in section 5.
 
 ---
 
@@ -165,7 +168,7 @@ there, which is no base to build on. So:
   So do lines with a formula that nobody has read thoroughly, also within a sentence (x²): the small engine sees the letters, but not how they stand.
 - **"Back to my ink"** gives the same strokes, with the same ids. They are in the notebook
   ([format](../FORMAT_V4.md#ink-that-was-made-into-something-else)). What took the large model long isn't read again.
-- The letters are those of a handwriting font, or of any other. Two are in every package (`resources/fonts/README.md`).
+- The letters are those of a handwriting font, or of any other. Two are in every package, and people can add their own (`resources/fonts/README.md`).
 - A whole notebook is done page by page with one more in memory, and the step to undo it is in a file of the cache.
 
 **O1, small.** 20 to 30 pages by several people, in Chinese, English and both mixed: neat and fast, small and large, slanted, on
@@ -195,6 +198,42 @@ without a single mistake, so it isn't perfect either. A commercial engine such a
 | O1 | Eval set and benchmark runner | M | Baseline CER for all engines committed |
 | O6 | Lines and characters from the strokes (§3). In 2.0.0 | M | Without a grid no more mistakes than with one today; the target after O1 |
 | O2 | Preprocessing fixes | S–M | Linux Latin CER improves measurably on O1, with no regression on macOS Vision (they share the rasterizer) |
-| O3 | Beam search and lexicon | M | Further CER drop on Latin |
+| O3 | Beam search and lexicon. **Done**, for seven languages and for pairs of Chinese characters | M | Further CER drop on Latin |
 | O4 | Model evaluation and selection | M | A decision record. Optional model downloads wired through the existing on-demand downloader. |
 | O5 | One engine of our own on every system (§3). In 2.0.0 | L | Linux, Android with and without Google services, Windows and macOS read the O1 pages with it, equally well |
+
+## 5. How well it reads
+
+Measured in January 2027. Wrong characters in percent, without counting capitals, spaces and formulas. Lower is better. "Small" is the
+engine in the app, with and without the lists of words; "large" is "Read thoroughly". All of them got the lines that our network finds, except in
+the last column, where Apple Vision looked at the whole page by itself.
+
+| Pages | Small, without lists | **Small** | **Large** | Apple Vision, our lines | Apple Vision, alone |
+|---|---|---|---|---|---|
+| English sentences by 170 people ([BRUSH](https://github.com/brownvc/decoupled-style-descriptors)) | 8.0 | **5.6** | **4.2** | 9.0 | 9.3 |
+| Real pages of notes, 8 notebooks ([Xournal++](https://huggingface.co/datasets/PellelNitram/xournalpp_htr_benchmark)) | 12.9 | **8.4** | **7.4** | 15.2 | 63.6 |
+| German words by one person ([v2testing, v3testing](https://huggingface.co/finnbusse)) | 7.8 | **2.1** | **1.7** | 3.4 | 28.9 |
+| Hasty notes by one person, English | 15.5 | **6.5** | **0.5** | 95.6 | 98.1 |
+| The same person, Chinese | 6.0 | **3.3** | **2.2** | 38.8 | 84.7 |
+| The same person, both in one line | 16.8 | **9.1** | **2.7** | 83.1 | 81.2 |
+
+Windows Ink on the same hasty notes: Chinese 7.1, both mixed 66.1. It can't be compared in English, because the system of the test tablet has
+only the Chinese recognizer. The pages were only used for measuring: nothing was trained with them, and they are in no package. One
+person's pages say little about how others fare; pages by more people are still welcome.
+
+**What the aims were:** at most 10 % wrong on public English pages with the small engine: reached. At most 6 % with the large one: reached for
+the 170 people, missed on the eight notebooks (7.4). German a third better than before, at most 9 % with the large one: reached. At least as good as Windows Ink
+without a grid: reached, as far as it could be compared.
+
+**Marking doubt:** the words that are marked as unsure contain about 86 % of all wrong ones, and 10 % of the right ones are marked as well.
+
+**What it can't read well:**
+
+- Formulas, with the small engine. They need "Read thoroughly", and even then an exponent or an index goes wrong now and then.
+- Very hasty or joined writing. On pages that were traced from photos of fast writing, a quarter of the characters is wrong with the small engine.
+- Spelling mistakes: "Read thoroughly" sometimes corrects them instead of reading what is there.
+- Names, abbreviations and technical words: the lists of words don't know them. What was read clearly stays as it is.
+- Languages without a list, such as Polish or Swedish: read as before, without the help.
+- Korean, Cyrillic and Greek have to be ticked first, and were only tested with handwriting fonts.
+- Arabic, Hebrew, Hindi, Thai and others aren't read at all.
+- Writing in a circle, upside down or across a drawing: not tested.

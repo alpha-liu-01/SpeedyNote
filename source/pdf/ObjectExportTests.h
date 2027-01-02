@@ -438,7 +438,7 @@ inline void testTextAndLinks()
                                 QString::fromUtf8("日本語 – 人 one two"), QStringLiteral("office file"),
                                 QString::fromUtf8("Привет"), QStringLiteral("turned"),
                                 QStringLiteral("and more")}) {
-        check(text.contains(word), QStringLiteral("the text \"%1\" is found").arg(word));
+        check(text.contains(word), QStringLiteral("the text \"%1\" is found in \"%2\"").arg(word, text));
     }
     const auto places = [&](const QString& address) {
         QVector<QRectF> rects;

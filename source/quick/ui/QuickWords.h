@@ -48,6 +48,7 @@ class QuickWords final : public QObject
     Q_PROPERTY(qreal upper READ upper WRITE setUpper NOTIFY roomChanged)
     Q_PROPERTY(qreal lower READ lower WRITE setLower NOTIFY roomChanged)
     Q_PROPERTY(QStringList fonts READ fonts CONSTANT)
+    Q_PROPERTY(QVariantList handFonts READ handFonts CONSTANT)  ///< To choose from, as [setting, name]; empty if there is only ours
     Q_PROPERTY(QVariantList sizes READ sizes CONSTANT)
 
 public:
@@ -67,6 +68,7 @@ public:
     qreal lower() const { return m_lower; }
     void setLower(qreal y);
     QStringList fonts() const;
+    QVariantList handFonts() const;
     QVariantList sizes() const;
 
     /// @p of: "typing", "box" (also `opacity`, 0 to 1, and `border`) or "new"

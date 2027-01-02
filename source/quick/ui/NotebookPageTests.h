@@ -44,6 +44,7 @@
 #include "../../ocr/OcrBench.h"
 #include "../../ocr/ReaderFiles.h"
 #include "../../strokes/Says.h"
+#include "../../text/HandFonts.h"
 #include "../../viewport/tools/StrokeTiles.h"
 
 #include <QInputMethod>
@@ -52,6 +53,7 @@
 #include <QElapsedTimer>
 #include <QMimeData>
 #include <QScopedValueRollback>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <cmath>
@@ -4703,10 +4705,35 @@ private:
             all += text->styled.toPlain() + QLatin1Char('\n');
         }
         check(all.contains(QLatin1String("catalyst")), qPrintable(QStringLiteral("it says what was written: ") + all));
-        check(stage.click("remakeBar", "choice1") && remade.letters() == QLatin1String("print"), "in print");
+        // Whoever looks at it for a while: the page is read again, and has no ink any more
+        stage.notebook()->page(0)->inkText = InkText();
+        check(stage.click("remakeBar", "choice1") && remade.letters() == QLatin1String("print") && !textsOf(stage).isEmpty(), "in print");
         Q::pump(300);
         shot(stage, "remake_print");
         check(stage.click("remakeBar", "choice0") && stage.click("remakeDone"), "and by hand");
+
+        // A font of one's own in the place of ours
+        {
+            const QTemporaryDir fonts;
+            QFile ours(QStringLiteral(":/fonts/Caveat.ttf")), mine(fonts.filePath(QStringLiteral("mine.ttf")));
+            check(ours.open(QIODevice::ReadOnly) && mine.open(QIODevice::WriteOnly), "a font file");
+            mine.write(ours.readAll().replace(QByteArray("\0C\0a\0v\0e\0a\0t", 12), QByteArray("\0K\0a\0v\0e\0e\0t", 12)));
+            mine.close();
+            HandFonts::setUserFolder(fonts.path());
+            stage.app.openSettings(QStringLiteral("language"));
+            Q::pump(500);
+            shot(stage, "remake_own_font");
+            check(Remake::handFont() == HandFonts::family(), "ours, unless somebody chooses");
+            Settings::set(Option::handFont, QStringLiteral("Kaveet"));
+            check(Remake::handFont() == QLatin1String("Kaveet"), "one's own");
+            HandFonts::setUserFolder(QString());
+            check(Remake::handFont() == HandFonts::family(), "ours, if that one is gone");
+            Settings::remove(Option::handFont);
+            while (!stage.app.cover().isEmpty() && stage.app.back()) {
+                Q::pump(50);
+            }
+            Q::pump(300);
+        }
 
         // After closing, and after moving it
         check(!textsOf(stage).isEmpty(), "it stays");
@@ -4720,6 +4747,10 @@ private:
         check(textsOf(stage).isEmpty() && inkOf(stage) == before, "Back to my ink: the same strokes");
         shot(stage, "remake_back");
         check(!remade.isRemade(Remake::Page), "nothing is left to go back from");
+        if (!wait([&] { return !stage.notebook()->page(0)->inkText.lines.isEmpty(); }, 30000)) {
+            check(false, "it is read again");
+            return;
+        }
 
         // The sheet and the menu
         stage.app.talk().open(QStringLiteral("remake"));

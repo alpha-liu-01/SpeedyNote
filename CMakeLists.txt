@@ -19,23 +19,10 @@ option(ENABLE_DEBUG_OUTPUT "Enable verbose debug output (qDebug prints)" OFF)
 option(ENABLE_SANITIZERS "Enable AddressSanitizer + LeakSanitizer for memory debugging" OFF)
 option(ENABLE_BENCHMARK "Build the scripted canvas benchmark (--bench-pdf); Qt 6 desktop only" OFF)
 option(ENABLE_INPUT_RECORDER "Record touch and pen gestures (--record-input; on Android and iOS the app is only that)" OFF)
-# The engines of Windows and macOS are only there to compare ours with (SPEEDYNOTE_OCR=system).
-# Windows Ink defaults to ON for 64-bit Qt6 Windows builds and can be turned
-# off with -DSPEEDYNOTE_ENABLE_WINDOWS_INK_OCR=OFF (e.g. on toolchains where
-# cppwinrt does not build). USE_QT5 is declared further down, but a -DUSE_QT5=ON
-# given on the command line is already in the cache at this point.
-if(WIN32 AND NOT USE_QT5 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
-    set(_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT ON)
-else()
-    set(_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT OFF)
-endif()
-option(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR "Enable Windows Ink handwriting recognition (requires Windows 10 1703+, 64-bit Qt6)" ${_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT})
-option(SPEEDYNOTE_ENABLE_VISION_OCR "Enable Apple Vision OCR (macOS)" OFF)
 
 if(ENABLE_DEBUG_OUTPUT)
     add_compile_definitions(SPEEDYNOTE_DEBUG)
-    # Absolute source dir so debug-only golden-image tests can locate baselines
-    # under tests/ocr/golden/ at runtime (see source/ocr/OcrGoldenTests.h).
+    # Where the tests find tests/
     add_compile_definitions(SPEEDYNOTE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     message(STATUS "Debug output: ENABLED")
 else()
@@ -82,19 +69,8 @@ endif()
 # desktop" test in this file needs an explicit "AND NOT OHOS", and every OHOS
 # branch below must come *before* the corresponding UNIX one.
 
-# Auto-enable Apple Vision OCR on macOS desktop (APPLE is true for iOS too,
-# so the explicit "AND NOT IOS" guard is required).
+# The macOS helpers are Objective-C++ (.mm), otherwise it is only C and C++ there
 if(APPLE AND NOT IOS)
-    set(SPEEDYNOTE_ENABLE_VISION_OCR ON CACHE BOOL "" FORCE)
-    message(STATUS "Apple Vision OCR: ENABLED")
-endif()
-
-# The Vision bridge and the macOS dark-mode helper are Objective-C++ (.mm).
-# macOS desktop builds otherwise use only C/C++, so OBJCXX must be enabled
-# explicitly. The macOS
-# clause is separate from the Vision one so the platform helper still builds if
-# Vision OCR is ever turned off.
-if(SPEEDYNOTE_ENABLE_VISION_OCR OR (APPLE AND NOT IOS))
     enable_language(OBJCXX)
 endif()
 
@@ -176,14 +152,6 @@ if(WIN32)
         find_package(PkgConfig REQUIRED)
     endif()
     # Poppler removed - using MuPDF exclusively for PDF rendering
-
-    # Windows Ink OCR: the default (ON for 64-bit Qt6) is set with the option at
-    # the top of this file; -DSPEEDYNOTE_ENABLE_WINDOWS_INK_OCR=ON/OFF overrides it.
-    if(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR)
-        message(STATUS "Windows Ink OCR: ENABLED")
-    else()
-        message(STATUS "Windows Ink OCR: DISABLED")
-    endif()
 
     # MuPDF for PDF export
     if(CMAKE_SIZEOF_VOID_P EQUAL 4)
@@ -1137,6 +1105,9 @@ set(OCR_SOURCES
     source/ocr/LinePicture.cpp
     source/ocr/LineReader.cpp
     source/ocr/LineReaderData.cpp
+    source/ocr/LineWords.cpp
+    source/ocr/SignPairs.cpp
+    source/ocr/WordList.cpp
     source/ocr/ReadBefore.cpp
     source/ocr/ReaderFiles.cpp
     source/ocr/ThoroughReader.cpp
@@ -1157,35 +1128,9 @@ set(SN_READER_FILE ${CMAKE_CURRENT_SOURCE_DIR}/resources/ocr/reader.bin)
 set_source_files_properties(source/ocr/LineReaderData.cpp PROPERTIES
     COMPILE_DEFINITIONS "SPEEDYNOTE_READER_FILE=\"${SN_READER_FILE}\"" OBJECT_DEPENDS ${SN_READER_FILE})
 if(NOT MSVC)
-    set_source_files_properties(source/ocr/LinePicture.cpp source/ocr/LineReader.cpp PROPERTIES
+    set_source_files_properties(source/ocr/LinePicture.cpp source/ocr/LineReader.cpp source/ocr/LineWords.cpp source/ocr/SignPairs.cpp source/ocr/WordList.cpp PROPERTIES
         COMPILE_OPTIONS "-O2;-fno-fast-math;-ffp-contract=off")
 endif()
-# For image-OCR backends (macOS Vision)
-if(NOT ANDROID AND NOT IOS)
-    list(APPEND OCR_SOURCES
-        source/ocr/OcrStrokeRasterizer.cpp
-        source/ocr/engines/RasterOcrEngine.cpp)
-endif()
-if(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR)
-    list(APPEND OCR_SOURCES source/ocr/engines/WindowsInkOcrEngine.cpp)
-    # C++/WinRT headers require C++20 for coroutine support
-    set_source_files_properties(source/ocr/engines/WindowsInkOcrEngine.cpp
-        PROPERTIES COMPILE_OPTIONS "-std=c++20")
-endif()
-if(SPEEDYNOTE_ENABLE_VISION_OCR)
-    # Apple Vision backend (macOS); shares the RasterOcrEngine base above.
-    list(APPEND OCR_SOURCES source/ocr/engines/VisionOcrEngine_macos.mm)
-    # -Werror=unguarded-availability turns "this API is newer than the
-    # deployment target" into a compile error. The VNRecognizeTextRequest use
-    # here is macOS 10.15+ and already guarded at runtime via NSClassFromString,
-    # but with the deployment target at 12.0 any newly-adopted Vision API would
-    # otherwise compile quietly and crash on an older Mac.
-    set_source_files_properties(source/ocr/engines/VisionOcrEngine_macos.mm
-        PROPERTIES
-            LANGUAGE OBJCXX
-            COMPILE_OPTIONS "-Werror=unguarded-availability")
-endif()
-
 # PDF abstraction layer
 # As of v1.2.1, SpeedyNote uses MuPDF exclusively on all platforms:
 # - Eliminates symbol conflicts between MuPDF and Poppler/OpenJPEG
@@ -1625,10 +1570,6 @@ if(WIN32)
     else()
         message(FATAL_ERROR "MuPDF is required for PDF support")
     endif()
-    if(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR)
-        target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_HAS_WINDOWS_INK)
-        list(APPEND PLATFORM_LIBS windowsapp)
-    endif()
     target_link_libraries(speedynote ${PLATFORM_LIBS})
 
 elseif(IOS)
@@ -1656,12 +1597,6 @@ elseif(APPLE)
         message(STATUS "Linking MuPDF for PDF rendering and export")
     else()
         message(FATAL_ERROR "MuPDF is required for PDF support on macOS. Install with: brew install mupdf")
-    endif()
-    if(SPEEDYNOTE_ENABLE_VISION_OCR)
-        target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_HAS_VISION_OCR)
-        list(APPEND PLATFORM_LIBS
-            "-framework Vision" "-framework CoreGraphics" "-framework Foundation")
-        message(STATUS "Apple Vision OCR: linking Vision/CoreGraphics/Foundation")
     endif()
     list(APPEND PLATFORM_LIBS "-framework AppKit" "-framework IOKit")  # MacServices
     target_link_libraries(speedynote ${PLATFORM_LIBS})

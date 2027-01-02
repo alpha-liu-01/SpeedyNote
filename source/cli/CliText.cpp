@@ -51,7 +51,7 @@ int handleText(const QCommandLineParser& parser)
     bool canRead = false;
     if (!parser.isSet(QStringLiteral("known"))) {
         QObject::connect(&reader, &InkReader::engineReady, &reader, [&](bool available) { canRead = available; });
-        reader.setEngine(OcrEngine::createBest());
+        reader.setEngine(OcrEngine::create());
     }
 
     const bool json = parser.isSet(QStringLiteral("json"));

@@ -122,7 +122,7 @@ bool InkReader::waitForPen() const
 void InkReader::initEngine()
 {
     BackgroundThread::giveWay();
-    setEngine(OcrEngine::createBest());
+    setEngine(OcrEngine::create());
 }
 
 void InkReader::setEngine(std::unique_ptr<OcrEngine> engine)

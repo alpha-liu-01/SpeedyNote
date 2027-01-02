@@ -17,16 +17,11 @@ public:
     /// With the further scripts behind it, see InkText::isOutdated()
     QString engineId() const override { return (QStringList(QStringLiteral("speedynote")) + m_also).join(QLatin1Char(' ')); }
     bool isAvailable() const override { return true; }
-    /// None to choose from: it reads Latin letters, Chinese and Japanese in one line
-    QStringList availableLanguages() const override { return {}; }
-    void setLanguage(const QString&) override {}
-    QString language() const override { return {}; }
     void setAlso(const QStringList& scripts) override;
     QStringList broken() const override;
     bool providesConfidence() const override { return true; }
 
     void addStrokes(const QVector<VectorStroke>& strokes) override { m_strokes += strokes; }
-    void removeStrokes(const QVector<QString>& strokeIds) override;
     void clearStrokes() override { m_strokes.clear(); }
     QVector<Result> analyze() override;
     void setPause(std::function<bool()> pause) override { m_reader.setPause(std::move(pause)); }

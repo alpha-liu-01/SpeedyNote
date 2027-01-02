@@ -11,10 +11,13 @@
 // Other scripts have files of their own, which aren't in the program (setAlso). Each of them
 // looks at the line first, and the program's only if none finds its script there.
 //
+// Then LineWords looks for words in what it says.
+//
 // It is loaded when the first line is read. Not for more than one thread at a time.
 // ============================================================================
 
 #include "LinePicture.h"
+#include "LineWords.h"
 
 #include <QString>
 #include <QStringList>
@@ -57,16 +60,13 @@ public:
     /// Asked before each picture that the network looks at. False: read() gives nothing
     void setPause(std::function<bool()> pause) { m_pause = std::move(pause); }
 
-    /// Gives back the memory (some 40 MB). The next line loads it again.
+    /// Gives back the memory (some 50 MB). The next line loads it again.
     void unload();
     bool isLoaded() const { return !m_nets.empty(); }
 
 private:
     struct Net;
-    struct Choice {
-        int sign;
-        float sure;
-    };
+    using Choice = LineWords::Choice;
     struct Sign : Character {
         int first = 0, last = 0;  ///< Columns of what the network said
     };
@@ -76,6 +76,8 @@ private:
         QVector<Sign> signs;
         double doubt = 0;                          ///< The sum over the columns, 0 is none
         const Net* net = nullptr;                  ///< Who says so
+        LinePicture place;                         ///< Without its pixels
+        std::vector<LineWords::Word> words;        ///< What is known about its words. Signs as in `signs`
         double sure() const;                       ///< On average
     };
     bool load();
@@ -84,9 +86,12 @@ private:
     Reading look(const Net& net, const LinePicture& picture);
     std::vector<Reading> look(const Net& net, const std::vector<LinePicture::Stroke>& line, const LinePicture& picture);
     std::vector<Reading> look(const std::vector<LinePicture::Stroke>& line, const LinePicture& picture);
+    void useWords(std::vector<Reading>& line);
+    static void findPlaces(Reading& reading);
     QStringList others(const Reading& reading, int from, int to) const;
 
     std::vector<std::unique_ptr<Net>> m_nets;  ///< That of the program first
+    std::unique_ptr<LineWords> m_words;        ///< For that one
     QStringList m_also, m_broken;
     std::function<bool()> m_pause;
     bool m_failed = false, m_stopped = false;

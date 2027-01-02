@@ -895,8 +895,8 @@ static Said withSurer(const Said& said, const QVector<InkWord>& small)
             }
         }
         // "rank" is no formula, and neither is CO2
-        const bool isTheirs = hasFormula ? isUnsure || (!hasCommand && isWord && letters >= 2 && sure >= 0.8f)
-                                         : sure >= 0.9f && least < 0.7f && mineSays != plain(theirsSays);
+        const bool isTheirs = hasFormula ? isUnsure || (!hasCommand && isWord && letters >= 2 && sure >= 0.7f)
+                                         : ((sure >= 0.9f && least < 0.95f) || (sure >= 0.5f && least < 0.7f)) && mineSays != plain(theirsSays);
         if (!isTheirs) {
             continue;
         }

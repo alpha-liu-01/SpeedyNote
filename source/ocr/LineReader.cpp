@@ -108,6 +108,7 @@ bool LineReader::load()
         return false;
     }
     m_nets.push_back(std::move(own));
+    m_words = std::make_unique<LineWords>(m_nets.front()->signs);
     m_broken.clear();
     for (const QString& path : std::as_const(m_also)) {
         QFile file(path);
@@ -134,6 +135,7 @@ void LineReader::setAlso(const QStringList& files)
 void LineReader::unload()
 {
     m_nets.clear();
+    m_words.reset();
 }
 
 // ============================================================================
@@ -153,6 +155,9 @@ LineReader::Reading LineReader::look(const Net& net, const LinePicture& picture)
 {
     Reading reading;
     reading.net = &net;
+    reading.place.width = picture.width;
+    reading.place.left = picture.left;
+    reading.place.scale = picture.scale;
     m_stopped = m_stopped || (m_pause && !m_pause());
     if (m_stopped) {
         return reading;
@@ -177,13 +182,13 @@ LineReader::Reading LineReader::look(const Net& net, const LinePicture& picture)
     }
 
     // ----- The likeliest signs of each column. The first one of all is "nothing" -----
-    constexpr size_t kChoices = 6;
+    constexpr size_t kChoices = 16;
     reading.columns.reserve(size_t(out.h));
     for (int t = 0; t < out.h; ++t) {
         const float* row = out.row(t);
         std::vector<Choice> best;
         for (int k = 0; k < out.w; ++k) {
-            if (row[k] < 0.001f || (best.size() == kChoices && row[k] <= best.back().sure)) {
+            if (row[k] < 0.0001f || (best.size() == kChoices && row[k] <= best.back().sure)) {
                 continue;
             }
             best.insert(std::find_if(best.begin(), best.end(), [&](const Choice& c) { return c.sure < row[k]; }), {k, row[k]});
@@ -215,34 +220,90 @@ LineReader::Reading LineReader::look(const Net& net, const LinePicture& picture)
         }
         last = choice.sign;
     }
+    return reading;
+}
 
+/// Where the signs are along the line, and which may have dots
+void LineReader::findPlaces(Reading& reading)
+{
+    const int columns = int(reading.columns.size());
     for (Sign& sign : reading.signs) {
         static const QString plain = QStringLiteral("aouAOU"), dotted = QStringLiteral("äöüÄÖÜ"), barred = QStringLiteral("āōūĀŌŪ");
         const qsizetype which = sign.text.size() == 1 ? plain.indexOf(sign.text) : -1;
-        for (int t = std::max(0, sign.first - 1); which >= 0 && t <= std::min(sign.last + 1, out.h - 1); ++t) {
+        for (int t = std::max(0, sign.first - 1); which >= 0 && t <= std::min(sign.last + 1, columns - 1); ++t) {
             for (const Choice& choice : reading.columns[size_t(t)]) {
-                const QString& other = net.signs[choice.sign];
-                sign.mayHaveDots = sign.mayHaveDots || other == dotted[which] || other == barred[which];
+                const QString& other = reading.net->signs[choice.sign];
+                sign.mayHaveDots = sign.mayHaveDots || (choice.sure >= 0.001f && (other == dotted[which] || other == barred[which]));
             }
         }
     }
 
-    // ----- Where they are. The network points at the middle, and between two is the border -----
-    const double step = double(picture.width) / std::max(out.h, 1);
+    // The network points at the middle, and between two is the border
+    const double step = double(reading.place.width) / std::max(columns, 1);
     const auto middle = [](const Sign& sign) { return (sign.first + sign.last + 1) / 2.0; };
     const auto wide = [](const Sign& sign) { return !sign.text.isEmpty() && isCjkLikeChar(sign.text[0]) ? 2.0 : 1.0; };
     double edge = 0;
     for (qsizetype i = 0; i < reading.signs.size(); ++i) {
         Sign& own = reading.signs[i];
-        own.from = picture.along(edge * step);
-        edge = out.h;
+        own.from = reading.place.along(edge * step);
+        edge = columns;
         if (i + 1 < reading.signs.size()) {
             const Sign& next = reading.signs[i + 1];
             edge = middle(own) + (middle(next) - middle(own)) * wide(own) / (wide(own) + wide(next));
         }
-        own.to = picture.along(edge * step);
+        own.to = reading.place.along(edge * step);
     }
-    return reading;
+}
+
+/// Puts words in the place of what only looks like one
+void LineReader::useWords(std::vector<Reading>& line)
+{
+    std::vector<LineWords::Part> parts;
+    std::vector<size_t> whose;
+    for (size_t i = 0; i < line.size(); ++i) {
+        if (line[i].net != m_nets.front().get()) {
+            continue;  // the further scripts have no lists yet
+        }
+        LineWords::Part part{&line[i].columns, {}};
+        for (const Sign& sign : std::as_const(line[i].signs)) {
+            part.signs.push_back({sign.text, sign.first, sign.last, sign.sure});
+        }
+        parts.push_back(std::move(part));
+        whose.push_back(i);
+    }
+    std::vector<LineWords::Word> words = m_words->of(parts);
+    for (size_t p = 0; p < parts.size(); ++p) {
+        Reading& reading = line[whose[p]];
+        QVector<Sign> signs;
+        int at = 0;
+        for (LineWords::Word& word : words) {
+            if (word.part != int(p)) {
+                continue;
+            }
+            signs += reading.signs.mid(at, word.from - at);
+            at = word.to;
+            const int from = int(signs.size());
+            if (word.isNew) {
+                for (const LineWords::Sign& own : word.signs) {
+                    Sign sign;
+                    sign.text = own.text;
+                    sign.first = own.first;
+                    sign.last = own.last;
+                    sign.sure = own.sure;
+                    signs.append(sign);
+                }
+            } else {
+                signs += reading.signs.mid(word.from, word.to - word.from);
+            }
+            word.from = from;
+            word.to = int(signs.size());
+            for (int i = from; word.isKnown && i < word.to; ++i) {
+                signs[i].sure = word.sure;  // of the word, as its letters may be anything
+            }
+            reading.words.push_back(std::move(word));
+        }
+        reading.signs = signs + reading.signs.mid(at);
+    }
 }
 
 QStringList LineReader::others(const Reading& reading, int from, int to) const
@@ -257,7 +318,7 @@ QStringList LineReader::others(const Reading& reading, int from, int to) const
     };
     using Signs = std::vector<int>;
     std::map<Signs, Chance> ways{{Signs(), Chance{1, 0}}};
-    constexpr size_t kWays = 12;
+    constexpr size_t kWays = 12, kMostChoices = 6;
     for (int t = begin; t < end; ++t) {
         const std::vector<Choice>& column = reading.columns[size_t(t)];
         if (column.front().sign == 0 && column.front().sure > 0.999f) {
@@ -268,7 +329,8 @@ QStringList LineReader::others(const Reading& reading, int from, int to) const
         }
         std::map<Signs, Chance> next;
         for (const auto& [signs, chance] : ways) {
-            for (const Choice& choice : column) {
+            for (size_t c = 0; c < std::min(column.size(), kMostChoices); ++c) {
+                const Choice& choice = column[c];
                 const double sure = double(choice.sure);
                 if (choice.sign == 0) {
                     next[signs].nothing += chance.all() * sure;
@@ -538,9 +600,18 @@ QVector<LineReader::Word> LineReader::read(const std::vector<LinePicture::Stroke
             return {};
         }
     }
-    for (const Reading& reading : readings) {
+    useWords(readings);
+    for (Reading& reading : readings) {
+        findPlaces(reading);
         int from = 0;
         bool space = !words.isEmpty();
+        const auto textSize = [](const Reading& all, int first, int end) {
+            qsizetype size = 0;
+            for (int i = first; i < end; ++i) {
+                size += all.signs[i].text.size();
+            }
+            return size;
+        };
         const auto finish = [&](int to) {
             if (to > from) {
                 Word word;
@@ -550,7 +621,15 @@ QVector<LineReader::Word> LineReader::read(const std::vector<LinePicture::Stroke
                     word.text += reading.signs[i].text;
                     word.sure = std::min(word.sure, reading.signs[i].sure);
                 }
-                if (word.sure < 0.99) {
+                const auto known = std::find_if(reading.words.begin(), reading.words.end(), [&](const LineWords::Word& own) { return own.from >= from && own.to <= to; });
+                if (known != reading.words.end()) {
+                    const QString before = word.text.left(textSize(reading, from, known->from)), after = word.text.mid(textSize(reading, from, known->to));
+                    for (const QString& other : std::as_const(known->others)) {
+                        word.others.append(before + other + after);
+                    }
+                    word.others.removeAll(word.text);
+                }
+                if (word.others.isEmpty() && word.sure < 0.99) {
                     word.others = others(reading, from, to);
                 }
                 words.append(word);

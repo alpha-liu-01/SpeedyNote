@@ -158,9 +158,9 @@ inline bool testPages()
         }
         InkLineFinder finder;
         QVector<QSet<QString>> found;
-        for (const StrokeLineGroup& group : finder.linesOf(page.strokes)) {
+        for (const InkLineFinder::Line& group : finder.find(page.strokes)) {
             QSet<QString> ids;
-            for (const int i : group.strokeIndices)
+            for (const int i : group.strokes)
                 ids.insert(page.strokes[i].id);
             found.append(ids);
         }
@@ -310,10 +310,10 @@ inline bool testFinder()
         all.append(stroke(ink[i], int(i)));
     const auto same = [&](InkLineFinder& finder, const QVector<VectorStroke>& strokes) {
         InkLineFinder fresh;
-        const auto a = finder.linesOf(strokes), b = fresh.linesOf(strokes);
+        const auto a = finder.find(strokes), b = fresh.find(strokes);
         bool equal = a.size() == b.size();
         for (qsizetype i = 0; equal && i < a.size(); ++i)
-            equal = a[i].strokeIndices == b[i].strokeIndices && a[i].boundingRect == b[i].boundingRect;
+            equal = a[i].strokes == b[i].strokes && a[i].math == b[i].math && a[i].slope == b[i].slope;
         return equal;
     };
     InkLineFinder finder;
@@ -333,7 +333,7 @@ inline bool testFinder()
     for (int i = 0; i < 60; ++i) {  // always at the same place
         now.insert(10, all[181]);
         now[10].id = QStringLiteral("x%1").arg(i);
-        finder.linesOf(now);
+        finder.find(now);
     }
     ok &= check(same(finder, now), "many between two others");
 
@@ -347,7 +347,7 @@ inline bool testFinder()
     for (auto& s : marked)
         s.color.setAlpha(128);
     ok &= check(InkLineFinder::markersIn(marked).count(true) == 0, "writing with a marker");
-    ok &= check(finder.linesOf({}).isEmpty(), "nothing");
+    ok &= check(finder.find({}).isEmpty(), "nothing");
     qDebug() << (ok ? "PASS" : "FAIL") << "- strokes of a page";
     return ok;
 }
@@ -358,12 +358,8 @@ public:
     explicit CountingEngine(int* asked) : m_asked(asked) {}
     QString engineId() const override { return QStringLiteral("count ") + m_also.join(QLatin1Char(' ')); }
     bool isAvailable() const override { return true; }
-    QStringList availableLanguages() const override { return {}; }
-    void setLanguage(const QString&) override {}
-    QString language() const override { return {}; }
     void setAlso(const QStringList& scripts) override { m_also = scripts; }
     void addStrokes(const QVector<VectorStroke>& strokes) override { m_strokes += strokes; }
-    void removeStrokes(const QVector<QString>&) override {}
     void clearStrokes() override { m_strokes.clear(); }
     QVector<Result> analyze() override
     {
@@ -407,7 +403,7 @@ inline bool testReader()
         return asked;
     };
     InkLineFinder finder;
-    const int lines = int(finder.linesOf(page.activeLayer()->strokes()).size());
+    const int lines = int(finder.find(page.activeLayer()->strokes()).size());
     ok &= check(read() == lines && text.lines.size() == lines && lines > 8, "each line once");
     QSet<QString> seen;
     int strokes = 0;

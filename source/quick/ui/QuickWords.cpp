@@ -486,6 +486,18 @@ QStringList QuickWords::fonts() const
     return all;
 }
 
+QVariantList QuickWords::handFonts() const
+{
+    QVariantList all;
+    for (const QString& family : HandFonts::own()) {
+        all.append(QVariant(QVariantList{family, family}));
+    }
+    if (!all.isEmpty()) {
+        all.prepend(QVariant(QVariantList{QString(), HandFonts::family()}));
+    }
+    return all;
+}
+
 QVariantList QuickWords::sizes() const
 {
     QVariantList all;

@@ -262,6 +262,16 @@ Ink InkRemake::inkAt(Document& document, const Where& where, const QSet<QString>
         ink.strokes.append(one.stroke.asWritten());
         ink.pieces.append(std::move(one.pieces));
     }
+    if (where.page >= 0) {
+        if (const Page* page = document.page(where.page)) {
+            ink.lines = page->inkText.linesOn(*page);
+        }
+    } else {
+        const auto all = InkOnCanvas::linesOf(document, where.tiles);
+        for (const InkOnCanvas::Line& line : all) {
+            ink.lines.append(line.line);
+        }
+    }
     return ink;
 }
 
@@ -330,17 +340,8 @@ std::optional<UndoAction> InkRemake::asText(const Document& document, const Ink&
             numberOf.insert(piece.stroke.id, i);
         }
     }
-    QVector<InkLine> lines;
     const Page* page = ink.where.page >= 0 ? document.page(ink.where.page) : nullptr;
-    if (page) {
-        lines = page->inkText.linesOn(*page);
-    } else {
-        const auto all = InkOnCanvas::linesOf(document, ink.where.tiles);
-        for (const InkOnCanvas::Line& line : all) {
-            lines.append(line.line);
-        }
-    }
-    std::vector<InkToText::Made> made = InkToText::made(strokes, numberOf, lines, {font, ink.where.only.isEmpty(), ink.paper.line, page ? document.pageSizeAt(ink.where.page).width() : 0}, formulas);
+    std::vector<InkToText::Made> made = InkToText::made(strokes, numberOf, ink.lines, {font, ink.where.only.isEmpty(), ink.paper.line, page ? document.pageSizeAt(ink.where.page).width() : 0}, formulas);
 
     UndoAction action;
     action.type = UndoAction::RemakeInk;

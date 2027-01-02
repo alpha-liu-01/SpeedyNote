@@ -191,29 +191,6 @@ inline int distance(const QString& a, const QString& b)
     return row[b.size()];
 }
 
-/// The name that the engine has for a language of a page. Empty: it doesn't know it
-inline QString languageFor(const QString& lang, const QStringList& available)
-{
-    static const QMap<QString, QStringList> wanted = {
-        {"zh", {"zh-Hans", "zh-CN", "zh-Hani-CN", "zh-Hani", "zh", QStringLiteral("中文(简体)"), QStringLiteral("中文"), "Chinese (Simplified)", "Chinese"}},
-        {"en", {"en-US", "en", QStringLiteral("英语(美国)"), QStringLiteral("英语"), "English (US)", "English"}},
-        {"de", {"de-DE", "de", QStringLiteral("德语"), "German", "Deutsch"}}};
-    const QString key = lang == QLatin1String("mix") ? QStringLiteral("zh") : lang == QLatin1String("math") ? QStringLiteral("en") : lang;
-    for (const QString& want : wanted.value(key)) {
-        if (available.contains(want))
-            return want;
-    }
-    for (const QString& want : wanted.value(key)) {
-        if (want.size() < 4 && want.at(0).isLower())
-            continue;  // "de" is in many words
-        for (const QString& name : available) {
-            if (name.contains(want))
-                return name;
-        }
-    }
-    return {};
-}
-
 inline double peakMegabytes()
 {
 #if defined(Q_OS_WIN)
@@ -560,14 +537,13 @@ inline Sum readPage(OcrEngine& engine, const Page& page, QJsonArray& details, Th
 
 inline int run(const QString& folder, const QString& resultFile)
 {
-    std::unique_ptr<OcrEngine> engine = OcrEngine::createBest();
+    std::unique_ptr<OcrEngine> engine = OcrEngine::create();
     if (!engine || !engine->isAvailable()) {
         printf("No engine for handwriting in this build\n");
         return 1;
     }
-    const QStringList languages = engine->availableLanguages();
     engine->setAlso(QString::fromLocal8Bit(qgetenv("OCR_ALSO")).split(QLatin1Char(','), Qt::SkipEmptyParts));
-    QString text = QStringLiteral("engine: %1\nlanguages: %2\n").arg(engine->engineId(), languages.size() > 40 ? QString::number(languages.size()) : languages.join(QStringLiteral(", ")));
+    QString text = QStringLiteral("engine: %1\n").arg(engine->engineId());
 
     QVector<Page> pages;
     const QStringList files = QDir(folder).entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
@@ -582,27 +558,19 @@ inline int run(const QString& folder, const QString& resultFile)
         printf("No pages in %s\n", qPrintable(folder));
         return 1;
     }
-    // Changing the language loads something, so one after the other
-    std::stable_sort(pages.begin(), pages.end(), [](const Page& a, const Page& b) { return a.lang < b.lang; });
-
     const std::unique_ptr<Thorough> thorough = Thorough::fromEnvironment();
     const double before = peakMegabytes();
     QMap<QString, Sum> byKind;
-    QMap<QString, QString> used;
     Sum all;
     QJsonArray details;
-    QString language;
+    {
+        QJsonArray unused;
+        QElapsedTimer timer;
+        timer.start();
+        readPage(*engine, pages.first(), unused);  // the first time it loads its network
+        text += QStringLiteral("the first page with loading: %1 ms, %2 lines\n").arg(timer.elapsed()).arg(pages.first().lines.size());
+    }
     for (const Page& page : std::as_const(pages)) {
-        if (!used.contains(page.lang)) {
-            used[page.lang] = languageFor(page.lang, languages);
-            engine->setLanguage(used[page.lang].isEmpty() ? QStringLiteral("auto") : used[page.lang]);
-            QJsonArray warm;
-            QElapsedTimer timer;
-            timer.start();
-            readPage(*engine, page, warm);  // the first time it loads its model
-            if (used.size() == 1)
-                text += QStringLiteral("the first page with loading: %1 ms, %2 lines\n").arg(timer.elapsed()).arg(page.lines.size());
-        }
         const Sum sum = readPage(*engine, page, details, thorough.get());
         const QString failure = engine->takeFailure();
         if (!failure.isEmpty())
@@ -614,8 +582,6 @@ inline int run(const QString& folder, const QString& resultFile)
     }
     if (thorough && !thorough->failure.isEmpty())
         text += QStringLiteral("the large model failed: %1\n").arg(thorough->failure);
-    for (auto it = used.cbegin(); it != used.cend(); ++it)
-        text += QStringLiteral("%1: %2\n").arg(it.key(), it.value().isEmpty() ? QStringLiteral("not known, left to the engine") : it.value());
     text += QStringLiteral("\n%1 %2 %3 %4 %5 %6").arg(QStringLiteral("pages"), -22).arg(QStringLiteral("lines"), 5).arg(QStringLiteral("exact"), 9)
                 .arg(QStringLiteral("given"), 11).arg(QStringLiteral("found"), 11).arg(QStringLiteral("ms"), 8) + QStringLiteral("     network: exact, wrong")
         + (thorough ? QStringLiteral("     quick, thorough, better, worse, a line\n") : QStringLiteral("\n"));

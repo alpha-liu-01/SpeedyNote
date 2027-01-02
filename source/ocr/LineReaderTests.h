@@ -7,17 +7,20 @@
 //
 // That the pictures of a line are the same on every processor, that the pages of
 // tests/ocr/pages are read, also slanted, and that words have their places. And that odd
-// ink does no harm. How well it reads is measured with --bench-ocr.
+// ink does no harm. That words are found in what the network says, and broken lists refused.
+// How well it reads is measured with --bench-ocr.
 // ============================================================================
 
 #include "InkReader.h"
 #include "LineReader.h"
+#include "LineWords.h"
 #include "OcrBench.h"
 #include "engines/LineOcrEngine.h"
 #include "../core/Page.h"
 
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QRandomGenerator>
 
 #include <cmath>
@@ -268,9 +271,170 @@ inline bool testWithInkReader()
     return ok;
 }
 
+/// Columns as the network gives them: each sign with others that it may be, and nothing between
+inline std::vector<std::vector<LineWords::Choice>> columnsOf(const QStringList& signs, const QVector<QVector<QPair<QString, float>>>& said)
+{
+    std::vector<std::vector<LineWords::Choice>> columns;
+    for (const auto& one : said) {
+        std::vector<LineWords::Choice> choices;
+        float rest = 1;
+        for (const auto& [sign, sure] : one) {
+            choices.push_back({int(signs.indexOf(sign)), sure});
+            rest -= sure;
+        }
+        if (rest > 0.0001f) {
+            choices.push_back({0, rest});
+        }
+        columns.push_back(choices);
+        if (std::any_of(one.cbegin(), one.cend(), [](const auto& own) { return own.first == QLatin1String(" ") && own.second < 0.9f; })) {
+            columns.push_back(choices);  // what may be a space goes over two
+        }
+        columns.push_back({{0, 1.f}});
+    }
+    return columns;
+}
+
+inline bool testWords()
+{
+    qDebug() << "=== Test: Words ===";
+    bool ok = true;
+    QStringList signs{QString()};
+    for (const QChar sign : QStringLiteral("abcdefghijklmnopqrstuvwxyzäöüßćABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,'中文鸡鸣蛋呈星期二はİ")) {
+        signs.append(sign);
+    }
+    const LineWords words(signs);
+    // Each letter of `text` is sure, but for those in `others`, which come right after it in brackets: a(o0.3)
+    double sure = 1;
+    const auto read = [&](const QString& text) {
+        sure = 1;
+        QVector<QVector<QPair<QString, float>>> said;
+        for (qsizetype i = 0; i < text.size(); ++i) {
+            QVector<QPair<QString, float>> column{{QString(text[i]), 0.999f}};
+            if (i + 1 < text.size() && text[i + 1] == QLatin1Char('(')) {
+                const qsizetype end = text.indexOf(QLatin1Char(')'), i);
+                const float sure = text.mid(i + 3, end - i - 3).toFloat();
+                column[0].second = 1 - sure;
+                column.append({QString(text[i + 2]), sure});
+                i = end;
+            }
+            said.append(column);
+        }
+        const auto columns = columnsOf(signs, said);
+        LineWords::Part part{&columns, {}};
+        for (size_t t = 0; t < columns.size(); ++t) {
+            const LineWords::Choice best = *std::max_element(columns[t].begin(), columns[t].end(), [](const auto& a, const auto& b) { return a.sure < b.sure; });
+            if (best.sign != 0 && !part.signs.empty() && part.signs.back().last + 1 == int(t) && part.signs.back().text == signs[best.sign]) {
+                part.signs.back().last = int(t);
+            } else if (best.sign != 0) {
+                part.signs.push_back({signs[best.sign], int(t), int(t), double(best.sure)});
+            }
+        }
+        QString out;
+        int at = 0;
+        for (const LineWords::Word& word : words.of({part})) {
+            const auto add = [&](const std::vector<LineWords::Sign>& from, int first, int end) {
+                for (int i = first; i < end; ++i) {
+                    out += from[size_t(i)].text;
+                }
+            };
+            add(part.signs, at, word.from);
+            word.isNew ? add(word.signs, 0, int(word.signs.size())) : add(part.signs, word.from, word.to);
+            at = word.to;
+            int last = -1;
+            for (const LineWords::Sign& sign : word.signs) {
+                ok &= check(sign.first >= last && sign.last >= sign.first && sign.last < int(columns.size()), "where its letters are");
+                last = sign.last;
+            }
+            ok &= check(word.sure >= 0 && word.sure <= 1, "how sure");
+            sure = std::min(sure, word.sure);
+            ok &= check(QSet<QString>(word.others.cbegin(), word.others.cend()).size() == word.others.size(), "the same twice");
+        }
+        for (; at < int(part.signs.size()); ++at) {
+            out += part.signs[size_t(at)].text;
+        }
+        return out;
+    };
+    const QPair<QString, QString> lines[] = {
+        {QStringLiteral("the weathen(r0.1) is good"), QStringLiteral("the weather is good")},
+        {QStringLiteral("Weathen(r0.1)"), QStringLiteral("Weather")},
+        {QStringLiteral("WEATHEN(R0.1)"), QStringLiteral("WEATHER")},
+        {QStringLiteral("wir müssen abt(z0.05)iehen"), QStringLiteral("wir müssen abziehen")},
+        {QStringLiteral("I asked Xanrubel again"), QStringLiteral("I asked Xanrubel again")},   // a name
+        {QStringLiteral("today we .( 0.3)mustgo"), QStringLiteral("today we .mustgo")},          // nothing says that there is a space
+        {QStringLiteral("we mustx( 0.4)go home"), QStringLiteral("we must go home")},
+        {QStringLiteral("the lan (g0.1)guage"), QStringLiteral("the language")},
+        {QStringLiteral("jutrb(o0.02) trzeba oddaćt(h0.01)"), QStringLiteral("jutrb trzeba oddaćt")},  // no list for Polish
+        {QStringLiteral("中文 the cah(t0.2) 文"), QStringLiteral("中文 the cat 文")},
+        {QStringLiteral("鸣(鸡0.1)蛋"), QStringLiteral("鸡蛋")},
+        {QStringLiteral("the 呈(星0.05)期二,"), QStringLiteral("the 星期二,")},
+        {QStringLiteral("鸣(鸡0.1)は蛋"), QStringLiteral("鸣は蛋")},    // Japanese
+        {QStringLiteral("鸣(鸡0.1) 蛋"), QStringLiteral("鸣 蛋")},      // not side by side
+        {QStringLiteral("we go to İ(i0.01)zmir"), QStringLiteral("we go to İzmir")},
+        {QStringLiteral("F6 and 12ab"), QStringLiteral("F6 and 12ab")},
+        {QString(), QString()},
+    };
+    for (const auto& [said, want] : lines) {
+        const QString got = read(said);
+        if (got != want) {
+            qDebug().noquote() << "  " << said << "became" << got << "instead of" << want;
+            ok = false;
+        }
+    }
+
+    read(QStringLiteral("we mustx( 0.4)go home"));
+    ok &= check(sure > 0.6, "sure of two words that were one");
+
+    // ----- A list, and broken ones -----
+    QFile file(QStringLiteral(":/ocr/words/de.words"));
+    ok &= check(file.open(QIODevice::ReadOnly), "a list");
+    const QByteArray bytes = file.readAll();
+    const auto make = [](const QByteArray& data) { return WordList::make(reinterpret_cast<const unsigned char*>(data.constData()), size_t(data.size())); };
+    const std::unique_ptr<WordList> german = make(bytes);
+    if (!check(german != nullptr, "it is read")) {
+        return false;
+    }
+    ok &= check(german->usual(u"und") < 0 && german->usual(u"und") > german->usual(u"bundesrat") && german->usual(u"bundesrat") < 0, "usual words");
+    ok &= check(german->usual(u"undd") > 0 && german->usual(u"un") > german->usual(u"und") - 30 && german->usual(u"") > 0 && german->usual(u"中") > 0, "no words");
+    QRandomGenerator random(5);
+    int refused = 0;
+    const std::vector<WordList::Column> any(40, WordList::Column{{0, 0.2f}, {u'e', 0.3f}, {u'n', 0.3f}, {u's', 0.2f}});
+    for (int i = 0; i < 60; ++i) {
+        QByteArray broken = i < 10 ? bytes.left(random.bounded(int(bytes.size()))) : bytes;
+        for (int k = 0; i >= 10 && k < 1 + i / 4; ++k) {
+            broken[random.bounded(i % 2 ? 2000 : int(broken.size()))] = char(random.bounded(256));
+        }
+        const std::unique_ptr<WordList> list = make(broken);
+        refused += !list;
+        if (list) {
+            list->find(any);  // a wrong word is no harm, but it must end
+            list->usual(u"bundesrat");
+        }
+    }
+    ok &= check(refused >= 30, "broken lists are refused");
+    qDebug() << "   " << refused << "of 60 broken lists refused";
+    QFile second(QStringLiteral(":/ocr/words/zh.pairs"));
+    ok &= check(second.open(QIODevice::ReadOnly), "the pairs");
+    const QByteArray good = second.readAll();
+    ok &= check(SignPairs::make(reinterpret_cast<const unsigned char*>(good.constData()), size_t(good.size())) != nullptr, "they are read");
+    for (int i = 0; i < 40; ++i) {
+        QByteArray broken = i < 10 ? good.left(random.bounded(int(good.size()))) : good;
+        for (int k = 0; i >= 10 && k < 20; ++k) {
+            broken[random.bounded(i % 2 ? 60000 : int(broken.size()))] = char(random.bounded(256));
+        }
+        if (const std::unique_ptr<SignPairs> pairs = SignPairs::make(reinterpret_cast<const unsigned char*>(broken.constData()), size_t(broken.size()))) {
+            for (char16_t sign = 0x4e00; sign < 0x5000; ++sign) {
+                ok &= check(pairs->usual(sign, u'一') <= 0, "a share");
+            }
+        }
+    }
+    qDebug() << (ok ? "PASS" : "FAIL") << "- words";
+    return ok;
+}
+
 inline bool runAllTests()
 {
     bool ok = testPictures();
+    ok = testWords() && ok;
     ok = testOddInk() && ok;
     ok = testReading() && ok;
     ok = testWithInkReader() && ok;

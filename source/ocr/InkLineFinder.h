@@ -11,13 +11,14 @@
 // ============================================================================
 
 #include "InkLines.h"
-#include "OcrLineGrouper.h"
 
 #include <QHash>
 #include <QString>
 #include <QVector>
 
 #include <memory>
+
+class VectorStroke;
 
 class InkLineFinder {
 public:
@@ -35,8 +36,6 @@ public:
     /// Writing and math as lines, the first written first. Markers, rulings and
     /// drawings are left out. The strokes are in the order in which they were written
     QVector<Line> find(const QVector<VectorStroke>& strokes);
-    /// The same with a box around each
-    QVector<StrokeLineGroup> linesOf(const QVector<VectorStroke>& strokes);
 
     /// Strokes of a marker that lie over other ink. They have nothing to do with lines
     static QVector<bool> markersIn(const QVector<VectorStroke>& strokes);
