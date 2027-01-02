@@ -10,6 +10,11 @@
 #include "llama.h"
 #include "mtmd.h"
 
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#include <sys/system_properties.h>
+#endif
+
 namespace {
 
 constexpr int kContext = 4096;
@@ -27,16 +32,53 @@ void say(ggml_log_level level, const char* text, void*)
     }
 }
 
+/// Qualcomm's NPU, through llama.cpp's own library (android/build-phone-parts.sh). Only where it calculates with 16-bit
+/// floating point: smaller chips of the same generations (8s, 7, 6) don't, and the text would be nonsense.
+void addNpu()
+{
+#ifdef __ANDROID__
+    char chip[PROP_VALUE_MAX] = {};
+    __system_property_get("ro.soc.model", chip);
+    bool isKnown = false;
+    for (const char* const good : {"SM8550", "SM8650", "SM8750", "SM8850"}) {   // 8 Gen 2, 8 Gen 3, 8 Elite, 8 Elite Gen 5
+        isKnown = isKnown || std::strncmp(chip, good, std::strlen(good)) == 0;
+    }
+    if (!isKnown && !std::getenv("SPEEDYNOTE_ANY_NPU")) {
+        return;
+    }
+    void* const bridge = dlopen("libspeedynote-npu-bridge.so", RTLD_NOW | RTLD_LOCAL);   // (PhoneNpu.cpp)
+    const auto isThere = bridge ? reinterpret_cast<bool (*)()>(dlsym(bridge, "speedynote_npu")) : nullptr;
+    if (!isThere || !isThere()) {
+        return;
+    }
+    void* const library = dlopen("libspeedynote-npu.so", RTLD_NOW | RTLD_LOCAL);
+    if (const auto registry = library ? reinterpret_cast<ggml_backend_reg_t (*)()>(dlsym(library, "ggml_backend_hexagon_reg")) : nullptr) {
+        ggml_backend_register(registry());
+    }
+#endif
+}
+
+bool isNpu(ggml_backend_dev_t device)
+{
+    return std::strncmp(ggml_backend_dev_name(device), "HTP", 3) == 0;
+}
+
 void loadParts()
 {
     static const bool once = [] {
         llama_log_set(say, nullptr);
         mtmd_log_set(say, nullptr);
+        addNpu();   // first: it is the fastest
         ggml_backend_load_all();
         llama_backend_init();
         return true;
     }();
     (void)once;
+}
+
+bool isAdreno(ggml_backend_dev_t device)
+{
+    return std::strstr(ggml_backend_dev_description(device), "Adreno") != nullptr;
 }
 
 bool isGood(ggml_backend_dev_t device)
@@ -45,10 +87,13 @@ bool isGood(ggml_backend_dev_t device)
     if (type != GGML_BACKEND_DEVICE_TYPE_GPU && type != GGML_BACKEND_DEVICE_TYPE_IGPU) {
         return false;
     }
-    const std::string what = ggml_backend_dev_description(device);
-    const auto has = [&what](const char* word) { return what.find(word) != std::string::npos; };
-    // Drawn by the processor. And Qualcomm's own driver is slower than the processor, Mesa's (Turnip) isn't
-    return !has("llvmpipe") && !has("SwiftShader") && !(has("Adreno") && !has("Turnip"));
+#ifdef _WIN32
+    if (isAdreno(device)) {
+        return false;   // Qualcomm's own driver, slower than the processor. On Android and Linux it is Mesa's (PhoneVulkan.cpp)
+    }
+#endif
+    const char* const what = ggml_backend_dev_description(device);
+    return !std::strstr(what, "llvmpipe") && !std::strstr(what, "SwiftShader");   // drawn by the processor
 }
 
 /// The end of the text comes again and again
@@ -139,8 +184,19 @@ std::vector<LargeModel::Device> LargeModel::devices()
     std::vector<Device> list;
     const auto add = [&list](ggml_backend_dev_t device, bool isProcessor) {
         size_t free = 0, total = 0;
-        ggml_backend_dev_memory(device, &free, &total);
-        list.push_back({ggml_backend_dev_name(device), ggml_backend_dev_description(device), isProcessor, free});
+        // The NPU uses the same memory as the processor, and doesn't say how much there is
+        ggml_backend_dev_memory(isNpu(device) ? ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) : device, &free, &total);
+#ifdef __ANDROID__
+        // What a phone's graphics chip or NPU works with can't be put aside. With 4 GB, Android would close other apps for it
+        if (!isProcessor) {
+            size_t phoneFree = 0, phone = 0;
+            ggml_backend_dev_memory(ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU), &phoneFree, &phone);
+            if (phone < size_t(5500000000)) {
+                return;
+            }
+        }
+#endif
+        list.push_back({ggml_backend_dev_name(device), isNpu(device) ? "Hexagon NPU" : ggml_backend_dev_description(device), isProcessor, free});
     };
     for (const auto wanted : {GGML_BACKEND_DEVICE_TYPE_GPU, GGML_BACKEND_DEVICE_TYPE_IGPU}) {
         for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
@@ -167,11 +223,13 @@ bool LargeModel::load(const Files& files, const std::string& device, int threads
             return false;
         }
     }
-    ggml_backend_dev_t none[] = {on, nullptr};
+    // A phone's graphics chip is much faster with the picture, but slower with the text: word by word, it has little to do at once
+    const ggml_backend_dev_t textOn = on && !isAdreno(on) ? on : nullptr;
+    ggml_backend_dev_t only[] = {textOn, nullptr};
 
     llama_model_params modelParams = llama_model_default_params();
-    modelParams.devices = none;
-    modelParams.n_gpu_layers = on ? -1 : 0;
+    modelParams.devices = only;
+    modelParams.n_gpu_layers = textOn ? -1 : 0;
     m->model = llama_model_load_from_file(files.text.c_str(), modelParams);
     if (!m->model) {
         failure = "the model can't be loaded";
@@ -184,8 +242,8 @@ bool LargeModel::load(const Files& files, const std::string& device, int threads
     contextParams.n_seq_max = 1;
     contextParams.n_threads = threads;
     contextParams.n_threads_batch = threads;
-    contextParams.offload_kqv = on != nullptr;
-    contextParams.op_offload = on != nullptr;
+    contextParams.offload_kqv = textOn != nullptr;
+    contextParams.op_offload = textOn != nullptr;
     m->context = llama_init_from_model(m->model, contextParams);
     if (!m->context) {
         failure = "not enough memory";

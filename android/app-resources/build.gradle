@@ -53,7 +53,8 @@ android {
             resources.srcDirs = ['resources']
             renderscript.srcDirs = ['src']
             assets.srcDirs = ['assets']
-            jniLibs.srcDirs = ['libs']
+            // The second: the program that reads thoroughly (source/thorough). Not there in a 32-bit build
+            jniLibs.srcDirs = ['libs', '../thorough']
        }
     }
 

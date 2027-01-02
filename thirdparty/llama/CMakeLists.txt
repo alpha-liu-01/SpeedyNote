@@ -50,6 +50,15 @@ endif()
 if(APPLE)
     enable_language(OBJC)   # the app has Objective-C++, and CMake would take the files for Metal for that
 endif()
+if(ANDROID AND GGML_VULKAN)
+    # Our own way to a driver instead of the system's (source/thorough/PhoneVulkan.cpp). FindVulkan takes what is there
+    add_library(sn-phone-vulkan STATIC EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/../../source/thorough/PhoneVulkan.cpp)
+    target_include_directories(sn-phone-vulkan PUBLIC ${SPEEDYNOTE_PHONE_PARTS}/include)
+    set_target_properties(sn-phone-vulkan PROPERTIES CXX_STANDARD 17 CXX_VISIBILITY_PRESET hidden)
+    add_library(Vulkan::Vulkan ALIAS sn-phone-vulkan)
+    set(Vulkan_INCLUDE_DIR ${SPEEDYNOTE_PHONE_PARTS}/include CACHE PATH "" FORCE)
+    set(Vulkan_LIBRARY sn-phone-vulkan CACHE STRING "" FORCE)
+endif()
 add_subdirectory(${_llama}/ggml ggml EXCLUDE_FROM_ALL)
 if(TARGET ggml-vulkan)
     # The headers of SPIR-V come with shaderc: one package less to install

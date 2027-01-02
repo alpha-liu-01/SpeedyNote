@@ -489,6 +489,7 @@ See [LICENSE](./LICENSE) for details.
 | llama.cpp         | MIT     | Runs the large network for "Read thoroughly" |
 | PaddleOCR-VL      | Apache 2.0 | That network, by PaddlePaddle. Not in the packages, fetched after asking |
 | shaderc, glslang, SPIRV-Tools, SPIRV-Headers | Apache 2.0 and others | Programs for graphics chips, for "Read thoroughly" |
+| Mesa (Turnip)     | MIT     | Graphics driver for "Read thoroughly" on phones, only in the Android package |
 
 The icons are listed in [LICENSES.md](./resources/themes/LICENSES.md).
 The small network that finds lines of handwriting was trained with the letters, notes and drawings of many people who shared them: see [tools/inklines](./tools/inklines/README.md#what-it-was-trained-with).

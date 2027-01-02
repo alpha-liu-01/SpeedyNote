@@ -42,9 +42,29 @@ OCR_THOROUGH="speedynote-thorough;large-text-1.gguf;large-pictures-1.gguf" speed
 | Processor, Metal (Mac) | always |
 | Vulkan | `-DSPEEDYNOTE_THOROUGH_VULKAN=ON`, as in our packages. Needs Vulkan's headers and loader, and shaderc with its parts, which CMake fetches if `GGML_VULKAN_SHADERC_SOURCE_DIR` doesn't say where they are |
 | CUDA, ROCm | `-DSPEEDYNOTE_LLAMA_SOURCE=<a whole copy of llama.cpp> -DGGML_CUDA=ON` or `-DGGML_HIP=ON`. For those who build SpeedyNote themselves. In one try an NVIDIA card read a full page in 1.5 s with CUDA and in 4 s with Vulkan. ROCm is **not tested** |
+| Android | `android/build-phone-parts.sh`, see below |
 
 The app tries each chip once with a small picture. It takes the fastest one that reads it right.
 
+## Phones
+
+`android/build-phone-parts.sh` makes what the Android package (64 bit) needs, and checks every download:
+
+- **Graphics chip, Snapdragon 865 and newer:** Turnip, the driver of Mesa, built from its source. Qualcomm's own driver is slower at
+  this than the processor. Only the program that reads opens Turnip (`source/thorough/PhoneVulkan.cpp`), what the app draws keeps the
+  phone's driver. The chip looks at the picture, the processor writes the text. Chips without 16-bit storage (Adreno 610 to 640, 680)
+  can't be used. `android/turnip-adreno-825.patch` can go once a Mesa release has that chip.
+- **NPU, Snapdragon 8 Gen 2, 8 Gen 3, 8 Elite, 8 Elite Gen 5:** llama.cpp's parts from its own release, as building them needs
+  Qualcomm's tools. A program that an app starts doesn't find the phone's NPU library, `source/thorough/PhoneNpu.cpp` goes the way that
+  Android has for that. Smaller chips (8s, 7, 6) lack 16-bit floating point in their NPU and write nonsense, so they aren't on the
+  list in `LargeModel.cpp`. llama.cpp is working on that (pull request 29740).
+- With less than 6 GB of memory, and on all other phones, the processor does it. A free driver for Mali (malisx2 0.8.1) was tried on
+  a Mali-G68: the tablet's kernel refused its work.
+
+Six lines on a Nothing Phone 3 (Snapdragon 8s Gen 4), within an app: processor 12.7 s, graphics chip 4.6 s.
+
+To look at it: `SPEEDYNOTE_THOROUGH_LOG=1` says what is found and why not, `SPEEDYNOTE_ANY_NPU=1` ignores the list.
+
 ## A newer llama.cpp
 
-`take_llama.sh` takes one. Afterwards: `--test-thorough`, and the bench on the same pages as before.
+`take_llama.sh` takes one. The release in `android/build-phone-parts.sh` has to be the same one. Afterwards: `--test-thorough`, and the bench on the same pages as before.

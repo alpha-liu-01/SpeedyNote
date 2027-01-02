@@ -153,7 +153,8 @@ there, which is no base to build on. So:
   sure and the large one wasn't, the small one's word stays. So does the whole line if the large one left it out, repeated itself, or took
   scribbles for a formula. The limits come from 2,282 lines by other people (`source/ocr/ThoroughText`).
 - What a person typed or corrected is never changed.
-- A chip is tried once with a small picture, and the fastest one that reads it right is used: Vulkan, Metal or the processor.
+- A chip is tried once with a small picture, and the fastest one that reads it right is used: Vulkan, Metal or the processor. On phones with a
+  Snapdragon also the NPU, or Mesa's driver Turnip for the picture (`tools/thorough/README.md`).
 
 **O1, small.** 20 to 30 pages by several people, in Chinese, English and both mixed: neat and fast, small and large, slanted, on
 blank, lined and squared paper. Each with its right text and where its lines are. Only from people who agree; what may not be

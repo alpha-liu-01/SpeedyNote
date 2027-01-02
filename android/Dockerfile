@@ -160,6 +160,14 @@ RUN /opt/aqt-venv/bin/pip install --no-cache-dir "cmake>=3.30,<4" && \
     cmake --version | head -1
 
 # =============================================================================
+# Mesa (android/build-phone-parts.sh)
+# =============================================================================
+RUN apt-get update && apt-get install -y --no-install-recommends bison flex \
+    && rm -rf /var/lib/apt/lists/* && \
+    /opt/aqt-venv/bin/pip install --no-cache-dir "meson>=1.4" mako pyyaml packaging && \
+    ln -sf /opt/aqt-venv/bin/meson /usr/local/bin/meson
+
+# =============================================================================
 # Verify Installation
 # =============================================================================
 RUN echo "=== Verifying installation ===" && \

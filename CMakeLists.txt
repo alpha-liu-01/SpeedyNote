@@ -1892,12 +1892,8 @@ if(SPEEDYNOTE_THOROUGH)
     endif()
     add_subdirectory(source/thorough)
     if(ANDROID)
-        # Only what is called lib….so comes along, and can be started from there
-        set(_thorough_files ${CMAKE_BINARY_DIR}/thorough/libspeedynote-thorough.so)
-        foreach(_part ${SPEEDYNOTE_LLAMA_PARTS})
-            list(APPEND _thorough_files ${CMAKE_BINARY_DIR}/thorough/lib${_part}.so)
-        endforeach()
-        set_property(TARGET speedynote APPEND PROPERTY QT_ANDROID_EXTRA_LIBS ${_thorough_files})
+        # Gradle packs them (android/app-resources/build.gradle). Not QT_ANDROID_EXTRA_LIBS: Qt loads all of those into the
+        # app when it starts, and leaves out what runs on a phone's NPU
         add_dependencies(speedynote speedynote-thorough ${SPEEDYNOTE_LLAMA_PARTS})
     endif()
     if(UNIX AND NOT APPLE AND NOT ANDROID)

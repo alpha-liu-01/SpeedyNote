@@ -182,6 +182,14 @@ if [ "$BUILD_ARM32" = true ] && [ ! -f "${MUPDF_ARMV7_LIB}/libmupdf.a" ]; then
     exit 1
 fi
 
+# "Read thoroughly" on the graphics chip or NPU of a phone
+PHONE_PARTS="${SCRIPT_DIR}/phone-parts"
+if [ "$BUILD_ARM64" = true ] && [ ! -f "${PHONE_PARTS}/arm64-v8a/libspeedynote-turnip.so" ]; then
+    echo "ERROR: the parts for phones not found at ${PHONE_PARTS}"
+    echo "Run ./android/build-phone-parts.sh first."
+    exit 1
+fi
+
 # The GPU canvas needs Qt's shader compiler. An older image does not have it.
 if [ ! -x "${QT_HOST}/bin/qsb" ]; then
     echo "ERROR: Qt ShaderTools not found (${QT_HOST}/bin/qsb)."
@@ -194,8 +202,9 @@ mkdir -p "${BUILD_DIR}"
 cd "${BUILD_DIR}"
 
 # Clean previous config (including Gradle's project-level cache, which can
-# become stale if build.gradle changes between runs, and Java files that are gone by now)
-rm -rf CMakeCache.txt CMakeFiles android-build android-configured
+# become stale if build.gradle changes between runs, and Java files that are gone by now).
+# thorough: Gradle packs what is there, and a 32-bit package must not get 64-bit parts
+rm -rf thorough CMakeCache.txt CMakeFiles android-build android-configured
 
 # =============================================================================
 # Compile translations BEFORE configuring CMake.
@@ -256,6 +265,7 @@ cmake \
     ${ABI_CMAKE_ARGS} \
     -DMUPDF_INCLUDE_DIR:PATH="${MUPDF_INCLUDE_DIR}" \
     -DSPEEDYNOTE_GPU_CANVAS=ON \
+    -DSPEEDYNOTE_PHONE_PARTS="${PHONE_PARTS}" \
     ${CMAKE_EXTRA_ARGS} \
     -G Ninja \
     "${WORKSPACE_DIR}"

@@ -81,6 +81,28 @@ jobs:
             bash -c "./android/build-mupdf.sh"
 
       # -------------------------------------------------------------------------
+      # What makes "Read thoroughly" faster on phones: a graphics driver built
+      # from Mesa's source, and llama.cpp's parts for the NPU.
+      # -------------------------------------------------------------------------
+      - name: Restore the parts for phones
+        id: cache-phone-parts
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/phone-parts/arm64-v8a
+            android/phone-parts/include
+          key: phone-parts-${{ hashFiles('android/Dockerfile', 'android/build-phone-parts.sh', 'android/turnip-adreno-825.patch') }}
+
+      - name: Build the parts for phones (skipped on cache hit)
+        if: steps.cache-phone-parts.outputs.cache-hit != 'true'
+        run: |
+          docker run --rm \
+            -v ${{ github.workspace }}:/workspace \
+            -w /workspace \
+            ${{ steps.docker-tag.outputs.tag }} \
+            bash -c "./android/build-phone-parts.sh"
+
+      # -------------------------------------------------------------------------
       # Release signing — whenever the secret is available.
       # The keystore is never stored in the repo; it lives in GitHub Secrets as a
       # base64-encoded blob.  Required secrets (Settings → Secrets → Actions):

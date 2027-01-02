@@ -49,6 +49,9 @@ If you just want to build quickly and the Docker image already exists:
 # Inside container: build MuPDF (first time only)
 ./android/build-mupdf.sh
 
+# Inside container: what makes "Read thoroughly" faster on phones (first time only)
+./android/build-phone-parts.sh
+
 # Build SpeedyNote APK (for testing)
 ./android/build-speedynote.sh
 
@@ -212,6 +215,11 @@ docker run -it --rm \
     /bin/bash
 ```
 
+### `android/build-phone-parts.sh`
+
+Builds Turnip, Mesa's driver for Adreno graphics, and fetches llama.cpp's parts for Qualcomm's NPU, for arm64-v8a. Each download is
+checked. The result is in `android/phone-parts/`. See `tools/thorough/README.md`.
+
 ### `android/build-mupdf.sh`
 
 Cross-compiles MuPDF for Android arm64-v8a.
@@ -285,6 +293,7 @@ SpeedyNote/
 │   ├── docker-build.sh         # Build Docker image
 │   ├── docker-shell.sh         # Enter Docker container
 │   ├── build-mupdf.sh          # Cross-compile MuPDF
+│   ├── build-phone-parts.sh    # Graphics driver and NPU parts for "Read thoroughly"
 │   ├── build-speedynote.sh     # Build full APK
 │   ├── app-resources/          # Android app resources
 │   │   ├── AndroidManifest.xml # App manifest
@@ -299,6 +308,7 @@ SpeedyNote/
 │   │       ├── ShareHelper.java            # Share sheet support
 │   │       └── ImportHelper.java           # File import support
 │   ├── mupdf-build/            # Built MuPDF (generated)
+│   ├── phone-parts/            # Built parts for phones (generated)
 │   │   ├── include/
 │   │   └── lib/
 │   ├── build-app/              # CMake build directory (generated)
