@@ -16,6 +16,7 @@
 #include "../core/MarkdownNote.h"
 #include "../core/NotebookHistory.h"
 #include "../core/RandomEdits.h"
+#include "../ocr/InkRemake.h"
 #include "../strokes/Says.h"
 
 #include <QDebug>
@@ -35,6 +36,7 @@ public:
             {"only one of them changed: its files, to the byte", testOnlyOne},
             {"strokes: new, deleted, recoloured", testStrokes},
             {"what was typed for ink", testSays},
+            {"ink that was tidied", tidied},
             {"a stroke erased in two places", testParts},
             {"pieces that don't say where they come from", testOldPieces},
             {"brought back by undo", testUndo},
@@ -82,6 +84,77 @@ protected:  // SyncTests and ServerSyncTests use the same words
     using Change = std::function<void(Document&)>;
 
     /// A notebook that two devices have.
+    /// Ink that both tidied is there once, and so is what was recoloured meanwhile (OCR Phase 6)
+    static void tidied()
+    {
+        const auto tidy = [](Document& doc, double by) {
+            InkRemake::Where where;
+            where.page = 0;
+            const InkRemake::Ink ink = InkRemake::inkAt(doc, where);
+            QVector<QVector<QPointF>> to;
+            for (const VectorStroke& stroke : ink.strokes) {
+                to.append(QVector<QPointF>());
+                for (const StrokePoint& point : stroke.points) to.last().append(point.pos + QPointF(0, by));
+            }
+            DocumentSession::of(&doc)->perform(*InkRemake::tidied(doc, ink, to));
+        };
+        const auto write = [](Document& doc) {
+            for (int i = 0; i < 3; ++i) {
+                VectorStroke stroke;
+                stroke.id = QStringLiteral("s%1").arg(i);
+                for (int k = 0; k < 5; ++k) {
+                    StrokePoint point;
+                    point.pos = {100.0 * i + 10 * k, 50.0 + k};
+                    stroke.points.append(point);
+                }
+                stroke.updateBoundingBox();
+                doc.page(0)->activeLayer()->addStroke(stroke);
+            }
+            doc.markPageDirty(0);
+        };
+        const auto strokes = [](const Two& two) { return two.page()["layers"].toArray().at(0)["strokes"].toArray(); };
+        Two both(write);
+        both.change(0, [&](Document& doc) { tidy(doc, 7); });
+        both.change(1, [&](Document& doc) { tidy(doc, 9); });
+        both.merge();
+        check(strokes(both).size() == 3, QStringLiteral("tidied by both: %1 strokes").arg(strokes(both).size()));
+        Two one(write);
+        one.change(0, [&](Document& doc) { tidy(doc, 7); });
+        one.change(1, [&](Document& doc) {
+            UndoAction action;
+            action.type = UndoAction::RecolorStrokes;
+            doc.page(0)->activeLayer()->strokes()[1].color = Qt::red;
+            doc.markPageDirty(0);
+        });
+        one.merge();
+        const QJsonArray left = strokes(one);
+        int red = 0, tidied = 0;
+        for (const QJsonValue& stroke : left) {
+            red += stroke["color"].toString() == QLatin1String("#ffff0000");
+            tidied += stroke.toObject().contains(QLatin1String("was"));
+        }
+        check(left.size() == 3 && tidied == 3 && red == 1, QStringLiteral("tidied by one, recoloured by the other: %1 strokes, %2 tidied, %3 red").arg(left.size()).arg(tidied).arg(red));
+        // Back to the ink on one device, another colour on the other: the ink, in that colour
+        Two back([&](Document& doc) { write(doc); tidy(doc, 7); });
+        back.change(0, [&](Document& doc) {
+            InkRemake::Where where;
+            where.page = 0;
+            DocumentSession::of(&doc)->perform(*InkRemake::asWritten(doc, where));
+        });
+        back.change(1, [&](Document& doc) {
+            doc.page(0)->activeLayer()->strokes()[1].color = Qt::red;
+            doc.markPageDirty(0);
+        });
+        back.merge();
+        const QJsonArray ink = strokes(back);
+        red = tidied = 0;
+        for (const QJsonValue& stroke : ink) {
+            red += stroke["color"].toString() == QLatin1String("#ffff0000");
+            tidied += stroke.toObject().contains(QLatin1String("was"));
+        }
+        check(ink.size() == 3 && tidied == 0 && red == 1, QStringLiteral("back on one, recoloured on the other: %1 strokes, %2 tidied, %3 red").arg(ink.size()).arg(tidied).arg(red));
+    }
+
     struct Two {
         QTemporaryDir dir;
         NotebookCopies copies;

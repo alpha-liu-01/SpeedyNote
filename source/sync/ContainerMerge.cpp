@@ -192,6 +192,17 @@ std::optional<QJsonObject> conflictCopy(const QJsonObject& loser, const QJsonObj
     QJsonObject copy = loser;
     const QByteArray content = compact(objectPart(loser, QString()));
     copy[kId] = madeId(idOf(loser), QString::fromLatin1(QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex()));
+    // Made of ink: it goes back to it once, unless this one was made of more
+    const QLatin1String ink("ink");
+    const auto strokesOf = [&](const QJsonObject& box) {
+        QSet<QString> ids;
+        const QJsonArray strokes = box.value(ink).toObject().value(QLatin1String("strokes")).toArray();
+        for (const auto& stroke : strokes) ids.insert(stroke.toObject().value(kId).toString());
+        return ids;
+    };
+    if (copy.contains(ink) && strokesOf(winner).contains(strokesOf(loser))) {
+        copy.remove(ink);
+    }
     for (const char* axis : {"x", "y"}) {
         const double at = loser.value(QLatin1String(axis)).toDouble();
         // It stays in its tile, and on its page

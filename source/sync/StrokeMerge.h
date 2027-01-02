@@ -11,6 +11,8 @@
 // end, each has other pieces, and none has what is left when both are erased. Pieces
 // say which part of which stroke they are (StrokePart), so the result is what both
 // still have. Without that, both pieces stay and erased parts come back.
+//
+// What was tidied says of which ink it was made (StrokeWas), so the same ink isn't there twice.
 // ============================================================================
 
 #include "MergeRules.h"
@@ -67,6 +69,11 @@ private:
     static QString saysKey(const QString& id) { return id + QLatin1Char('/') + Says::field(); }
 
     void mergeFamily(const QString& root);
+    /// The same ink, tidied by both, or by one while the other changed it: it is there once
+    void settleTidied();
+    /// What was changed last of one is the other one's as well
+    void handOn(const QString& from, const QString& to);
+    void forget(const QString& id);
     void mergeOneByOne(const QStringList& ids);
     void mergeParts(const QStringList& older, const QStringList& newer);
     /// The part that both have, or nothing.

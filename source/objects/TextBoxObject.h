@@ -91,6 +91,8 @@ public:
     /// Its text stands on the lines of the paper, which are that far apart (beta1 4.11): if the
     /// upper edge is on one of them, so are all base lines. 0: lines as high as the font wants.
     qreal lineStep = 0.0;
+    /// The handwriting it was made of, see InkRemake. Empty: it was typed
+    QJsonObject ink;
 
     TextBoxObject() = default;
     ~TextBoxObject() override;

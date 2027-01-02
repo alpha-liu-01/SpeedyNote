@@ -22,6 +22,7 @@
 #include "Revision.h"
 #include "../layers/VectorLayer.h"
 #include "../objects/TextBoxObject.h"
+#include "../ocr/InkRemake.h"
 #include "../strokes/Says.h"
 #include "../viewport/InputSystem.h"
 #include "../viewport/TestCanvas.h"
@@ -52,6 +53,7 @@ public:
         AddPage, InsertPage, MovePage, DeletePage,
         AddLayer, RemoveLayer, MoveLayer, RenameLayer, ChooseLayer,
         Recolour, Rewrite, MergeLayers, Correct,
+        Tidy, MakeText, GoBack,
         Kinds
     };
     static const char* name(int kind)
@@ -62,6 +64,7 @@ public:
             "add a page", "insert a page", "move a page", "delete a page",
             "add a layer", "remove a layer", "move a layer", "rename a layer", "choose a layer",
             "recolour a stroke", "change a text", "merge layers", "correct",
+            "tidy a stroke", "make text of a stroke", "back to the ink",
         };
         return names[kind];
     }
@@ -86,12 +89,12 @@ public:
     QString step()
     {
         // How often, compared to the others
-        static constexpr std::array<int, Kinds> weights{30, 8, 8, 6, 9, 4, 6, 4, 3, 3, 2, 3, 2, 2, 1, 2, 2, 3, 4, 3, 1, 6};
+        static constexpr std::array<int, Kinds> weights{30, 8, 8, 6, 9, 4, 6, 4, 3, 3, 2, 3, 2, 2, 1, 2, 2, 3, 4, 3, 1, 6, 6, 4, 3};
         if (m_two) {
             m_now = &((m_which() % 2 ? m_second : m_widget).viewport());
         }
         for (;;) {
-            int pick = below(112);
+            int pick = below(125);
             int kind = 0;
             while (pick >= weights[size_t(kind)]) {
                 pick -= weights[size_t(kind)];
@@ -256,6 +259,9 @@ private:
             case RenameLayer:
             case ChooseLayer:
             case MergeLayers: return layer(kind);
+            case Tidy: return remake(false);
+            case MakeText: return remake(true);
+            case GoBack: return goBack();
             case Kinds: break;
         }
         return {};
@@ -362,6 +368,75 @@ private:
         box->text = QStringLiteral("text %1").arg(below(1000));
         m_doc.isEdgeless() ? m_doc.markTileDirty(place.tile) : m_doc.markPageDirty(place.index);
         return QStringLiteral("change the text of %1 on %2").arg(box->id.left(8), where(m_doc, place));
+    }
+
+    InkRemake::Where whereOf(const Place& place)
+    {
+        InkRemake::Where all;
+        all.page = m_doc.isEdgeless() ? -1 : place.index;
+        if (m_doc.isEdgeless()) {
+            const auto tiles = m_doc.allKnownTileCoords();
+            for (const Document::TileCoord& tile : tiles) {
+                if (m_doc.getTile(tile.first, tile.second)) all.tiles.append(tile);
+            }
+            std::sort(all.tiles.begin(), all.tiles.end());
+        }
+        return all;
+    }
+
+    /// As "Tidy up" and "Make text" do it, with a made-up result: these strokes are no writing
+    QString remake(bool text)
+    {
+        const Place place = anyPlace(true);
+        const VectorStroke* stroke = anyStroke(place);
+        if (!stroke || (text && m_doc.isEdgeless())) return {};
+        const QString id = stroke->id;
+        InkRemake::Where at = whereOf(place);
+        at.only = {id};
+        const InkRemake::Ink ink = InkRemake::inkAt(m_doc, at);
+        if (ink.strokes.isEmpty()) return {};
+        // correct() does single pieces, the app all of a stroke
+        for (const InkRemake::Piece& piece : ink.pieces.first()) {
+            if (Says::of(piece.stroke) != Says::of(ink.pieces.first().first().stroke)) return {};
+        }
+        std::optional<UndoAction> action;
+        if (text) {
+            InkLine line;
+            line.at = stroke->boundingBox.topLeft() + QPointF(0, stroke->boundingBox.height() / 2);
+            line.top = -stroke->boundingBox.height() / 2;
+            line.bottom = -line.top;
+            line.strokes = {id};
+            InkWord word;
+            word.text = QStringLiteral("made %1").arg(qRound(stroke->points.first().pos.x() * 8));  // (whoever reads it reads the same)
+            word.to = std::max(1.0, stroke->boundingBox.width());
+            line.words = {word};
+            const InkText was = std::exchange(place.page->inkText, {});
+            place.page->inkText.lines = {line};
+            action = InkRemake::asText(m_doc, ink, QString());
+            place.page->inkText = was;
+        } else {
+            QVector<QVector<QPointF>> to(ink.strokes.size());
+            const double by = between(1, 9);
+            for (qsizetype i = 0; i < to.size(); ++i) {
+                for (qsizetype k = 0; k < ink.strokes[i].points.size(); ++k) {
+                    to[i].append(ink.strokes[i].points[k].pos + QPointF(0, k % 2 ? by : -by));
+                }
+            }
+            action = InkRemake::tidied(m_doc, ink, to);
+        }
+        if (!action) return {};
+        m_now->perform(*action);
+        return QStringLiteral("%1 %2 on %3").arg(QLatin1String(name(text ? MakeText : Tidy)), id.left(8), where(m_doc, place));
+    }
+
+    QString goBack()
+    {
+        const Place place = anyPlace(true);
+        if (!place.page) return {};
+        const auto action = InkRemake::asWritten(m_doc, whereOf(place));
+        if (!action) return {};
+        m_now->perform(*action);
+        return QStringLiteral("back to the ink on ") + where(m_doc, place);
     }
 
     QString type()

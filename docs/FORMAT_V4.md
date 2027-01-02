@@ -222,6 +222,37 @@ the ink itself, in every stroke of the word:
   aren't Chinese or Japanese there is one in any case.
 - In an edgeless notebook, every piece has the field, and `strokes` counts joined strokes.
 
+### Ink that was made into something else
+
+The ink as somebody wrote it is never thrown away. "Back to my ink" makes the same strokes of it again, also after closing
+and on another device. An app that doesn't know these fields shows the result, and keeps them.
+
+**Tidied** ("Tidy up"): only the places of the points changed. The stroke has a new `id`, and `was`:
+
+`"was": {"id": "<id>", "at": [40, 40, 41.5, 43, …], "made": 1798761638000}`
+
+- `at` has `x` and `y` of each point as it was written, as many pairs as there are `points`, in the same coordinates. If the
+  number doesn't match, `was` doesn't count.
+- `id` is the one the stroke gets back. `part_of` and `part` are there if that stroke had them; the tidied one doesn't.
+- `made`: when it was tidied, in milliseconds since 1970. If two devices tidied the same ink, all keep the later one.
+- Whoever moves or turns the stroke does the same to `at`, and gives `was` a new `id`, as for a stroke that was moved. If a part is
+  erased, what is left has the same part of `at`, and a new `id` in `was`.
+- In an edgeless notebook, each piece has its own `was`, with the `id` of the written piece in the same tile. Then `pieces` lists
+  all pieces as they were written (`id`, and `part_of` and `part` if they had them), and `points` says how many points they have together. If
+  fewer are left, it can't be the same stroke any more and gets another `id`.
+- Tidying again begins with `at`, never with what was tidied.
+
+**Made into text** ("Make text"): a `textbox` with one more field:
+
+`"ink": {"at": [80, 97.5], "turned": 0, "page": "<page id>", "layers": ["<layer id>"], "places": [3, 4, …], "strokes": [{…}, …]}`
+
+- `strokes` are whole strokes, with all their fields (also `was`), on the page, or on the canvas (not in the tile).
+- `at` and `turned` are the place and the rotation of the box when it was made. If the box was moved since, its ink moves along, and gets other ids then.
+- `layers`: one for each stroke, or a single one for all. `places`: how many strokes were below each one in its layer.
+- `page` is missing in an edgeless notebook. There, `pieces` has a list like that in `was` for each stroke that was cut, by its number.
+- The `id` of the box follows from that of its first stroke (UUID version 5), so two devices that do the same make one box.
+- The text may be changed. The ink stays as it was. Exports show only the text.
+
 ### Dark mode
 
 Colours in the file are those on paper. An app may show light paper dark. Then it turns opaque ink and text around:
@@ -269,8 +300,9 @@ What the types add:
   could not be written.
 - **`textbox`:** `text` (Markdown), `fontFamily`, `fontSize`, `fontColor`, `backgroundColor`,
   `alignment` (`center` or `right`), `showBorder`, `textLayoutVersion` (missing: an older layout),
-  `lineStep`, see [Text on lines](#text-on-the-lines-of-the-paper), and `styled`, see
-  [Text with a look](#text-with-a-look).
+  `lineStep`, see [Text on lines](#text-on-the-lines-of-the-paper), `styled`, see
+  [Text with a look](#text-with-a-look), and `ink`, see
+  [Ink that was made into something else](#ink-that-was-made-into-something-else).
 - **`ocr_text`** (until beta1) was recognized text that the user had locked. Its `text` becomes `says` of the strokes in
   `sourceStrokeIds`, as far as they are there. If there are none any more, it becomes a `textbox`.
 - **`link`:** `description`, `descriptionUserEdited`, `iconColor`, and

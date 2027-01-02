@@ -10,6 +10,7 @@
 #include "../core/NewId.h"
 #include "StrokeJoints.h"
 #include "StrokePart.h"
+#include "StrokeWas.h"
 #include "StrokePoint.h"
 #include "../core/UnknownFields.h"
 
@@ -50,6 +51,8 @@ struct VectorStroke {
     StrokeJoints joints;
     /// Set if it is what erasing left of another stroke.
     StrokePart part;
+    /// Set if it was tidied: see asWritten().
+    StrokeWas was;
     
     /**
      * @brief Default constructor.
@@ -57,6 +60,40 @@ struct VectorStroke {
      */
     VectorStroke() : baseThickness(5.0) {}
     
+    /// Puts every point somewhere else, also where it was before it was tidied.
+    template <typename Map>
+    void move(Map map) {
+        for (StrokePoint& point : points) {
+            point.pos = map(point.pos);
+        }
+        if (!was.isEmpty()) {
+            was = was.mapped(map);
+        }
+        updateBoundingBox();
+    }
+    void translate(const QPointF& by) {
+        move([&by](const QPointF& point) { return point + by; });
+    }
+
+    /// It was tidied, and the ink is known as it was written.
+    bool isTidied() const { return !was.isEmpty() && was.at().size() == points.size(); }
+    /// That ink. Itself if it wasn't tidied.
+    VectorStroke asWritten() const {
+        if (!isTidied()) {
+            return *this;
+        }
+        VectorStroke stroke = *this;
+        const QVector<QPointF> at = was.at();
+        for (qsizetype i = 0; i < at.size(); ++i) {
+            stroke.points[i].pos = at[i];
+        }
+        stroke.id = was.id();
+        stroke.part = was.partOf();
+        stroke.was = StrokeWas();
+        stroke.updateBoundingBox();
+        return stroke;
+    }
+
     /**
      * @brief Recalculate the bounding box from current points.
      * 
@@ -434,6 +471,15 @@ struct VectorStroke {
             fragment.joints = joints.kept(run.first().segment == 0,
                                           run.last().segment == points.size() - 2);
             
+            const QVector<QPointF> before = isTidied() ? was.at() : QVector<QPointF>();
+            QVector<QPointF> left;
+            const auto keepBefore = [&](const Piece& piece, qreal t) {
+                if (!before.isEmpty()) {
+                    const QPointF& p = before[piece.segment];
+                    const QPointF& q = before[piece.segment + 1];
+                    left.append(t <= 0.0 ? p : t >= 1.0 ? q : p + (q - p) * t);
+                }
+            };
             bool haveLast = false;
             for (const Piece& piece : run) {
                 const StrokePoint& p = points[piece.segment];
@@ -442,10 +488,13 @@ struct VectorStroke {
                 // run begin exactly where the previous one ended.
                 if (!haveLast) {
                     fragment.points.append(interpolatePoint(p, q, piece.t0));
+                    keepBefore(piece, piece.t0);
                 }
                 fragment.points.append(interpolatePoint(p, q, piece.t1));
+                keepBefore(piece, piece.t1);
                 haveLast = true;
             }
+            fragment.was = before.isEmpty() ? StrokeWas() : StrokeWas(NewId::make(), left, was.made());
             const double from = originalPlace(run.first().segment, run.first().t0);
             const double to = originalPlace(run.last().segment, run.last().t1);
             // Only if all points but the ends are those of the original
@@ -533,6 +582,9 @@ struct VectorStroke {
             obj["part_of"] = part.of();
             obj["part"] = QJsonArray{part.from(), part.to()};
         }
+        if (!was.isEmpty()) {
+            obj["was"] = was.toJson();
+        }
         QJsonArray pointsArray;
         for (const auto& pt : points) {
             pointsArray.append(pt.toJson());
@@ -564,10 +616,11 @@ struct VectorStroke {
         if (obj.size() != !id.isUndefined() + !color.isUndefined()
                               + !thickness.isUndefined() + !points.isUndefined()) {
             static constexpr const char* kFields[] = {"id", "color", "thickness", "points",
-                                                      "joint_start", "joint_end", "part_of", "part"};
+                                                      "joint_start", "joint_end", "part_of", "part", "was"};
             stroke.unknown = UnknownFields::of(obj, kFields);
             stroke.joints = StrokeJoints(obj[QLatin1String("joint_start")].toString(),
                                          obj[QLatin1String("joint_end")].toString());
+            stroke.was = StrokeWas::fromJson(obj[QLatin1String("was")].toObject());
             const QJsonArray part = obj[QLatin1String("part")].toArray();
             if (part.size() == 2 && !stroke.id.isEmpty()) {
                 stroke.part = StrokePart(stroke.id, obj[QLatin1String("part_of")].toString(),

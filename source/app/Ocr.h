@@ -55,6 +55,8 @@ public:
 
     /// Text that was read before is there without one.
     bool isAvailable() const { return m_available; }
+    /// Not known yet counts: what is asked for waits until it is
+    bool mayBeAvailable() const { return m_available || !m_started; }
 
     // ===== Reading =====
 

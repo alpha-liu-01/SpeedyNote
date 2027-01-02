@@ -70,6 +70,7 @@
 
 - **Folders on your disk**, colour marks, recent notebooks
 - **Search** in PDFs, text, notes and handwriting
+- **Tidy up** handwriting, or make text of it - and go back to your ink at any time
 - **Handwriting recognition** on the device - Latin letters, Chinese and Japanese, also mixed in one line
 - **Saves while you write**, and a **history** brings back earlier versions of a page or notebook
 - **Merging and WebDAV sync** of notes from several devices, on the [command line](#sync) (experimental)
@@ -484,6 +485,7 @@ See [LICENSE](./LICENSE) for details.
 | MuPDF             | AGPL v3 | PDF rendering/export |
 | MicroTeX          | MIT     | Formulas             |
 | miniz             | MIT     | ZIP compression      |
+| Caveat, Yozai     | OFL 1.1 | The letters that handwriting becomes, see [their page](./resources/fonts/README.md) |
 | ncnn              | BSD 3-Clause | Runs the network that reads handwriting |
 | PP-OCRv6          | Apache 2.0 | That network, by PaddlePaddle |
 | llama.cpp         | MIT     | Runs the large network for "Read thoroughly" |

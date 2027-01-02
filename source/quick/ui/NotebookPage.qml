@@ -123,6 +123,13 @@ Item {
         sourceComponent: InkCard { leftLimit: page.leftLimit; rightLimit: page.rightLimit; topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop }
     }
     Loader {
+        property bool was: false
+        active: Remake.trying !== "" || Remake.canGoBack || was
+        onLoaded: was = true
+        anchors.fill: parent; enabled: page.used
+        sourceComponent: RemakeBar { leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop }
+    }
+    Loader {
         id: annotation
         readonly property real topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop
         property bool was: false        // stays then

@@ -4,6 +4,7 @@
 
 #include "StyledText.h"
 #include "Formula.h"
+#include "HandFonts.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QCryptographicHash>
@@ -837,7 +838,7 @@ QTextCharFormat StyledText::charFormat(const TextPiece& p, int heading, const Te
         f.setFontStrikeOut(true);
     }
     if (!p.font.isEmpty()) {
-        f.setFontFamilies({p.font});
+        f.setFontFamilies(HandFonts::families(p.font));
     }
     if (p.background.isValid()) {
         f.setBackground(p.background);
@@ -1158,7 +1159,7 @@ void StyledText::prepare(QTextDocument& document, const TextBase& base)
 {
     QFont font;
     if (!base.font.isEmpty()) {
-        font.setFamily(base.font);
+        font.setFamilies(HandFonts::families(base.font));
     }
     font.setPixelSize(qMax(1, qRound(base.size)));
     document.setDocumentMargin(0.0);

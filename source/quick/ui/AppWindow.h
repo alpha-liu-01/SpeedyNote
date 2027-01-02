@@ -53,6 +53,7 @@ class LayersModel;
 class LibraryModel;
 class AlsoRead;
 class Thorough;
+class Remake;
 class Ocr;
 class Pane;
 class PagesModel;
@@ -515,6 +516,8 @@ private:
     Ocr* m_ocr;
     AlsoRead* m_alsoRead;
     Thorough* m_thorough;
+    Remake* m_remake;
+    int m_remakes = 0;  ///< Number of that work in Talk
     NotebookOptions* m_notebookOptions;
     PdfsModel* m_pdfs;
     HistoryModel* m_history;

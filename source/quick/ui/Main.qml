@@ -74,7 +74,9 @@ Item {
         // Above the buttons that stand at the lower edge
         readonly property int low: App.page !== "notebook" || App.cover !== "" ? Form.narrow && App.cover === "" ? 88 + 56 : 20
                                  : Form.layout === "phone" ? 110 + Theme.target : Form.layout === "tray" && App.trayEdge === "bottom" ? 86 : 20
-        y: parent.height - height - low - Math.max(Form.insetBottom, Form.keyboard)
+        // (the bar of RemakeBar is there, too; otherwise it leaves room below)
+        readonly property int lifted: Remake.trying !== "" && App.page === "notebook" && low > 20 ? 126 : 0
+        y: parent.height - height - low - lifted - Math.max(Form.insetBottom, Form.keyboard)
     }
     Sheets { z: 2; anchors.fill: parent }
 }

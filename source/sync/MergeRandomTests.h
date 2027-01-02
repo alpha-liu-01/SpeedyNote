@@ -141,6 +141,7 @@ private:
         QSet<QString> roots;          ///< Known, there or not
         QSet<QString> changed;        ///< Ids and "<id>/place" that were changed
         QHash<QString, QString> says; ///< Texts by id
+        QHash<QString, QString> inkOf;  ///< Of tidied ones: the ink, by id
         QStringList joints;           ///< "<id> start|end x y x y"
         QHash<QString, QString> mergedInto;  ///< Layers of the canvas
         bool moved = false;  ///< Pages, or layers of the canvas
@@ -164,6 +165,9 @@ private:
                     const QJsonArray part = stroke.value(QLatin1String("part")).toArray();
                     look.rootOf.insert(id, root);
                     look.roots << root;
+                    if (const QString ink = stroke.value(QLatin1String("was")).toObject().value(QLatin1String("id")).toString(); !ink.isEmpty()) {
+                        look.inkOf.insert(id, ink);
+                    }
                     look.parts[root].append(part.isEmpty() ? std::pair{0.0, double(points.size() - 1)}
                                                            : std::pair{part.at(0).toDouble(), part.at(1).toDouble()});
                     for (const char* end : {"joint_start", "joint_end"}) {
@@ -255,8 +259,15 @@ private:
                           what + QStringLiteral("%1 %2 is lost").arg(it->kind, it.key()));
                     continue;
                 }
+                // The same ink was tidied by another one as well
+                if (const QString ink = copy.inkOf.value(it.key()); !ink.isEmpty() && result.inkOf.values().contains(ink)) {
+                    continue;
+                }
                 // Each bit of a stroke that all have who know it
                 const QString root = copy.rootOf.value(it.key());
+                if (result.inkOf.values().contains(root)) {
+                    continue;  // all of it is there, tidied
+                }
                 for (const auto& [from, to] : copy.parts.at(root)) {
                     for (double at = from + 0.03; at < to - 0.03; at += 0.07) {
                         const bool erased = std::any_of(copies.cbegin(), copies.cend(), [&](const Look& o) {
@@ -462,7 +473,39 @@ private:
                     if (unsure.contains(it.value())) without << it.key();
                     if (mixedRoots.contains(it.value())) otherLayer << it.key();
                 }
+                // The same ink, tidied or as it was written, changed by one and deleted by another:
+                // it stays, but in which of the two forms, and with which colour, depends on who
+                // met first. Once, in any case
+                QHash<QString, QSet<QString>> forms;  // by the ink: the tidied ones
+                for (const Look& copy : QList<Look>{before, there} + looks) {
+                    for (auto it = copy.inkOf.cbegin(); it != copy.inkOf.cend(); ++it) forms[it.value()] << it.key();
+                }
+                for (auto it = forms.cbegin(); it != forms.cend(); ++it) {
+                    const QSet<QString> ids = QSet<QString>(it.value()) << it.key();
+                    const auto changed = [&](const Look& copy) {
+                        return std::any_of(ids.cbegin(), ids.cend(), [&](const QString& id) { return copy.changed.contains(id) || copy.changed.contains(id + QStringLiteral("/says")); });
+                    };
+                    const auto count = [&](const Look& copy) {
+                        return std::count_if(ids.cbegin(), ids.cend(), [&](const QString& id) { return copy.contents.items.contains(id); });
+                    };
+                    QHash<QString, int> on;  // (each page and tile is merged for itself)
+                    for (const QString& id : ids) {
+                        if (const auto item = there.contents.items.constFind(id); item != there.contents.items.cend()) ++on[item->place];
+                    }
+                    check(std::all_of(on.cbegin(), on.cend(), [](int n) { return n <= 1; }), QStringLiteral("%1: ink %2 is there tidied and as it was written").arg(name, it.key()));
+                    if (std::any_of(looks.cbegin(), looks.cend(), changed) && std::any_of(looks.cbegin(), looks.cend(), [&](const Look& copy) { return count(copy) == 0; })) {
+                        without += ids;
+                    }
+                }
                 QStringList lines = seen(all, without, otherLayer, layersMixed);
+                // A tile with nothing else in it is there or not, like those strokes
+                QStringList places = lines.first().split(QLatin1Char(' '));
+                for (const Look& copy : QList<Look>{before, there} + looks) {
+                    for (auto it = copy.contents.items.cbegin(); canvas && it != copy.contents.items.cend(); ++it) {
+                        if (unsure.contains(copy.rootOf.value(it.key()))) places.removeAll(it->place);
+                    }
+                }
+                lines.first() = places.join(QLatin1Char(' '));
                 for (qsizetype i = lines.size() - 1; i >= 0; --i) {
                     const bool places = lines[i].startsWith(QLatin1String("places "));
                     if (!places && !lines[i].startsWith(QLatin1String("layers of "))) continue;

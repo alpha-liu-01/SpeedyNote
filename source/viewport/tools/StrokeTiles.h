@@ -42,6 +42,7 @@ constexpr int kEdgelessStrokeMargin = TileReach::kMargin;
 struct TileSegment {
     Document::TileCoord coord;      ///< The tile this segment belongs to
     QVector<StrokePoint> points;    ///< Points in document coordinates
+    qsizetype first = 0;            ///< Which one of the stroke the first of them is
     StrokeJoints joints;
 };
 
@@ -59,7 +60,7 @@ inline QPointF tileOrigin(Document::TileCoord coord)
  * of the other. A tile that the line only passes through, without a point in it,
  * gets a piece with that line as well.
  */
-QVector<TileSegment> splitIntoTileSegments(const Document* doc, const QVector<StrokePoint>& points);
+QVector<TileSegment> splitIntoTileSegments(const Document* doc, const QVector<StrokePoint>& points, const QString& ids = {});
 
 /**
  * @brief Add a stroke (document coordinates) to the edgeless tiles it crosses.
@@ -70,6 +71,10 @@ QVector<TileSegment> splitIntoTileSegments(const Document* doc, const QVector<St
  */
 QVector<QPair<Document::TileCoord, VectorStroke>> addToEdgelessTiles(
     Document* doc, const VectorStroke& stroke, int layerIndex);
+
+/// Those pieces, without adding them to anything. @p ids: of the pieces. If there are more or
+/// fewer of them, the new ids follow from the first, on every device the same. Empty: new ones.
+QVector<QPair<Document::TileCoord, VectorStroke>> piecesFor(const Document* doc, const VectorStroke& stroke, const StrokeWas::Pieces& ids = {});
 
 /// One piece as it is stored: in tile-local coordinates.
 struct StrokePiece {

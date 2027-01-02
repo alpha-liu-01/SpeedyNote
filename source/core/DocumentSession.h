@@ -20,12 +20,14 @@
 #include "Document.h"
 #include "DocumentListener.h"
 #include "IndexReader.h"
+#include "StepsOnDisk.h"
 #include "UndoAction.h"
 
 #include <QObject>
 #include <QSet>
 #include <QStack>
 #include <QStringList>
+#include <QTimer>
 
 #include <algorithm>
 #include <functional>
@@ -149,12 +151,30 @@ public:
     std::optional<Step> undo(SessionView* view = nullptr) { return step(true, view); }
     std::optional<Step> redo(SessionView* view = nullptr) { return step(false, view); }
 
-    bool canUndo() const { return !m_undoStack.isEmpty(); }
-    bool canRedo() const { return !m_redoStack.isEmpty(); }
+    bool canUndo() const { return !m_undoStack.isEmpty() && !m_all.steps; }
+    bool canRedo() const { return !m_redoStack.isEmpty() && !m_all.steps; }
     void clearHistory();
     /// Another number with each step, back or forth. For "Undo" beside a message, which
     /// is about that one step.
     quint64 historyState() const { return m_historyState; }
+
+    // ===== Ink made into something else =====
+
+    /// Does a RemakeInk and adds it as a step. @p view shows the result itself.
+    void perform(UndoAction action, SessionView* view = nullptr);
+    /// A step for the whole notebook, which is empty. What addToAll() does belongs to it.
+    std::shared_ptr<StepsOnDisk> beginAll();
+    /// False if that step was undone meanwhile, or the disk is full: nothing was done.
+    bool addToAll(const std::shared_ptr<StepsOnDisk>& steps, UndoAction action);
+    /// Nothing is added to it any more. Without anything in it, it isn't a step.
+    void endAll(const std::shared_ptr<StepsOnDisk>& steps);
+    /// Undoing such a step, or doing it again, goes on for a while: what can be seen first.
+    /// 0 to 1, or -1. Meanwhile nothing else can be undone.
+    double goingOn() const { return m_all.steps ? 1 - double(m_all.left.size()) / double(std::max(1, m_all.steps->count())) : -1; }
+    /// Pages and tiles that were only loaded to change them. Written, now and then.
+    void letGo(bool all = true);
+    void isPassing(int page) { m_passing.append(m_document->pageUuidAt(page)); }
+    void isPassing(const Document::TileCoord& tile) { m_passingTiles.append(tile); }
 
     // ===== Changes =====
 
@@ -219,6 +239,7 @@ signals:
     void changed(const DocumentChange& change);
     /// One was opened or closed. That one may be half gone: connect it queued.
     void viewsChanged();
+    void goingOnChanged();
 
 private:
     explicit DocumentSession(Document* document);
@@ -265,6 +286,11 @@ private:
     void movePages(const QVector<UndoAction::MovedPage>& where);
     void restorePages(UndoAction& action);
     void noteInk(const UndoAction& action);
+    void noteChangedSince(const UndoAction& action);
+    void nameLayers(UndoAction& action);
+    void takeObjects(const QVector<UndoAction::ChangedObject>& objects);
+    void putObjects(const QVector<UndoAction::ChangedObject>& objects);
+    void goOnWithAll();
 
     Document* m_document = nullptr;
     std::unique_ptr<Document> m_owned;
@@ -282,6 +308,16 @@ private:
     QStack<UndoAction> m_undoStack;
     QStack<UndoAction> m_redoStack;
     quint64 m_historyState = 0;
+
+    struct All {
+        std::shared_ptr<StepsOnDisk> steps;
+        bool back = false;
+        QVector<int> left;
+    } m_all;
+    QTimer m_goOn;
+    std::weak_ptr<StepsOnDisk> m_open;   ///< The last one from beginAll()
+    QStringList m_passing;
+    QVector<Document::TileCoord> m_passingTiles;
 
     std::set<Document::TileCoord> m_tilesToRead;
     std::set<QString> m_pagesToRead;

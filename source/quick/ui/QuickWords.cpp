@@ -16,6 +16,7 @@
 #include "../../core/Page.h"
 #include "../../core/ShortcutManager.h"
 #include "../../objects/TextBoxObject.h"
+#include "../../text/HandFonts.h"
 
 #include <QClipboard>
 #include <QFontDatabase>
@@ -476,6 +477,7 @@ void QuickWords::change(const QString& of, const QString& what, const QVariant& 
 QStringList QuickWords::fonts() const
 {
     QStringList all;
+    HandFonts::load();
     for (const QString& family : QFontDatabase::families()) {
         if (!QFontDatabase::isPrivateFamily(family)) {
             all.append(family);

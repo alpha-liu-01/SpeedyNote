@@ -1338,6 +1338,11 @@ public:
         QSet<QString> strokes;
     };
     InkChosen chosenInk() const;
+    /// The same with the objects that are selected, which nothing is afterwards. What was
+    /// moved is put down first.
+    InkChosen takeChosen();
+    /// Does a step that was made outside of the tools, see DocumentSession::perform().
+    void perform(const UndoAction& action);
     /// Around a line, on the canvas
     QRectF boundsOf(const InkPlace& ink) const;
     /// A person says what a line says. False: that is what it said, or its ink has changed.

@@ -14,8 +14,15 @@
 #include "../objects/LinkObject.h"
 #include "../objects/TextBoxObject.h"
 
+#include <QElapsedTimer>
+#include <QScopedValueRollback>
+
 #include <algorithm>
+#include <climits>
 #include <functional>
+#include <map>
+#include <set>
+#include <tuple>
 #include <utility>
 
 namespace {
@@ -31,6 +38,11 @@ void forEachPage(Action& action, Use use)
     for (auto* segments : {&action.segments, &action.removedSegments, &action.addedSegments}) {
         for (auto& segment : *segments) {
             use(segment.pageIndex, segment.pageUuid);
+        }
+    }
+    for (auto* objects : {&action.removedObjects, &action.addedObjects}) {
+        for (auto& object : *objects) {
+            use(object.pageIndex, object.pageUuid);
         }
     }
     for (auto& link : action.links) {
@@ -150,6 +162,76 @@ void putStrokes(Document* doc, const UndoAction& action, QVector<StrokeSegment> 
             }
         }
         markChanged(doc, segment);
+    }
+}
+
+/// Takes some and puts others, of which there may be thousands: each layer is gone through once.
+void replaceStrokes(Document* doc, const UndoAction& action, bool back)
+{
+    struct Change {
+        StrokeSegment where;
+        QSet<QString> gone;
+        QVector<const StrokeSegment*> put;
+    };
+    std::map<std::tuple<int, Document::TileCoord, int>, Change> changes;  // by the layer
+    const auto changeOf = [&](const StrokeSegment& segment) -> Change& {
+        Change& change = changes[{segment.pageIndex, segment.tileCoord, layerIndexOf(action, segment)}];
+        change.where = segment;
+        return change;
+    };
+    for (const StrokeSegment& segment : back ? action.addedSegments : action.removedSegments) {
+        changeOf(segment).gone.insert(segment.stroke.id);
+    }
+    for (const StrokeSegment& segment : back ? action.removedSegments : action.addedSegments) {
+        changeOf(segment).put.append(&segment);
+    }
+    std::set<Document::TileCoord> emptied;
+    for (auto& [key, change] : changes) {
+        Page* container = containerOf(doc, change.where, !change.put.isEmpty());
+        if (!container) {
+            continue;
+        }
+        const auto takeFrom = [&change](VectorLayer* layer) {
+            const qsizetype before = layer->strokeCount();
+            layer->strokes().removeIf([&change](const VectorStroke& stroke) { return change.gone.contains(stroke.id); });
+            return before - layer->strokeCount();
+        };
+        VectorLayer* const layer = layerOf(container, action, change.where);
+        qsizetype taken = layer && !change.gone.isEmpty() ? takeFrom(layer) : 0;
+        for (int i = 0; taken < change.gone.size() && i < container->layerCount(); ++i) {
+            taken += takeFrom(container->layer(i));  // layers were merged since
+            container->layer(i)->invalidateStrokeCache();
+        }
+        if (layer && !change.put.isEmpty()) {
+            // Each at its place. The others keep their order
+            std::stable_sort(change.put.begin(), change.put.end(), [](const StrokeSegment* a, const StrokeSegment* b) {
+                return (a->zIndex < 0 ? INT_MAX : a->zIndex) < (b->zIndex < 0 ? INT_MAX : b->zIndex);
+            });
+            QVector<VectorStroke>& strokes = layer->strokes();
+            QVector<VectorStroke> all;
+            all.reserve(strokes.size() + change.put.size());
+            qsizetype other = 0;
+            for (const StrokeSegment* segment : std::as_const(change.put)) {
+                while (other < strokes.size() && (segment->zIndex < 0 || all.size() < segment->zIndex)) {
+                    all.append(std::move(strokes[other++]));
+                }
+                all.append(segment->stroke);
+            }
+            while (other < strokes.size()) {
+                all.append(std::move(strokes[other++]));
+            }
+            strokes = std::move(all);
+        }
+        if (layer) {
+            layer->invalidateStrokeCache();
+        }
+        markChanged(doc, change.where);
+        if (doc->isEdgeless()) {
+            emptied.insert(change.where.tileCoord);
+        }
+    }
+    for (const auto& [x, y] : emptied) {
+        doc->removeTileIfEmpty(x, y);
     }
 }
 
@@ -351,6 +433,31 @@ void DocumentSession::push(UndoAction action)
             uuid = index >= 0 ? m_document->pageUuidAt(index) : QString();
         });
     }
+    nameLayers(action);
+    noteInk(action);
+    noteChangedSince(action);
+    m_undoStack.push(std::move(action));
+    trimHistory();
+    m_redoStack.clear();
+    ++m_historyState;
+    tellViews([](SessionView* view) { view->historyChanged(); });
+}
+
+void DocumentSession::noteChangedSince(const UndoAction& action)
+{
+    const auto open = m_open.lock();
+    if (!open || open->isClosed || action.steps == open) {
+        return;
+    }
+    for (const auto* segments : {&action.segments, &action.removedSegments, &action.addedSegments}) {
+        for (const StrokeSegment& segment : *segments) {
+            open->changedSince.insert(segment.stroke.id);
+        }
+    }
+}
+
+void DocumentSession::nameLayers(UndoAction& action)
+{
     for (auto* segments : {&action.segments, &action.removedSegments, &action.addedSegments}) {
         for (StrokeSegment& segment : *segments) {
             const int index = layerIndexOf(action, segment);
@@ -362,12 +469,6 @@ void DocumentSession::push(UndoAction action)
             }
         }
     }
-    noteInk(action);
-    m_undoStack.push(std::move(action));
-    trimHistory();
-    m_redoStack.clear();
-    ++m_historyState;
-    tellViews([](SessionView* view) { view->historyChanged(); });
 }
 
 void DocumentSession::clearHistory()
@@ -405,7 +506,7 @@ std::optional<DocumentSession::Step> DocumentSession::step(bool back, SessionVie
     // This may add a step, which is then the one to undo, and leaves nothing to redo
     finishEditing(view);
     QStack<UndoAction>& stack = back ? m_undoStack : m_redoStack;
-    if (stack.isEmpty() || !m_document) {
+    if (stack.isEmpty() || !m_document || m_all.steps) {
         return std::nullopt;
     }
 
@@ -437,6 +538,13 @@ std::optional<DocumentSession::Step> DocumentSession::step(bool back, SessionVie
             removePages(action);
         }
         step.focusPage = qBound(0, action.focusPageIndex, m_document->pageCount() - 1);
+    } else if (action.type == UndoAction::RemakeAllInk) {
+        action.steps->isClosed = true;
+        m_all = {action.steps, back, {}};
+        for (int part = action.steps->count() - 1; part >= 0; --part) {
+            m_all.left.append(part);
+        }
+        goOnWithAll();
     } else {
         apply(action, back);
         if (!m_document->isEdgeless()) {
@@ -446,10 +554,13 @@ std::optional<DocumentSession::Step> DocumentSession::step(bool back, SessionVie
             step.focusPage = !action.segments.isEmpty() ? action.segments.first().pageIndex
                 : !compound.isEmpty()                   ? compound.first().pageIndex
                 : !action.links.isEmpty()               ? action.links.first().pageIndex
+                : !(back ? action.removedObjects : action.addedObjects).isEmpty()
+                      ? (back ? action.removedObjects : action.addedObjects).first().pageIndex
                 : action.objectPageIndex >= 0           ? action.objectPageIndex
                                                         : objectSide;
         }
         noteInk(action);
+        noteChangedSince(action);
     }
 
     (back ? m_redoStack : m_undoStack).push(action);
@@ -477,6 +588,13 @@ void DocumentSession::apply(UndoAction& action, bool back)
         takeStrokes(doc, action, back ? action.addedSegments : action.removedSegments);
         putStrokes(doc, action, back ? action.removedSegments : action.addedSegments);
         break;
+    case UndoAction::RemakeInk:
+        takeObjects(back ? action.addedObjects : action.removedObjects);
+        replaceStrokes(doc, action, back);
+        putObjects(back ? action.removedObjects : action.addedObjects);
+        break;
+    case UndoAction::RemakeAllInk:
+        break;  // see goOnWithAll()
     case UndoAction::RecolorStrokes:
         recolorStrokes(doc, action, back);
         break;
@@ -519,6 +637,164 @@ void DocumentSession::apply(UndoAction& action, bool back)
     case UndoAction::PageInsert:
     case UndoAction::PageMove:
         break;  // see step()
+    }
+}
+
+// ===== Ink made into something else =====
+
+void DocumentSession::takeObjects(const QVector<UndoAction::ChangedObject>& objects)
+{
+    for (const UndoAction::ChangedObject& object : objects) {
+        forgetObject(object.id);
+        const auto [x, y] = object.tileCoord;
+        Page* container = m_document->isEdgeless() ? m_document->getTile(x, y) : m_document->page(object.pageIndex);
+        if (!container) {
+            continue;
+        }
+        container->removeObject(object.id);
+        if (m_document->isEdgeless()) {
+            m_document->markTileDirty(object.tileCoord);
+            m_document->removeTileIfEmpty(x, y);
+        } else {
+            m_document->markPageDirty(object.pageIndex);
+        }
+    }
+}
+
+void DocumentSession::putObjects(const QVector<UndoAction::ChangedObject>& objects)
+{
+    for (const UndoAction::ChangedObject& object : objects) {
+        const auto [x, y] = object.tileCoord;
+        Page* container = m_document->isEdgeless() ? m_document->getOrCreateTile(x, y) : m_document->page(object.pageIndex);
+        std::unique_ptr<InsertedObject> made = container ? InsertedObject::fromJson(object.data) : nullptr;
+        if (!made) {
+            continue;
+        }
+        container->addObject(std::move(made));
+        m_document->isEdgeless() ? m_document->markTileDirty(object.tileCoord) : m_document->markPageDirty(object.pageIndex);
+    }
+}
+
+void DocumentSession::perform(UndoAction action, SessionView* view)
+{
+    if (!m_document) {
+        return;
+    }
+    nameLayers(action);
+    {
+        const ChangeFrom from(*this, Origin::Program, view);
+        apply(action, false);
+    }
+    push(std::move(action));
+}
+
+std::shared_ptr<StepsOnDisk> DocumentSession::beginAll()
+{
+    const auto steps = std::make_shared<StepsOnDisk>();
+    UndoAction action;
+    action.type = UndoAction::RemakeAllInk;
+    action.steps = steps;
+    push(std::move(action));
+    m_open = steps;
+    return steps;
+}
+
+bool DocumentSession::addToAll(const std::shared_ptr<StepsOnDisk>& steps, UndoAction action)
+{
+    if (!m_document || steps->isClosed) {
+        return false;
+    }
+    if (!m_document->isEdgeless()) {
+        forEachPage(action, [this](int index, QString& uuid) { uuid = index >= 0 ? m_document->pageUuidAt(index) : QString(); });
+    }
+    nameLayers(action);
+    if (!steps->append(action)) {
+        return false;
+    }
+    const ChangeFrom from(*this, Origin::Program);
+    apply(action, false);
+    noteInk(action);
+    return true;
+}
+
+void DocumentSession::endAll(const std::shared_ptr<StepsOnDisk>& steps)
+{
+    steps->isClosed = true;
+    letGo();
+    if (steps->count() == 0) {
+        m_undoStack.removeIf([&steps](const UndoAction& action) { return action.steps == steps; });
+        m_redoStack.removeIf([&steps](const UndoAction& action) { return action.steps == steps; });
+        ++m_historyState;
+        tellViews([](SessionView* view) { view->historyChanged(); });
+    }
+}
+
+void DocumentSession::goOnWithAll()
+{
+    constexpr int kMs = 12;  // at least one page, then as many as there is time for
+    QElapsedTimer time;
+    time.start();
+    const bool isCanvas = m_document && m_document->isEdgeless();
+    for (bool first = true; m_document && !m_all.left.isEmpty(); first = false) {
+        // What is in memory can be seen, or soon will be
+        const auto isHere = [&](int part) {
+            if (!isCanvas) {
+                return m_document->isPageLoaded(m_document->pageIndexByUuid(m_all.steps->page(part)));
+            }
+            const auto& tiles = m_all.steps->tiles(part);
+            return std::any_of(tiles.cbegin(), tiles.cend(), [this](const Document::TileCoord& tile) { return m_document->isTileLoaded(tile); });
+        };
+        const auto here = first ? std::find_if(m_all.left.cbegin(), m_all.left.cend(), isHere) : m_all.left.cend();
+        const int part = m_all.left.takeAt(here == m_all.left.cend() ? m_all.left.size() - 1 : here - m_all.left.cbegin());
+        UndoAction action = m_all.steps->read(part);
+        const int page = isCanvas ? -1 : m_document->pageIndexByUuid(m_all.steps->page(part));
+        if (isCanvas) {
+            for (const Document::TileCoord& tile : m_all.steps->tiles(part)) {
+                if (!m_document->isTileLoaded(tile)) {
+                    isPassing(tile);
+                }
+            }
+        } else if (page < 0) {
+            continue;
+        } else if (!m_document->isPageLoaded(page)) {
+            isPassing(page);
+        }
+        forEachPage(action, [this](int& index, const QString& uuid) { index = uuid.isEmpty() ? -1 : m_document->pageIndexByUuid(uuid); });
+        const ChangeFrom from(*this, Origin::Undo);
+        apply(action, m_all.back);
+        noteInk(action);
+        letGo(false);
+        if (time.elapsed() >= kMs) {
+            break;
+        }
+    }
+    if (m_document && !m_all.left.isEmpty()) {
+        m_goOn.start(0);
+    } else {
+        m_all = {};
+        letGo();
+        tellViews([](SessionView* view) { view->historyChanged(); });
+    }
+    emit goingOnChanged();
+}
+
+void DocumentSession::letGo(bool all)
+{
+    constexpr int kTogether = 50;  // (the first one to go writes them all)
+    if (!m_document || (!all && m_passing.size() + m_passingTiles.size() < kTogether)) {
+        return;
+    }
+    const QStringList pages = std::exchange(m_passing, {});
+    const QVector<Document::TileCoord> tiles = std::exchange(m_passingTiles, {});
+    if (!m_document->isLazyLoadEnabled()) {
+        return;
+    }
+    const QScopedValueRollback<bool> atOnce(m_writeAtOnce, true);
+    for (const QString& page : pages) {
+        m_document->evictPage(m_document->pageIndexByUuid(page));
+    }
+    for (const Document::TileCoord& tile : tiles) {
+        m_document->evictTile(tile);
     }
 }
 

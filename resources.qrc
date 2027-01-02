@@ -17,4 +17,9 @@
     <!-- Which strokes are one line of writing. Made by tools/inklines -->
     <file alias="ocr/inklines.bin">resources/ocr/inklines.bin</file>
 </qresource>
+    <!-- Not compressed: 10 MB that stay in the file until something is drawn with them -->
+    <qresource prefix="/fonts">
+        <file alias="Caveat.ttf" compression-algorithm="none">resources/fonts/Caveat.ttf</file>
+        <file alias="Yozai.ttf" compression-algorithm="none">resources/fonts/Yozai.ttf</file>
+    </qresource>
 </RCC>

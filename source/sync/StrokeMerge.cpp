@@ -80,6 +80,99 @@ Strokes::Strokes(const Pair& pair) : m_pair(pair)
             mergeFamily(it.key());
         }
     }
+    settleTidied();
+}
+
+void Strokes::settleTidied()
+{
+    const auto was = [](const Stroke& stroke) { return stroke.json.value(QLatin1String("was")).toObject(); };
+    QHash<QString, QString> madeOf;  // the one that stays, by the ink it was made of
+    const QStringList ids = m_result.keys();
+    for (const QString& id : ids) {
+        const Stroke own = m_result.value(id);
+        const QString ink = was(own).value(QLatin1String("id")).toString();
+        if (ink.isEmpty()) {
+            continue;
+        }
+        const auto other = madeOf.constFind(ink);
+        if (other == madeOf.cend()) {
+            madeOf.insert(ink, id);
+            continue;
+        }
+        const Stroke before = m_result.value(*other);
+        if ((!before.layer[0].isEmpty() && !own.layer[0].isEmpty()) || (!before.layer[1].isEmpty() && !own.layer[1].isEmpty())) {
+            continue;  // one device has both, so they are two
+        }
+        // The later one, in whichever order the devices meet
+        const qint64 then = was(before).value(QLatin1String("made")).toInteger(), now = was(own).value(QLatin1String("made")).toInteger();
+        const bool isLater = now != then ? now > then : id > *other;
+        const QString gone = isLater ? *other : id, stays = isLater ? id : *other;
+        handOn(gone, stays);
+        forget(gone);
+        madeOf[ink] = stays;
+    }
+    for (auto it = madeOf.cbegin(); it != madeOf.cend(); ++it) {
+        // The ink is there as well, or what is left of it
+        QStringList inks;
+        bool isBack = false;
+        for (const QString& id : ids) {
+            const auto ink = m_result.constFind(id);
+            if (ink == m_result.cend() || id == *it || (id != it.key() && ink->json.value(QLatin1String("part_of")).toString() != it.key())) {
+                continue;
+            }
+            inks.append(id);
+            const bool only[] = {ink->layer[1].isEmpty(), ink->layer[0].isEmpty()};
+            isBack = isBack || (only[0] && m_pair.deleted(0, *it)) || (only[1] && m_pair.deleted(1, *it));
+        }
+        if (inks.isEmpty()) {
+            continue;
+        }
+        if (isBack) {
+            // Somebody went back to it, where the tidied one was known
+            for (const QString& id : std::as_const(inks)) {
+                handOn(*it, id);
+            }
+            forget(*it);
+        } else {
+            // It was given another colour, or a text, where nobody knew that it is tidied now
+            for (const QString& id : std::as_const(inks)) {
+                handOn(id, *it);
+                forget(id);
+            }
+        }
+    }
+}
+
+void Strokes::forget(const QString& id)
+{
+    m_result.remove(id);
+    for (const QString& key : keys(id)) {
+        m_changes.remove(key);
+    }
+}
+
+void Strokes::handOn(const QString& from, const QString& to)
+{
+    const QJsonObject gone = m_result.value(from).json;
+    QJsonObject& json = m_result[to].json;
+    const QStringList olds = keys(from), news = keys(to);
+    const QLatin1String fields[] = {QLatin1String("color"), QLatin1String("says")};
+    const bool isWhole = !gone.contains(QLatin1String("part_of")) && !json.contains(QLatin1String("part_of"));
+    for (qsizetype i = 0; i < olds.size(); ++i) {
+        const ChangeStamp stamp = m_changes.value(olds[i]);
+        if (i == 1 && !isWhole) {
+            continue;  // what was typed is about all of it
+        }
+        if (stamp.isNull() || !(m_changes.value(news[i]) < stamp)) {
+            continue;
+        }
+        m_changes.insert(news[i], stamp);
+        if (gone.contains(fields[i])) {
+            json[fields[i]] = gone.value(fields[i]);
+        } else {
+            json.remove(fields[i]);
+        }
+    }
 }
 
 void Strokes::mergeFamily(const QString& root)
@@ -285,8 +378,8 @@ void Strokes::add(const QString& id, QJsonObject json, const Item* older, const 
             }
             typed = choice.stamp;
         }
-    } else if (!older || !newer) {
-        typed = m_pair.changed(older ? 0 : 1, saysKey(id));
+    } else if (const int side = older && older->id == id ? 0 : 1; (side == 0 || (newer && newer->id == id)) && (!older || !newer || json.contains(Says::field()))) {
+        typed = m_pair.changed(side, saysKey(id));
     }
     if (!typed.isNull() && !json.isEmpty()) {
         m_changes.insert(saysKey(id), typed);

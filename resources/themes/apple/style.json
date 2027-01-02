@@ -35,7 +35,7 @@
         "select": ["checkmark.circle", "checkmark.circle.fill"], "share": "square.and.arrow.up", "side-left": "sidebar.left",
         "side-right": "sidebar.right", "sliders": ["gearshape", "gearshape.fill"], "sort": "arrow.up.arrow.down",
         "stacked": ["rectangle.split.1x2", "rectangle.split.1x2.fill"], "star-on": "star.fill", "star": ["star", "star.fill"],
-        "strike": "strikethrough", "text-color": ["paintpalette", "paintpalette.fill"], "text-style": "textformat.size", "text": "textformat",
+        "strike": "strikethrough", "tidy": "arrow.up.and.down.text.horizontal", "text-color": ["paintpalette", "paintpalette.fill"], "text-style": "textformat.size", "text": "textformat",
         "underline": "underline", "undo": "arrow.uturn.backward"
     }
 }

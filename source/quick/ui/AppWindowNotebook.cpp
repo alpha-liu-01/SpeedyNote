@@ -24,6 +24,7 @@
 #include "Talk.h"
 #include "../CanvasItem.h"
 #include "../../app/AlsoRead.h"
+#include "../../app/Remake.h"
 #include "../../app/Thorough.h"
 #include "../../app/AppState.h"
 #include "../../app/Notebooks.h"
@@ -302,6 +303,27 @@ void AppWindow::followOcr()
         }
         m_talk->say(tr("Formulas and difficult handwriting can be read now."));
     });
+    connect(m_remake, &Remake::told, m_talk, [this](const QString& text, const std::function<void()>& undo) { m_talk->say(text, undo); });
+    connect(m_remake, &Remake::leftFormulas, this, [this](Remake::What what, bool isSomethingText) {
+        const QString text = isSomethingText ? tr("Now it is text. Formulas stay ink until they are read thoroughly.") : tr("Formulas stay ink until they are read thoroughly.");
+        if (!m_thorough->isPossible()) {
+            m_talk->say(text);
+            return;
+        }
+        // (the selection is gone by now: then it is the page)
+        m_talk->offer(text, tr("Read"), [this, all = what == Remake::All] { run(all ? QStringLiteral("ocr.thorough_all") : QStringLiteral("ocr.thorough_page")); });
+    });
+    connect(m_remake, &Remake::progressChanged, this, [this] {
+        const double part = m_remake->progress();
+        if (part >= 0) {
+            if (m_remakes == 0) {
+                m_remakes = m_talk->beginWork(m_remake->doing(), [this] { m_remake->stop(); });
+            }
+            m_talk->setWork(m_remakes, part, m_remake->doing());
+        } else if (const int work = std::exchange(m_remakes, 0)) {
+            m_talk->endWork(work);
+        }
+    });
     // Who writes Korean would never know that there is something to tick
     QTimer::singleShot(kOfferMs, this, [this] {
         const QString script = AlsoRead::toOffer(QStringList(Settings::get(Option::ocrLanguage)) + QLocale::system().uiLanguages().mid(0, 4));
@@ -533,6 +555,26 @@ void AppWindow::provideNotebookActions()
     provide("ocr.thorough_page", [this, canRead] { if (canRead()) m_thorough->readPage(); });
     name("ocr.thorough_all", tr("Read All Pages Thoroughly"), tr("OCR"));
     provide("ocr.thorough_all", [this, canRead] { if (canRead()) m_thorough->readAll(); });
+    const struct {
+        const char* id;
+        QString text;
+        Remake::Kind kind;
+        Remake::What what;
+    } remakes[] = {
+        {"ink.tidy_selection", tr("Tidy Up the Selection"), Remake::Tidy, Remake::Selection},
+        {"ink.tidy_page", tr("Tidy Up This Page"), Remake::Tidy, Remake::Page},
+        {"ink.tidy_all", tr("Tidy Up All Pages"), Remake::Tidy, Remake::All},
+        {"ink.text_selection", tr("Make Text of the Selection"), Remake::Text, Remake::Selection},
+        {"ink.text_page", tr("Make Text of This Page"), Remake::Text, Remake::Page},
+        {"ink.text_all", tr("Make Text of All Pages"), Remake::Text, Remake::All},
+        {"ink.back_selection", tr("Back to the Ink of the Selection"), Remake::Back, Remake::Selection},
+        {"ink.back_page", tr("Back to the Ink of This Page"), Remake::Back, Remake::Page},
+        {"ink.back_all", tr("Back to the Ink of All Pages"), Remake::Back, Remake::All},
+    };
+    for (const auto& remake : remakes) {
+        name(remake.id, remake.text, tr("OCR"));
+        provide(remake.id, [this, kind = remake.kind, what = remake.what] { m_remake->begin(kind, what); });
+    }
     provide("ocr.auto_ocr", [this] { m_ocr->setAutomatic(!m_ocr->isAutomatic()); },
             [this] { return m_ocr->isAutomatic(); });
 }

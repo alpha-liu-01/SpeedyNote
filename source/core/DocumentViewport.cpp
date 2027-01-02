@@ -4597,6 +4597,65 @@ DocumentViewport::InkChosen DocumentViewport::chosenInk() const
     return chosen;
 }
 
+DocumentViewport::InkChosen DocumentViewport::takeChosen()
+{
+    InkChosen chosen;
+    if (!m_document || !m_session || isReadOnly()) {
+        return chosen;
+    }
+    if (m_lassoTool->hasSelection() && m_lassoTool->selection().hasTransform()) {
+        // They have other ids then, and maybe are on another page
+        const quint64 before = m_session->historyState();
+        m_lassoTool->putDown();
+        if (m_session->historyState() != before && !m_session->m_undoStack.isEmpty()) {
+            const UndoAction moved = m_session->m_undoStack.last();
+            for (const UndoAction::StrokeSegment& segment : moved.addedSegments) {
+                chosen.page = m_document->isEdgeless() ? -1 : segment.pageIndex;
+                chosen.strokes.insert(segment.stroke.id);
+                if (m_document->isEdgeless() && !chosen.tiles.contains(segment.tileCoord)) {
+                    chosen.tiles.append(segment.tileCoord);
+                }
+            }
+        }
+    } else {
+        chosen = chosenInk();
+    }
+    const QList<InsertedObject*> objects = selectedObjects();
+    for (InsertedObject* object : objects) {
+        Document::TileCoord tile{0, 0};
+        const Page* container = findPageContainingObject(object, &tile);
+        if (!container) {
+            continue;
+        }
+        chosen.strokes.insert(object->id);
+        if (m_document->isEdgeless()) {
+            if (!chosen.tiles.contains(tile)) {
+                chosen.tiles.append(tile);
+            }
+        } else if (chosen.page < 0) {
+            chosen.page = m_document->pageIndexByUuid(container->uuid);
+        }
+    }
+    m_lassoTool->clearSelection();
+    m_objectTool->deselectAllObjects();
+    if (hasTextSelection()) {
+        handleEscapeKey();
+    }
+    update();
+    return chosen;
+}
+
+void DocumentViewport::perform(const UndoAction& action)
+{
+    if (!m_session || isReadOnly()) {
+        return;
+    }
+    m_session->perform(action, this);
+    DocumentSession::Step step;
+    step.action = action;
+    showStep(step, false);
+}
+
 QRectF DocumentViewport::boundsOf(const InkPlace& ink) const
 {
     const QPointF origin = ink.page >= 0 ? pagePosition(ink.page) : QPointF();

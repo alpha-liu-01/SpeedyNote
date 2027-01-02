@@ -140,6 +140,7 @@ private:
     /// With what the large model says about it, if that is known
     QVector<InkWord> readWell(const Line& line, const QVector<int>& strokes, Result& result);
     void remember(const InkText& text);
+    const InkThorough* saidOfTidied(const Line& line, const QVector<int>& strokes) const;
     InkLineFinder& finderFor(const QVector<VectorStroke>& strokes);
     QString name() const;                 ///< Of what reads: a newer one reads everything again
 
@@ -155,6 +156,7 @@ private:
     std::vector<Finder> m_finders;        ///< The last used first
     QCache<QByteArray, QVector<InkWord>> m_segments{4000};
     QCache<QString, InkThorough> m_said{8000};
+    QCache<QByteArray, QString> m_saidOf{8000};  ///< The same by the strokes alone, for ink that was tidied
     QVector<InkThorough> m_ofLine;        ///< What was used of it for the line that is being read
 
     mutable QMutex m_mutex;

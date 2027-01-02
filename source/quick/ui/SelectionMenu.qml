@@ -15,11 +15,15 @@ Item {
     readonly property bool marked: link && App.selected.marked === true
     readonly property bool ink: kind === "text" && App.selected.ink === true      // words in handwriting
     readonly property var thorough: Thorough.possible && !App.readOnly ? [{ icon: "formula", text: qsTr("Read thoroughly"), key: "ocr.thorough_selection" }] : []
+    readonly property var remake: App.readOnly ? [] : [{ icon: "tidy", text: qsTr("Tidy up"), key: "ink.tidy_selection" }]
+        .concat(Ocr.available ? [{ icon: "text", text: qsTr("Make text"), key: "ink.text_selection" }] : [])
+        .concat(back)
+    readonly property var back: !App.readOnly && (ink || kind === "strokes" || type === "textbox") && Remake.isRemade(0) ? [{ icon: "undo", text: qsTr("Back to my ink"), key: "ink.back_selection" }] : []
     readonly property var others: {     // what isn't in the row
         const all = []
-        if (ink && !App.readOnly) return [{ icon: "highlighter", text: qsTr("Highlight"), key: "annotation.highlight" }, { icon: "note", text: qsTr("Note"), key: "annotation.note" }, { icon: "lasso", text: qsTr("Select the ink"), key: "ink.select" }].concat(thorough)
+        if (ink && !App.readOnly) return [{ icon: "highlighter", text: qsTr("Highlight"), key: "annotation.highlight" }, { icon: "note", text: qsTr("Note"), key: "annotation.note" }, { icon: "lasso", text: qsTr("Select the ink"), key: "ink.select" }].concat(thorough, [{ text: "" }], remake)
         if (!changes) return all
-        if (type === "textbox") all.push({ icon: "text-style", text: qsTr("Font and colours"), key: "letters" })
+        if (type === "textbox") all.push({ icon: "text-style", text: qsTr("Font and colours"), key: "letters" }, ...back)
         if (type === "image") all.push({ icon: "image", text: qsTr("Keep the shape"), key: "object.keep_shape", on: App.selected.keepsShape === true })
         if (marked) {
             all.push({ icon: "select", text: qsTr("Larger or smaller"), key: "annotation.adjust", on: App.selected.adjusting === true }, { text: "" })
@@ -37,7 +41,7 @@ Item {
             all.push({ text: qsTr("To the back"), key: "object.send_back" })
             all.push({ icon: "link", text: qsTr("Copy a link to this"), key: "place" })
         }
-        if (kind === "strokes" && thorough.length > 0) all.push(thorough[0])
+        if (kind === "strokes") all.push(...remake, ...thorough)
         if (Layers.count > 1) {
             if (all.length > 0) all.push({ text: "" })
             const names = Layers.names

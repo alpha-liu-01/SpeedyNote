@@ -162,6 +162,13 @@ void InkReader::learn(const QVector<InkThorough>& said)
     }
 }
 
+/// The same for the same strokes, in any order
+static QByteArray sameStrokes(QStringList ids)
+{
+    ids.sort();
+    return QCryptographicHash::hash(ids.join(QLatin1Char(' ')).toLatin1(), QCryptographicHash::Sha1);
+}
+
 void InkReader::remember(const InkText& text)
 {
     for (const InkLine& line : text.lines) {
@@ -170,12 +177,16 @@ void InkReader::remember(const InkText& text)
                 m_said.insert(piece.ink, new InkThorough(piece));
             }
         }
+        if (line.thorough.size() == 1 && line.beside.isEmpty()) {
+            m_saidOf.insert(sameStrokes(QStringList(line.strokes)), new QString(line.thorough.first().ink));
+        }
     }
 }
 
 void InkReader::forget()
 {
     m_said.clear();
+    m_saidOf.clear();
     m_segments.clear();
     m_finders.clear();
 }
@@ -991,6 +1002,32 @@ QVector<InkLine> InkReader::readBlock(const QVector<Stroke>& all, const QVector<
 // A piece of a line
 // ============================================================================
 
+/// What is tidied is the same ink, so what was read of it still holds. It has other ids now, and the
+/// line isn't slanted any more, but it is known which strokes it was made of
+const InkThorough* InkReader::saidOfTidied(const Line& line, const QVector<int>& strokes) const
+{
+    QStringList now, before;
+    bool tidied = false;
+    for (const int i : strokes) {
+        const InkPieces::Stroke& stroke = (*line.all)[i];
+        if (stroke.pieces.size() != 1) {
+            return nullptr;
+        }
+        tidied = tidied || !stroke.ink.was.isEmpty();
+        now.append(stroke.ink.id);
+        before.append(stroke.ink.was.isEmpty() ? stroke.ink.id : stroke.ink.was.id());
+    }
+    if (!tidied) {
+        return nullptr;
+    }
+    for (const QStringList& ids : {before, now}) {
+        if (const QString* ink = m_saidOf.object(sameStrokes(ids))) {
+            return m_said.object(*ink);
+        }
+    }
+    return nullptr;
+}
+
 QVector<InkWord> InkReader::readWell(const Line& line, const QVector<int>& strokes, Result& result)
 {
     QCryptographicHash hash(QCryptographicHash::Sha1);
@@ -1017,7 +1054,11 @@ QVector<InkWord> InkReader::readWell(const Line& line, const QVector<int>& strok
 
     const Line::Extent whole = line.extentOf(strokes);
     const QString ink = QString::fromLatin1(key.toHex().left(24));
-    if (const InkThorough* said = m_said.object(ink)) {
+    const InkThorough* said = m_said.object(ink);
+    if (!said) {
+        said = saidOfTidied(line, strokes);
+    }
+    if (said) {
         m_ofLine.append(*said);
         if (!said->text.isEmpty()) {
             ThoroughText::Said text{said->text, {}};

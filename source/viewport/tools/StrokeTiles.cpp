@@ -104,7 +104,7 @@ QPoint placeOf(const QPointF& local)
 
 } // namespace
 
-QVector<TileSegment> splitIntoTileSegments(const Document* doc, const QVector<StrokePoint>& points)
+QVector<TileSegment> splitIntoTileSegments(const Document* doc, const QVector<StrokePoint>& points, const QString& ids)
 {
     QVector<TileSegment> segments;
     if (points.isEmpty() || !doc) {
@@ -117,7 +117,7 @@ QVector<TileSegment> splitIntoTileSegments(const Document* doc, const QVector<St
     QString joint;  // of the cut that the current piece starts with
 
     const auto finish = [&](bool cut) {
-        const QString next = cut ? NewId::make() : QString();
+        const QString next = !cut ? QString() : ids.isEmpty() ? NewId::make() : NewId::from(ids, QStringLiteral("joint %1").arg(segments.size()));
         current.joints = StrokeJoints(joint, next);
         segments.append(current);
         joint = next;
@@ -135,6 +135,7 @@ QVector<TileSegment> splitIntoTileSegments(const Document* doc, const QVector<St
         const Document::TileCoord from = current.coord;
         finish(true);
         current.points = {previous, point};
+        current.first = i - 1;
         for (const Passage& passage : passages(doc, previous.pos, point.pos)) {
             if (passage.tile != from && passage.tile != tile && passage.length >= kShortestPassage) {
                 current.coord = passage.tile;
@@ -147,6 +148,63 @@ QVector<TileSegment> splitIntoTileSegments(const Document* doc, const QVector<St
     return segments;
 }
 
+namespace {
+
+/// Of the ink as it was written, for each piece it has now that it is tidied: the one in the
+/// same tile, as that is where another device may have changed it
+StrokeWas::Pieces inkIdsFor(const Document* doc, const VectorStroke& stroke, const QVector<TileSegment>& segments)
+{
+    const StrokeWas::Pieces all = stroke.was.all();
+    QVector<StrokePoint> points = stroke.points;
+    const QVector<QPointF> at = stroke.was.at();
+    for (qsizetype i = 0; i < points.size(); ++i) {
+        points[i].pos = at[i];
+    }
+    QVector<TileSegment> before = splitIntoTileSegments(doc, points, all.first().id);
+    const bool isKnown = before.size() == all.size();
+    QVector<bool> isTaken(all.size(), false);
+    StrokeWas::Pieces ids;
+    for (qsizetype i = 0; i < segments.size(); ++i) {
+        StrokeWas::Piece id;
+        for (qsizetype k = 0; isKnown && id.id.isEmpty() && k < before.size(); ++k) {
+            if (!isTaken[k] && before[k].coord == segments[i].coord) {
+                isTaken[k] = true;
+                id = all[k];
+            }
+        }
+        if (id.id.isEmpty() && i == 0 && !isKnown) {
+            id = all.first();
+        }
+        ids.append(id.id.isEmpty() ? StrokeWas::Piece{NewId::from(all.first().id, QStringLiteral("tidied %1").arg(i)), {}} : id);
+    }
+    return ids;
+}
+
+} // namespace
+
+QVector<QPair<Document::TileCoord, VectorStroke>> piecesFor(const Document* doc, const VectorStroke& stroke, const StrokeWas::Pieces& ids)
+{
+    QVector<QPair<Document::TileCoord, VectorStroke>> pieces;
+    const QVector<TileSegment> segments = splitIntoTileSegments(doc, stroke.points, ids.value(0).id);
+    const StrokeWas::Pieces inkIds = stroke.isTidied() ? inkIdsFor(doc, stroke, segments) : StrokeWas::Pieces();
+    for (qsizetype i = 0; i < segments.size(); ++i) {
+        const TileSegment& segment = segments[i];
+        VectorStroke piece = stroke;  // colour, thickness and what else it has
+        piece.id = ids.isEmpty() ? NewId::make() : ids.size() == segments.size() ? ids[i].id
+            : NewId::from(ids.first().id, QStringLiteral("piece %1 of %2").arg(i).arg(segments.size()));
+        piece.joints = segment.joints;
+        piece.part = !ids.isEmpty() && ids.size() == segments.size() ? ids[i].part : segments.size() > 1 ? StrokePart() : piece.part;
+        piece.points = segment.points;
+        if (stroke.isTidied() && segments.size() > 1) {
+            piece.was = StrokeWas(inkIds[i].id, stroke.was.at().mid(segment.first, segment.points.size()), stroke.was.made(), inkIds[i].part)
+                            .withPieces(stroke.was.all(), stroke.points.size());
+        }
+        piece.translate(-tileOrigin(segment.coord));
+        pieces.append({segment.coord, piece});
+    }
+    return pieces;
+}
+
 QVector<QPair<Document::TileCoord, VectorStroke>> addToEdgelessTiles(
     Document* doc, const VectorStroke& stroke, int layerIndex)
 {
@@ -154,30 +212,18 @@ QVector<QPair<Document::TileCoord, VectorStroke>> addToEdgelessTiles(
     if (!doc || stroke.points.isEmpty()) {
         return added;
     }
-
-    const QVector<TileSegment> segments = splitIntoTileSegments(doc, stroke.points);
-    for (const TileSegment& segment : segments) {
-        Page* tile = doc->getOrCreateTile(segment.coord.first, segment.coord.second);
+    const QVector<QPair<Document::TileCoord, VectorStroke>> pieces = piecesFor(doc, stroke);
+    for (const auto& [coord, piece] : pieces) {
+        Page* tile = doc->getOrCreateTile(coord.first, coord.second);
         if (!tile) continue;
         while (tile->layerCount() <= layerIndex) {
             tile->addLayer(QString("Layer %1").arg(tile->layerCount() + 1));
         }
         VectorLayer* layer = tile->layer(layerIndex);
         if (!layer) continue;
-
-        VectorStroke piece = stroke;  // colour, thickness and what else it has
-        piece.id = NewId::make();
-        piece.joints = segment.joints;
-        piece.points = segment.points;
-        const QPointF origin = tileOrigin(segment.coord);
-        for (StrokePoint& point : piece.points) {
-            point.pos -= origin;
-        }
-        piece.updateBoundingBox();
-
         layer->addStroke(piece);  // updates the cache incrementally
-        doc->markTileDirty(segment.coord, true);
-        added.append({segment.coord, piece});
+        doc->markTileDirty(coord, true);
+        added.append({coord, piece});
     }
     return added;
 }
@@ -193,8 +239,11 @@ VectorStroke WholeStroke::joined() const
         return stroke;
     }
     stroke = pieces.first().stroke;
+    stroke.part = pieces.size() > 1 ? StrokePart() : stroke.part;
     stroke.joints = StrokeJoints();
     stroke.points.clear();
+    const bool tidied = std::all_of(pieces.cbegin(), pieces.cend(), [](const StrokePiece& piece) { return piece.stroke.isTidied(); });
+    QVector<QPointF> was;
     for (qsizetype i = 0; i < pieces.size(); ++i) {
         const QPointF origin = tileOrigin(pieces[i].tile);
         const QVector<StrokePoint>& points = pieces[i].stroke.points;
@@ -203,6 +252,25 @@ VectorStroke WholeStroke::joined() const
             point.pos += origin;
             stroke.points.append(point);
         }
+        if (tidied) {
+            const QVector<QPointF> at = pieces[i].stroke.was.at();
+            for (qsizetype k = i == 0 ? 0 : 2; k < at.size(); ++k) {
+                was.append(at[k] + origin);
+            }
+        }
+    }
+    if (tidied) {
+        const StrokeWas first = stroke.was;
+        if (first.points() == 0 || first.points() == was.size()) {
+            const StrokeWas::Pieces all = first.all();
+            stroke.was = StrokeWas(all.first().id, was, first.made(), all.size() > 1 ? StrokePart() : all.first().part).withPieces(all.size() > 1 ? all : StrokeWas::Pieces(), 0);
+        } else {
+            // Some of it was erased. What is left never had an id of its own
+            const QString which = QStringLiteral("left %1 %2 %3").arg(was.first().x(), 0, 'g', 17).arg(was.first().y(), 0, 'g', 17).arg(was.size());
+            stroke.was = StrokeWas(NewId::from(first.id(), which), was, first.made());
+        }
+    } else {
+        stroke.was = StrokeWas();
     }
     stroke.updateBoundingBox();
     return stroke;

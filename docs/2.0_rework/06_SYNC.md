@@ -128,6 +128,11 @@ other way round.
 | **A stroke got a colour on one side and was erased on the other** | It stays, in the new colour | |
 | **On both sides somebody typed what the same ink says** | The later text. With a new colour on the other side, both count | |
 | **Somebody typed what ink says, and it was erased on the other side** | It stays, with the text | |
+| **The same ink was tidied on both sides** | It is there once, as the later one has it | Without `was`, the line would be there twice, one version on top of the other. |
+| **Tidied on one side, recoloured or corrected on the other** | The tidied one, with the new colour and text | |
+| **Tidied on one side, a part of it erased on the other** | The tidied one, whole. The same as with a stroke that was moved | |
+| **Back to the ink on one side, recoloured on the other** | The ink, in the new colour | |
+| **Made into text on both sides** | One text box. If they say different things, a copy lies next to it, and the ink is kept once | |
 | **An object was moved or resized on both sides** | The later place, the later size | Moved on one and made larger on the other: both count. |
 | **An object was moved to different pages** | It is there once, on the page where it was put last | |
 | **Moved on one side, its text changed on the other** | Both count | |
@@ -172,6 +177,7 @@ they are the same everywhere:
 - where a copy of a text box lies, and whether there is one more of it
 - how much is left of a stroke that one gave another colour and two others erased parts of
 - on which layer something is, if one merged or deleted layers that others went on using
+- whether ink is tidied, and its colour, if one tidied it, another changed it and a third erased it
 
 ### How it is tested
 

@@ -29,6 +29,13 @@ public:
         return QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
 
+    /// One that follows from another: the same on every device.
+    static QString from(const QString& id, const QString& name)
+    {
+        static const QUuid space(QStringLiteral("6f0d1f0e-3a55-4c0b-9a39-5b1f0c7f2a61"));
+        return QUuid::createUuidV5(space, id + QLatin1Char('/') + name).toString(QUuid::WithoutBraces);
+    }
+
     /// While it lives, the ids are those of @p number. Tests only.
     class Row {
     public:

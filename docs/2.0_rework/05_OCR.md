@@ -156,6 +156,18 @@ there, which is no base to build on. So:
 - A chip is tried once with a small picture, and the fastest one that reads it right is used: Vulkan, Metal or the processor. On phones with a
   Snapdragon also the NPU, or Mesa's driver Turnip for the picture (`tools/thorough/README.md`).
 
+**"Tidy up" and "Make text"** (January 2027), only when somebody asks, for a selection, a page or a notebook, each one step to undo:
+
+- **Tidy up** needs no model and works in any script: it only moves points (`source/ocr/InkTidy`). *Straight*: words stand on their line, lines are
+  level. *Even*: also the same size, distance and left edge, or the lines of the paper if it was written on them. *Smooth*: also less
+  trembling, with the corners kept. Drawings and shapes stay, formulas move as a whole. It always begins with the ink as it was written.
+- **Make text** puts a text box in the place of the ink, with its lines, size and colours (`source/ocr/InkToText`). What wasn't read stays ink.
+  So do lines with a formula that nobody has read thoroughly, also within a sentence (x²): the small engine sees the letters, but not how they stand.
+- **"Back to my ink"** gives the same strokes, with the same ids. They are in the notebook
+  ([format](../FORMAT_V4.md#ink-that-was-made-into-something-else)). What took the large model long isn't read again.
+- The letters are those of a handwriting font, or of any other. Two are in every package (`resources/fonts/README.md`).
+- A whole notebook is done page by page with one more in memory, and the step to undo it is in a file of the cache.
+
 **O1, small.** 20 to 30 pages by several people, in Chinese, English and both mixed: neat and fast, small and large, slanted, on
 blank, lined and squared paper. Each with its right text and where its lines are. Only from people who agree; what may not be
 published stays out of the repository. The maintainer asks in the group and says when there are pages; until then O6 is built and tested with

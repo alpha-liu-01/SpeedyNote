@@ -1,4 +1,6 @@
 #include "TextBoxObject.h"
+
+#include "../text/HandFonts.h"
 #include "../core/DarkPaper.h"
 #include "../core/UnknownFields.h"
 #include "../core/DarkModeUtils.h"
@@ -563,7 +565,7 @@ std::unique_ptr<TextBoxLayoutResult> TextBoxObject::buildLayout(
 
     QFont baseFont;
     if (!input.fontFamily.isEmpty())
-        baseFont.setFamily(input.fontFamily);
+        baseFont.setFamilies(HandFonts::families(input.fontFamily));
 
     qreal basePixelSize = input.fontSize;
     if (result->versioned && !validPositive(basePixelSize))
@@ -1163,6 +1165,8 @@ QJsonObject TextBoxObject::toJson() const
     }
     if (!showBorder)
         obj["showBorder"] = false;
+    if (!ink.isEmpty())
+        obj["ink"] = ink;
 
     return obj;
 }
@@ -1171,7 +1175,7 @@ bool TextBoxObject::knowsField(const QString& name) const
 {
     static constexpr const char* kFields[] = {
         "text", "styled", "fontFamily", "textLayoutVersion", "lineStep", "fontSize", "fontColor", "backgroundColor",
-        "alignment", "showBorder"};
+        "alignment", "showBorder", "ink"};
     return UnknownFields::contains(kFields, name) || InsertedObject::knowsField(name);
 }
 
@@ -1204,5 +1208,6 @@ void TextBoxObject::loadFromJson(const QJsonObject& obj)
         alignment = TextAlignment::Left;
 
     showBorder = obj["showBorder"].toBool(true);
+    ink = obj["ink"].toObject();
     invalidateLayoutCache();
 }

@@ -1043,6 +1043,7 @@ set(CORE_SOURCES
     source/core/DocumentSave.cpp
     source/core/DocumentSession.cpp
     source/core/DocumentUndo.cpp
+    source/core/StepsOnDisk.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
     source/viewport/ViewportCamera.cpp
@@ -1100,6 +1101,7 @@ set(APP_SOURCES
     source/app/Ocr.cpp
     source/app/AlsoRead.cpp
     source/app/Thorough.cpp
+    source/app/Remake.cpp
     source/app/Download.cpp
     source/app/Search.cpp
     source/theme/Style.cpp
@@ -1123,6 +1125,9 @@ set(OCR_SOURCES
     source/ocr/InkLines.cpp
     source/ocr/InkCorrection.cpp
     source/ocr/InkOnCanvas.cpp
+    source/ocr/InkRemake.cpp
+    source/ocr/InkTidy.cpp
+    source/ocr/InkToText.cpp
     source/ocr/InkPieces.cpp
     source/ocr/InkReader.cpp
     source/ocr/NotebookText.cpp
@@ -1362,6 +1367,7 @@ endif()
 set(APP_SOURCES
         source/Main.cpp
     source/text/StyledText.cpp
+    source/text/HandFonts.cpp
     ${SN_FORMULAS_OBJECTS}
         ${CORE_SOURCES}
     ${APP_SOURCES}

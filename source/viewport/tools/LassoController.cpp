@@ -376,9 +376,7 @@ void LassoController::pasteStrokes(bool select)
         for (const VectorStroke& stroke : s_clipboard.strokes) {
             VectorStroke pastedStroke = stroke;
             toHere(pastedStroke);
-            for (StrokePoint& pt : pastedStroke.points)
-                pt.pos += offset;
-            pastedStroke.updateBoundingBox();
+            pastedStroke.translate(offset);
 
             auto addedSegments = StrokeTiles::addToEdgelessTiles(document(), pastedStroke, m_services.edgelessActiveLayer());
             for (const auto& seg : addedSegments) {
@@ -411,9 +409,7 @@ void LassoController::pasteStrokes(bool select)
 
         for (const VectorStroke& stroke : s_clipboard.strokes) {
             VectorStroke pastedStroke = stroke;
-            for (StrokePoint& pt : pastedStroke.points)
-                pt.pos += offset;
-            pastedStroke.updateBoundingBox();
+            pastedStroke.translate(offset);
             pastedStroke.id = NewId::make();
             toHere(pastedStroke);
             layer->addStroke(pastedStroke);
@@ -1279,10 +1275,7 @@ void LassoController::startSelectionTransform(HandleHit handle, const QPointF& v
         }
         moved.after.clear();  // or the next line would copy them
         for (VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-            for (StrokePoint& pt : stroke.points) {
-                pt.pos += m_lassoSelection.offset;
-            }
-            stroke.updateBoundingBox();
+            stroke.translate(m_lassoSelection.offset);
         }
         
         if (asGeometry) {
@@ -1532,10 +1525,7 @@ void LassoController::finalizeSelectionTransform()
 
 void LassoController::transformStrokePoints(VectorStroke& stroke, const QTransform& transform)
 {
-    for (StrokePoint& pt : stroke.points) {
-        pt.pos = transform.map(pt.pos);
-    }
-    stroke.updateBoundingBox();
+    stroke.move([&transform](const QPointF& point) { return transform.map(point); });
 }
 
 void LassoController::applySelectionTransform(int toLayer)
@@ -1626,9 +1616,7 @@ void LassoController::applySelectionTransform(int toLayer)
             if (destPage != srcPage) {
                 QPointF dstOrigin = camera().pagePosition(destPage);
                 QPointF offset = srcOrigin - dstOrigin;
-                for (auto& pt : transformedStroke.points)
-                    pt.pos += offset;
-                transformedStroke.updateBoundingBox();
+                transformedStroke.translate(offset);
             }
 
             Page* dstPageObj = document()->page(destPage);

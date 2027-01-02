@@ -5,6 +5,7 @@
 #include "DocumentSession.h"
 
 #include "Page.h"
+#include "StepsOnDisk.h"
 
 #include <QScopedValueRollback>
 
@@ -17,6 +18,8 @@ DocumentSession::DocumentSession(Document* document)
     , m_indexReader([this] { tellViews([](SessionView* view) { view->indexRead(); }); })
 {
     document->setListener(this);
+    m_goOn.setSingleShot(true);
+    connect(&m_goOn, &QTimer::timeout, this, &DocumentSession::goOnWithAll);
 }
 
 DocumentSession::~DocumentSession()
@@ -58,6 +61,10 @@ void DocumentSession::documentGoingAway()
     m_document = nullptr;
     m_undoStack.clear();
     m_redoStack.clear();
+    m_goOn.stop();
+    m_all = {};
+    m_passing.clear();
+    m_passingTiles.clear();
     m_pagesToRead.clear();
     m_tilesToRead.clear();
 }

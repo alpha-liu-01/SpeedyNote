@@ -34,6 +34,7 @@
 #include "../../app/AppState.h"
 #include "../../app/Notebooks.h"
 #include "../../app/AlsoRead.h"
+#include "../../app/Remake.h"
 #include "../../app/Thorough.h"
 #include "../../app/Ocr.h"
 #include "../../app/Search.h"
@@ -158,6 +159,7 @@ void AppWindow::registerTypes()
     registerPart<Ocr>("Ocr");
     registerPart<AlsoRead>("AlsoRead");
     registerPart<Thorough>("Thorough");
+    registerPart<Remake>("Remake");
     registerPart<PdfsModel>("Pdfs");
     registerPart<HistoryModel>("History");
 }
@@ -190,6 +192,7 @@ AppWindow::AppWindow(QObject* parent)
         return open;
     }, this))
     , m_thorough(new Thorough(m_app, m_ocr, this))
+    , m_remake(new Remake(m_app, m_ocr, this))
     , m_notebookOptions(new NotebookOptions(m_app, this))
     , m_pdfs(new PdfsModel(this, m_app, m_talk, this))
     , m_history(new HistoryModel(this, m_app, m_talk, this))
@@ -232,6 +235,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->setProperty("Ocr", QVariant::fromValue<QObject*>(m_ocr));
     m_engine->setProperty("AlsoRead", QVariant::fromValue<QObject*>(m_alsoRead));
     m_engine->setProperty("Thorough", QVariant::fromValue<QObject*>(m_thorough));
+    m_engine->setProperty("Remake", QVariant::fromValue<QObject*>(m_remake));
     m_engine->setProperty("Pdfs", QVariant::fromValue<QObject*>(m_pdfs));
     m_engine->setProperty("History", QVariant::fromValue<QObject*>(m_history));
     m_options->setNotebook(m_notebookOptions);

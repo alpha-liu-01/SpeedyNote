@@ -19,6 +19,10 @@
 #include <QString>
 #include <QVector>
 
+#include <memory>
+
+class StepsOnDisk;
+
 // ============================================================================
 // UndoAction - Unified undo action for both paged and edgeless modes
 // ============================================================================
@@ -54,6 +58,8 @@ struct UndoAction {
         ObjectRegionChange,     ///< A LinkObject's highlight region was re-ranged by Adjust
         LinkChange,             ///< What is attached to one or more LinkObjects, or text of a note
         CorrectInk,             ///< Somebody typed what handwriting says, see Says
+        RemakeInk,              ///< Ink was tidied, or became text, or is as it was written again: strokes and objects
+        RemakeAllInk,           ///< The same for a whole notebook, see StepsOnDisk
 
         // ===== Page-structure types (Plan A2) =====
         PageDelete,             ///< One or more whole pages removed; undo restores them
@@ -77,6 +83,7 @@ struct UndoAction {
         case ObjectMove:
         case ObjectResize:
         case ObjectTextEdit:
+        case RemakeInk:
         case PageDelete:
         case PageInsert:
         case PageMove:
@@ -89,7 +96,8 @@ struct UndoAction {
     /// Whether the text that is recognized may be another one after it.
     static bool affectsInk(Type type) {
         return type == AddStroke || type == RemoveStroke || type == RemoveMultiple
-            || type == TransformSelection || type == ErasePartial || type == CorrectInk;
+            || type == TransformSelection || type == ErasePartial || type == CorrectInk
+            || type == RemakeInk;
     }
 
     Type type = AddStroke;
@@ -152,6 +160,18 @@ struct UndoAction {
     QVector<StrokeSegment> removedSegments;
     QVector<StrokeSegment> addedSegments;
 
+    /// RemakeInk: text that came or went with them
+    struct ChangedObject {
+        int pageIndex = -1;
+        QString pageUuid;  ///< Which page that is, see DocumentSession::push()
+        Document::TileCoord tileCoord = {0, 0};
+        QString id;
+        QJsonObject data;
+    };
+    QVector<ChangedObject> removedObjects, addedObjects;
+    /// RemakeAllInk
+    std::shared_ptr<StepsOnDisk> steps;
+
     /// CorrectInk: for each of `segments`, whose strokes only have an id
     QVector<Says> saysBefore, saysAfter;
 
@@ -176,6 +196,8 @@ struct UndoAction {
         QSet<int> result;
         for (const auto* list : {&segments, &removedSegments, &addedSegments})
             for (const StrokeSegment& segment : *list) result.insert(segment.pageIndex);
+        for (const auto* list : {&removedObjects, &addedObjects})
+            for (const ChangedObject& object : *list) result.insert(object.pageIndex);
         for (const ChangedLink& link : links) result.insert(link.pageIndex);
         result << objectPageIndex << objectOldPageIndex << objectNewPageIndex;
         result.remove(-1);

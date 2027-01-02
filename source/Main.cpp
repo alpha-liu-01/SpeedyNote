@@ -71,6 +71,7 @@
 #include "input/InputRecordingTests.h"
 #include "core/RandomEditsTests.h"
 #include "ocr/InkTextTests.h"
+#include "ocr/InkRemakeTests.h"
 #include "ocr/ThoroughTests.h"
 #include "library/NotesFolderTests.h"
 #include "sync/MergeTests.h"
@@ -420,6 +421,8 @@ static int runTests(const QString& testType)
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     } else if (testType == "input-recordings") {
         success = InputRecordingTests::runAllTests();
+    } else if (testType == "ink-remake") {
+        success = InkRemakeTests::runAll();
     } else if (testType == "ink-text") {
         success = InkTextTests::runAll();
     } else if (testType == "random-edits") {
@@ -870,6 +873,8 @@ int main(int argc, char* argv[])
         } else if (arg == "--pdf-corpus" && i + 1 < args.size()) {
             // Directory of real-world PDFs for --test-pdf-tiles (never committed).
             qputenv("SPEEDYNOTE_TEST_PDF_DIR", QFile::encodeName(args[++i]));
+        } else if (arg == "--test-ink-remake") {
+            testToRun = QStringLiteral("ink-remake");
         } else if (arg == "--test-ink-text") {
             testToRun = QStringLiteral("ink-text");
         } else if (arg == "--test-random-edits") {

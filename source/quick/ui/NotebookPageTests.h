@@ -30,6 +30,7 @@
 #include "../QuickInput.h"
 #include "../WordEditor.h"
 #include "../../app/Ocr.h"
+#include "../../core/BundleSave.h"
 #include "../../core/DocumentSession.h"
 #include "../../core/NewId.h"
 #include "../../library/NotesFolders.h"
@@ -37,6 +38,7 @@
 #include "../../objects/LinkObject.h"
 #include "../../objects/TextBoxObject.h"
 #include "../../app/AlsoRead.h"
+#include "../../app/Remake.h"
 #include "../../app/Thorough.h"
 #include "../../app/DownloadTests.h"
 #include "../../ocr/OcrBench.h"
@@ -74,7 +76,7 @@ public:
             {"pages", pages}, {"between", between}, {"dragging", dragging}, {"copying", copying}, {"fromPdf", fromPdf}, {"headings", headings},
             {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting}, {"dropping", dropping}, {"map", map}, {"darkness", darkness}, {"oneFinger", oneFinger}, {"shapes", shapes}, {"shapesOnCanvas", shapesOnCanvas},
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"viewLocks", viewLocks},
-            {"handwriting", handwriting}, {"readLanguages", readLanguages}, {"readAlone", readAlone}, {"readOffer", readOffer}, {"fetchThoroughly", fetchThoroughly}, {"fetchThoroughlySmall", fetchThoroughlySmall}, {"chipThoroughly", chipThoroughly}, {"readThoroughly", readThoroughly}, {"aloneThoroughly", aloneThoroughly}, {"inkWords", inkWords}, {"inkWordsPhone", inkWordsPhone}, {"pdfs", pdfs},
+            {"handwriting", handwriting}, {"readLanguages", readLanguages}, {"readAlone", readAlone}, {"readOffer", readOffer}, {"fetchThoroughly", fetchThoroughly}, {"fetchThoroughlySmall", fetchThoroughlySmall}, {"chipThoroughly", chipThoroughly}, {"readThoroughly", readThoroughly}, {"aloneThoroughly", aloneThoroughly}, {"inkWords", inkWords}, {"inkWordsPhone", inkWordsPhone}, {"remake", remake}, {"remakeWhole", remakeWhole}, {"remakePhone", remakePhone}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
             {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"ownFormulas", ownFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
             {"notes", notes}, {"notesOnWords", notesOnWords}, {"noteLinks", noteLinks}, {"pinned", pinned}, {"pinnedOnCanvas", pinnedOnCanvas}, {"notesPhone", notesPhone},
@@ -4306,6 +4308,31 @@ private:
             large.say({large.second});
             stage.app.run(QStringLiteral("ocr.thorough_all"));
             check(wait([&] { return !thorough.isReading() && !stage.notebook()->page(0)->inkText.lines[1].thorough.isEmpty(); }, 20000), "and it goes on");
+
+            // What took so long isn't read again because the ink was tidied, or went back. And now
+            // the formula can become text
+            const auto isRead = [&] {
+                const InkText& read = stage.notebook()->page(0)->inkText;
+                return read.ink == InkText::inkOf(*stage.notebook()->page(0)) && text(0).endsWith(QLatin1Char('$')) && !read.lines[0].thorough.isEmpty();
+            };
+            const QJsonArray ink = inkOf(stage);
+            stage.app.run(QStringLiteral("ink.tidy_page"));
+            check(wait([&] { return inkOf(stage) != ink; }) && stage.click("remakeDone"), "tidied");
+            check(wait(isRead, 20000) && !thorough.isReading(), qPrintable(QStringLiteral("the formula is still known: ") + text(0)));
+            stage.app.run(QStringLiteral("ink.back_page"));
+            check(wait(isRead, 20000) && inkOf(stage) == ink, qPrintable(QStringLiteral("and back again: ") + text(0)));
+            stage.app.run(QStringLiteral("ink.text_page"));
+            check(wait([&] { return !textsOf(stage).isEmpty() && !part<Remake>(stage).waits(); }, 20000), "it becomes text");
+            Q::pump(300);
+            shot(stage, "remake_formula");
+            bool hasFormula = false;
+            for (const TextBoxObject* box : textsOf(stage)) {
+                for (const TextParagraph& p : box->styled.paragraphs()) {
+                    for (const TextPiece& piece : p.pieces) hasFormula = hasFormula || piece.formula != TextPiece::Formula::No;
+                }
+            }
+            check(hasFormula, "with the formula");
+            check(stage.click("remakeDone") && stage.app.talk().told().contains(QLatin1String("text")), "done");
         }
     }
 
@@ -4550,6 +4577,262 @@ private:
         check(QRectF(0, 0, 400, 800).contains(place) && !place.intersects(ink.line()), "beside the line, and all of it can be seen");
         check(stage.click("inkDone") && !ink.isOpen(), "Done");
         check(!Says::isOn(stage.notebook()->page(0)->layer(0)->strokes()[1]), "nothing was changed");
+    }
+
+    // ===== Tidy up, Make text, Back to my ink =====
+
+    /// A notebook with pages that somebody wrote (tests/ocr/pages), not read yet
+    static QString makeInk(const QString& name, const QStringList& pages)
+    {
+        const QString path = s_folder + QLatin1Char('/') + name + QStringLiteral(".snb");
+        const std::unique_ptr<Document> doc = Document::createNew(name);
+        for (qsizetype n = 0; n < pages.size(); ++n) {
+            OcrBench::Page written;
+            check(OcrBench::loadPage(QStringLiteral(SPEEDYNOTE_SOURCE_DIR "/tests/ocr/pages/%1.json").arg(pages[n]), written), "a page that somebody wrote");
+            if (n > 0) {
+                doc->addPage();
+            }
+            Page* page = doc->page(int(n));
+            QRectF box;
+            for (const VectorStroke& stroke : std::as_const(written.strokes)) {
+                box = box.united(stroke.boundingBox);
+            }
+            const double k = qMin(1.0, (page->size.width() - 120) / box.width());
+            for (VectorStroke stroke : std::as_const(written.strokes)) {
+                stroke.id = NewId::make();
+                stroke.baseThickness *= k;
+                for (StrokePoint& point : stroke.points) {
+                    point.pos = (point.pos - box.topLeft()) * k + QPointF(60, 90);
+                }
+                stroke.updateBoundingBox();
+                page->layer(0)->addStroke(stroke);
+            }
+            doc->markPageDirty(int(n));
+        }
+        check(doc->saveBundle(path), "a notebook with handwriting");
+        return path;
+    }
+    /// All of a page's ink, as it is in the file
+    static QJsonArray inkOf(Stage& stage, int page = 0)
+    {
+        QJsonArray all;
+        for (const VectorStroke& stroke : stage.notebook()->page(page)->layer(0)->strokes()) {
+            all.append(stroke.toJson());
+        }
+        return all;
+    }
+    static QList<TextBoxObject*> textsOf(Stage& stage, int page = 0)
+    {
+        QList<TextBoxObject*> all;
+        for (const auto& object : stage.notebook()->page(page)->objects) {
+            if (auto* text = dynamic_cast<TextBoxObject*>(object.get())) {
+                all.append(text);
+            }
+        }
+        return all;
+    }
+    static bool isSeen(Stage& stage, const char* name)
+    {
+        const QQuickItem* item = Q::Stage::find(stage.app.root(), QLatin1String(name));
+        return item && item->isVisible();
+    }
+
+    static void remake()
+    {
+        Stage stage;
+        open(stage, makeInk(QStringLiteral("Remade"), {QStringLiteral("en-usual")}));
+        Remake& remade = part<Remake>(stage);
+        const QJsonArray before = inkOf(stage);
+        const auto isTidy = [&] { return !remade.waits() && inkOf(stage) != before; };
+        check(!remade.isRemade(Remake::Page), "nothing was made of it yet");
+        shot(stage, "remake_before");
+
+        // The page itself shows what each strength does
+        stage.app.run(QStringLiteral("ink.tidy_page"));
+        check(wait(isTidy) && isSeen(stage, "remakeBar") && !isSeen(stage, "remakeBack"), "the page is tidied at once, with a bar");
+        Q::pump(300);
+        shot(stage, "remake_even");
+        // (each time the strokes get new ids: those stay with the ink as it was written)
+        const auto placesOf = [&] {
+            QVector<QPointF> places;
+            for (const VectorStroke& stroke : stage.notebook()->page(0)->layer(0)->strokes()) {
+                for (const StrokePoint& point : stroke.points) {
+                    places.append(point.pos);
+                }
+            }
+            return places;
+        };
+        const QVector<QPointF> even = placesOf();
+        check(stage.click("remakeBar", "choice3") && wait([&] { return isTidy() && placesOf() != even; }) && remade.strength() == 3, "smoother");
+        Q::pump(300);
+        shot(stage, "remake_smooth");
+        check(stage.click("remakeBar", "choice0") && wait([&] { return !remade.waits() && inkOf(stage) == before; }), "as written: the same strokes");
+        check(stage.click("remakeBar", "choice2") && wait([&] { return placesOf() == even; }), "and even again: the same as before");
+        check(stage.click("remakeCancel") && inkOf(stage) == before && !isSeen(stage, "remakeBar") && !isSeen(stage, "remakeBack"), "Cancel");
+
+        stage.app.run(QStringLiteral("ink.tidy_page"));
+        check(wait(isTidy) && stage.click("remakeDone"), "kept");
+        Q::pump(100);
+        check(isSeen(stage, "remakeBack") && !isSeen(stage, "remakeBar") && remade.isRemade(Remake::Page), "the way back is there");
+        shot(stage, "remake_done");
+        stage.app.run(QStringLiteral("edit.undo"));
+        Q::pump(100);
+        check(inkOf(stage) == before, "one step to undo, however much was tried");
+        stage.app.run(QStringLiteral("edit.redo"));
+        Q::pump(100);
+        check(placesOf() == even, "and to do again");
+
+        // Something else ends the trying
+        stage.app.run(QStringLiteral("ink.tidy_page"));
+        check(wait([&] { return !remade.waits(); }), "tried again");
+        part<QuickTools>(stage).pick(QStringLiteral("pen"));
+        const qsizetype strokes = Q::strokes(*stage.notebook());
+        stage.write(at(stage, {200, 500}), at(stage, {300, 520}));
+        Q::pump(200);
+        check(Q::strokes(*stage.notebook()) == strokes + 1 && !isSeen(stage, "remakeBar") && !isSeen(stage, "remakeBack"), "who writes on has decided");
+        stage.app.run(QStringLiteral("edit.undo"));
+        Q::pump(100);
+
+        // Text, from the tidied ink
+        stage.app.run(QStringLiteral("ink.text_page"));
+        check(wait([&] { return !remade.waits() && !textsOf(stage).isEmpty(); }, 30000) && isSeen(stage, "remakeBar"), "it is read and becomes text");
+        Q::pump(300);
+        shot(stage, "remake_text");
+        QString all;
+        for (const TextBoxObject* text : textsOf(stage)) {
+            all += text->styled.toPlain() + QLatin1Char('\n');
+        }
+        check(all.contains(QLatin1String("catalyst")), qPrintable(QStringLiteral("it says what was written: ") + all));
+        check(stage.click("remakeBar", "choice1") && remade.letters() == QLatin1String("print"), "in print");
+        Q::pump(300);
+        shot(stage, "remake_print");
+        check(stage.click("remakeBar", "choice0") && stage.click("remakeDone"), "and by hand");
+
+        // After closing, and after moving it
+        check(!textsOf(stage).isEmpty(), "it stays");
+        stage.app.run(QStringLiteral("file.save"));
+        Q::pump(500);
+        const auto again = Document::loadBundle(s_folder + QStringLiteral("/Remade.snb"));
+        check(again && again->page(0)->objects.size() == stage.notebook()->page(0)->objects.size(), "it is in the notebook");
+        stage.app.run(QStringLiteral("ink.back_page"));
+        Q::pump(200);
+        check(!isSeen(stage, "remakeBack"), "no way back any more");
+        check(textsOf(stage).isEmpty() && inkOf(stage) == before, "Back to my ink: the same strokes");
+        shot(stage, "remake_back");
+        check(!remade.isRemade(Remake::Page), "nothing is left to go back from");
+
+        // The sheet and the menu
+        stage.app.talk().open(QStringLiteral("remake"));
+        Q::pump(500);
+        shot(stage, "remake_sheet");
+        stage.app.talk().close();
+        Q::pump(300);
+        part<QuickTools>(stage).pick(QStringLiteral("highlighter"));
+        Q::pump(300);
+        const InkLine& line = stage.notebook()->page(0)->inkText.lines[0];
+        drag(stage, onWord(stage, 0, 0), onWord(stage, 0, int(line.words.size()) - 1));
+        stage.app.run(QStringLiteral("ink.select"));
+        Q::pump(300);
+        check(stage.in("selection", "others") && stage.in("selection", "others")->isVisible(), "the menu of a selection");
+        shot(stage, "remake_selection");
+        stage.app.run(QStringLiteral("ink.tidy_selection"));
+        check(wait(isTidy) && stage.click("remakeDone"), "only the selection");
+        int tidied = 0;
+        for (const VectorStroke& stroke : stage.notebook()->page(0)->layer(0)->strokes()) {
+            tidied += stroke.isTidied() ? 1 : 0;
+        }
+        check(tidied > 0 && tidied < before.size() / 2, "the rest stays as it was");
+    }
+
+    static void remakeWhole()
+    {
+        // SN_TEST_NOTEBOOK: pictures of another one, which is copied before
+        if (const QString other = qEnvironmentVariable("SN_TEST_NOTEBOOK"); !other.isEmpty()) {
+            const QString path = s_folder + QStringLiteral("/Other.snb");
+            check(BundleSave::copyFolder(other, path), "copied");
+            Stage stage;
+            open(stage, path);
+            stage.app.run(QStringLiteral("ink.text_all"));
+            check(wait([&] { return part<Remake>(stage).progress() < 0; }, 120000), "all of it became text");
+            for (int i = 0; i < stage.notebook()->pageCount(); ++i) {
+                stage.view()->scrollToPage(i);
+                Q::pump(800);
+                shot(stage, qPrintable(QStringLiteral("other%1").arg(i + 1)));
+            }
+            return;
+        }
+        Stage stage;
+        open(stage, makeInk(QStringLiteral("Whole"), {QStringLiteral("en-usual"), QStringLiteral("zh-neat"), QStringLiteral("math-neat"), QStringLiteral("de-usual")}));
+        Remake& remade = part<Remake>(stage);
+        QList<QJsonArray> before;
+        for (int i = 0; i < 4; ++i) {
+            before.append(inkOf(stage, i));
+        }
+        const auto isOver = [&] { return remade.progress() < 0; };
+        const auto same = [&] {
+            for (int i = 0; i < 4; ++i) {
+                if (inkOf(stage, i) != before[i] || !textsOf(stage, i).isEmpty()) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        stage.app.run(QStringLiteral("ink.tidy_all"));
+        check(wait(isOver, 30000), "all pages");
+        bool all = true;
+        for (int i = 0; i < 4; ++i) {
+            all = all && inkOf(stage, i) != before[i];
+        }
+        check(all, "are tidied");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(wait([&] { return isOver() && same(); }), "one step to undo");
+        stage.app.run(QStringLiteral("ink.text_all"));
+        Q::pump(300);
+        shot(stage, "remake_work");
+        check(wait(isOver, 60000), "all pages become text");
+        for (int i = 0; i < 4; ++i) {
+            // (the third has nothing but formulas, which nobody has read thoroughly)
+            check(textsOf(stage, i).isEmpty() == (i == 2) && (i != 2 || inkOf(stage, i) == before[i]), qPrintable(QStringLiteral("page %1").arg(i + 1)));
+        }
+        for (int i = 0; i < 4; ++i) {
+            stage.view()->scrollToPage(i);
+            Q::pump(600);
+            shot(stage, qPrintable(QStringLiteral("remake_text%1").arg(i + 1)));
+        }
+        stage.app.run(QStringLiteral("ink.back_all"));
+        check(wait([&] { return isOver() && same(); }), "and ink again");
+    }
+
+    static void remakePhone()
+    {
+        Stage stage({400, 800});
+        open(stage, makeInk(QStringLiteral("Pocket"), {QStringLiteral("en-usual")}));
+        Remake& remade = part<Remake>(stage);
+        for (const char* style : {"material", "winui", "adwaita", "plasma"}) {
+            Settings::set(Option::style, QLatin1String(style));
+            Q::pump(200);
+            stage.app.run(QStringLiteral("ink.tidy_page"));
+            check(wait([&] { return !remade.waits() && isSeen(stage, "remakeBar"); }), style);
+            Q::pump(300);
+            const QQuickItem* const bar = Q::Stage::find(stage.app.root(), QLatin1String("remakeBar"));
+            check(QRectF(0, 0, 400, 800).contains(QRectF(bar->mapToScene({0, 0}), QSizeF(bar->width(), bar->height()))), "all of it can be seen");
+            QSet<QString> found;
+            AppWindowTests::lookOver(stage.app.root(), QRectF(QPointF(), stage.app.root()->size()), true, found);
+            for (const QString& one : std::as_const(found)) {
+                printf("  look: %s: %s\n", style, qPrintable(one));
+            }
+            shot(stage, qPrintable(QStringLiteral("remake_phone_") + QLatin1String(style)));
+            check(stage.click("remakeDone"), "Done");
+            Q::pump(200);
+            shot(stage, qPrintable(QStringLiteral("remake_pill_") + QLatin1String(style)));
+            check(stage.click("remakeBack"), "back");
+            Q::pump(100);
+            check(!remade.isRemade(Remake::Page), "as it was");
+        }
+        Settings::remove(Option::style);
+        stage.app.talk().open(QStringLiteral("remake"));
+        Q::pump(500);
+        shot(stage, "remake_phone_sheet");
     }
 
     static void pdfs()

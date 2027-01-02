@@ -64,6 +64,9 @@ struct Says {
     public:
         void rename(VectorStroke& copy)
         {
+            if (!copy.was.isEmpty()) {
+                copy.was = copy.was.withId(NewId::make());  // the ink below it is another one, too
+            }
             Says says = of(copy);
             if (says.isValid()) {
                 const QString line = another(says.line);
