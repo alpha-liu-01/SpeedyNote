@@ -8,10 +8,11 @@
 
 ## 1. What 2.0 is
 
-**Where we are (Dec 31, 2026):** 2.0.0-alpha1 is out: the new canvas (workstream R). Safe notebooks
+**Where we are (Jan 2, 2027):** 2.0.0-alpha1 is out: the new canvas (workstream R). Safe notebooks
 (alpha2), the foundations (alpha3) and the new UI (beta1) are done and **not published**: the
 community group tests builds of beta1 for Windows and Android. **The next public release is 2.0.0**
-(decided Dec 31, 2026). What is left for it is in §3: what the group asked for, sync, and templates.
+(decided Dec 31, 2026). Handwriting recognition is done as well. What is left was confirmed on Jan 2, 2027 and is in §3: a few
+small things, more room on a page, notes from Xournal++, and sync. Right after the release comes distribution.
 
 2.0 is a **re-platforming of the canvas and the UI shell on top of the existing data
 model**, not a rewrite. `Document`, `Page`, `VectorLayer`, the objects, MuPDF, the
@@ -62,7 +63,7 @@ to 6.12.1 (`docs/ANDROID_BUG_TRACKING.md`).
    design decisions, so it can start now.
 2. **Then the UI (alpha3 and beta1).** Features that live in the UI wait for it.
    Building a shape toolbar today means building it twice.
-3. **Then what testers ask for, and sync and templates in the UI (2.0.0).** The engine of
+3. **Then what testers ask for, and sync in the UI (2.0.0).** The engine of
    sync was built earlier and is tested through the CLI.
 4. **Fixes to existing features go where their code is being changed anyway.** Bugs that
    lose content don't wait.
@@ -71,15 +72,15 @@ to 6.12.1 (`docs/ANDROID_BUG_TRACKING.md`).
 
 ```
               alpha1 ✔        alpha2 ✔          alpha3 ✔           beta1 ✔          2.0.0          2.1+
-              GPU canvas  →   Safe notebooks →  UI foundations  →  New UI       →   Sync, OCR,  →  Later
-                                                                                    templates
+              GPU canvas  →   Safe notebooks →  UI foundations  →  New UI       →   OCR ✔, sync →  Distribution,
+                                                                                                   templates, later
  Render       R0–R6
  Notebook                     S0, S1, N1, N2    S2                                  S3a
- Features                     F1, F9 spec       F3, F7             F2, F4, F6, F8,  F5a            F5b, F9 more, F10
+ Features                     F1, F9 spec       F3, F7             F2, F4, F6, F8,  F13, F9a       F5, F9 more, F10
                                                                    F11
  Existing                     E1, E2            E4                 E3, E5, E6, E7
  UI                           U0, U0b ───────►  U1, U2             U7, U3, U4, U5
- Platform                                       PlatformServices,  U6 (A1, A3, A5,  A9, I3, W4     A11, App Store?
+ Platform                                       PlatformServices,  U6 (A1, A3, A5,  A9a, W4a       A9b, I3, W4b, stores
                                                 P1 touch, A2, A4   A8, A10, W1–W3,
                                                                    I1, I2)
  Sync                                           S3b (CLI only)                      S3b (GUI)
@@ -177,8 +178,7 @@ draft of format v4, so 2.0.0 must open those.
 
 ### 2.0.0: The release
 
-**The order:** first what testers run into every day, then sync, then templates, because templates are the first to go if time runs
-short (§6). Each phase ends with something the group can try.
+**The order:** first what testers run into every day, then what changes the format, then sync, which builds on it. Each phase ends with something the group can try.
 
 1. **What the group asked for, the small ones.**
    - **#406** by KevinElvis119: drag tabs on phones, lock the zoom, keep pages centred, hide the tab bar, the whole screen on Android.
@@ -192,30 +192,61 @@ short (§6). Each phase ends with something the group can try.
    Decided on 2026-12-31: handwritten math is part of it, and recognized text no longer lies in boxes on the page; the ink itself can be selected, copied,
    corrected, tidied up and turned into text. O3 (lists of words) and O4 (a large model that can be fetched) came into 2.0.0 as well.
    With it came **fonts and styles of one's own**: a button under Settings, Appearance, takes font files, styles and ZIP files with them, also on Android and iPad.
-3. **Sync in the app**: **S3a** and the GUI of **S3b**, WebDAV with automatic sync, labelled *Experimental*. It is a setting of a
-   notes folder (F11). With it folder access on Android and iPad (**A9**, **I3**).
-4. **F5a**: page templates as files. **W4**: shell integration on Windows.
-5. **Release.** Format v4 becomes final. Review, all suites also on Windows, the Mac and Android. Translations of what is new, docs,
+3. **Small things.**
+   - **Opening `.snbx` from a file manager** (**A9a**, **W4a**): Windows and Linux only know PDFs so far, and Android still looks for `.snb`. The
+     iPad has it.
+   - The **orientation of the screen** as a setting, tried on a tablet with Android 16. If it misbehaves there, it stays out.
+   - **Text boxes in Chinese in exported PDFs** can't be searched or copied on some systems.
+   - Check with the new code: PDFs that were rotated in another program (#384), a resize cursor that stays (#376).
+4. **Wishes of the community.**
+   - **F13, more room on a page** ([08 §2](08_FEATURES.md#2-new-features)): empty space beside a PDF page for notes, to the right or the left. Before
+     the release, because it needs a field in format v4, and v4 becomes final with 2.0.0.
+   - **F9a, notes from Xournal++** ([08 §2](08_FEATURES.md#2-new-features)): open a `.xopp` in the app, or many at once with `speedynote import`.
+5. **Sync in the app**: **S3a** (conflict files of Syncthing, Dropbox and others, merged by the app itself) and the GUI of **S3b**: WebDAV
+   with automatic sync, labelled *Experimental*. It is a setting of a notes folder (F11).
+6. **Release.** Format v4 becomes final. Review, all suites on all devices, pen lag measured again. Translations of what is new, docs,
    screenshots, README, and one set of notes for everything since 1.6.3. A **release candidate for the group**, then 2.0.0 on GitHub,
    Flathub and HarmonyOS.
 
+**Not in 2.0.0** (confirmed on Jan 2, 2027): page templates, a notes folder anywhere on Android (#394) or in place on the iPad, the jump list on
+Windows. Won't be done: a pressure curve, actions for the pen's buttons, a 1.6.4, `.deb` packages, ink that imitates somebody's handwriting,
+a reading model of our own.
+
+### Right after 2.0.0: distribution
+
+Decided on Jan 2, 2027: this comes before new features. Each step has a small plan of its own.
+
+| ID | What | What is known |
+|---|---|---|
+| G1 | **speedynote.org**, made anew | The first thing people see, and every store links to it |
+| G2 | **Flathub**: pass all quality checks | They are optional, but decide whether Flathub shows an app on its front page ([guidelines](https://docs.flathub.org/docs/for-app-authors/metainfo-guidelines/quality-guidelines)). They look at icon, summary, screenshots and colours. |
+| G3 | **Android: verified developer** | Google wants the developer of *every* app to be registered, also outside the Play Store. It began in four countries in September 2026, and the rest of the world is planned for 2027. Without it, the APKs from GitHub become hard to install. |
+| G4 | **F-Droid**, IzzyOnDroid | F-Droid builds from source ([policy](https://f-droid.org/en/docs/Inclusion_Policy/)), so Qt, MuPDF and the models have to fit its rules. IzzyOnDroid takes finished APKs; to check: how large they may be. |
+| G5 | **APT server for iPadOS, and iPhones** | The layout for phones is there. The app is still marked as iPad only, and was never tried on an iPhone. |
+| G6 | **Play Store** | New personal accounts need 12 testers for 14 days before an app may be published ([Google](https://support.google.com/googleplay/android-developer/answer/14151465)). GPL and AGPL are no obstacle there, as far as we know. |
+| G7 | **AppGallery (HarmonyOS)** | To find out: what a single developer needs, and whether China asks for more than other countries |
+| G8 | **App Store** | It depends on licences (D16): Artifex for MuPDF, and every contributor for GPL v3 |
+
+**Waiting times, not work, decide the order:** the answer from Artifex (G8), the registration with Google (G3) and the 14 days (G6) can begin
+before anything is built.
+
 ### 2.1 and later
 
-- **F5b**: template fields with OCR, and the template editor.
-- **F9**: more converters. **F10**: scripts.
+- **F5a**: page templates as files, and then **F5b**: template fields with OCR, and the template editor.
+- **A9b**, **I3**: a notes folder anywhere on Android (#394) and in place on the iPad. Notebooks are folders of many small files, and Android
+  gives access to other folders only through a slower interface: measure first. Until then, sync with WebDAV. **W4b**: the jump list on Windows.
+- **F9**: converters from more apps. **F10**: scripts.
 - Opacity and lock of layers: both are in the file and are drawn, but had no switch in the old UI either.
 - **F12**: things beside the page. More than two panes (F4).
 - Preview of the back gesture on Android 13 and newer. Qt has nothing for it yet.
-- OCR: lists of words for more languages, the NPU of smaller Snapdragons.
-- **A11**, a possible App Store release (D16), HarmonyOS on official Qt.
+- OCR: lists of words for more languages, the NPU of smaller Snapdragons, tidying up while writing.
+- HarmonyOS on official Qt, sync in the background, pen prediction (**A7**).
 
 ### OCR
 **Built in January 2027**, all of it, O3 and O4 too. The engines of Windows, Apple and Google are gone: on the same pages ours makes fewer mistakes ([05 §5](05_OCR.md#5-how-well-it-reads)).
 
-**Changed on December 31, 2026:** O1 and O6 belong to 2.0.0 now, because that is what the community misses most. O3 (decoding with a
-language model) and O4 (other models) come after 2.0, unless O1 shows that one of them is what counts. O5 was among them until the same
-day: the engine that reads best runs only on Windows, and what works on one system only can't be the answer. Issue #380 (OCR does nothing in the Flatpak): the Flatpak reads and finds the text,
-but nobody was told. The new UI says what was found and shows it.
+Issue #380 (OCR does nothing in the Flatpak): the Flatpak read and found the text, but nobody was told. The new UI says what was found and
+shows it.
 
 ## 4. The 1.x branch and early fixes
 
@@ -251,14 +282,14 @@ from the 1.6.3 release.
    few seconds and never the notebook.
 8. No separate top-level windows on Android and iPadOS.
 9. What is on the page is in the exported PDF.
-10. Sync: a week-long two-device soak test with zero data loss before the
-   *Experimental* label can be dropped (that could happen in 2.1).
+10. Sync: no data lost in the tests with several devices and real servers. The week of real use on two devices isn't required for
+   2.0.0 (decided Jan 2, 2027). The label *Experimental* stays in 2.0.0.
 
 ## 6. Cut lines, if time runs short
 
 In order of what to cut first:
-1. **F5a** (templates as files) moves to 2.1. The room for it in format v4 stays.
-2. **W4** (shell integration), then the rest of **O2**.
+1. **F9a** (notes from Xournal++) can come in a 2.0.1, it changes nothing in the format.
+2. **F13** (more room on a page): its field stays in format v4 and is drawn, the button comes later.
 3. **S3b's GUI moves to 2.1.** 2.0 still ships format v4, version history, folder-sync
    merging and `speedynote sync`.
 4. **Tier-3 platform polish** (iPadOS, macOS, Linux, HarmonyOS items in 07) moves to 2.x.
@@ -268,7 +299,7 @@ Never cut: S0, S1, N2 and F1 (no lost notes), E1, the single window, the CPU fal
 format migration tests, or the version history that has to ship with any sync.
 
 **New ideas go on the 2.1 list by default.** Adding one to 2.0 means taking one out. *Dec 31, 2026:* O1 and O6 came in, so
-F5a is now the first to go.
+F5a was the first to go. *Jan 2, 2027:* F5a, A9b, I3 and W4b went out, F13 and F9a came in.
 
 ## 7. Top risks
 
@@ -299,7 +330,7 @@ F5a is now the first to go.
 | D7 | Sync scope for 2.0 | Format v4, version history, folder-sync merging, and WebDAV marked *Experimental*. No provider-specific OAuth APIs. |
 | D8 | OCR model licensing | Ship only weights with redistributable licenses. No research-only datasets (e.g. IAM-OnDB) in shipped models. |
 | D9 | Primary reference platform for performance gates and mockups | **An Android tablet**, then a Windows 2-in-1 |
-| D10 | Android distribution beyond GitHub APKs | Consider F-Droid or IzzyOnDroid first (open source, no Play fees or policy churn), Play Store optionally later |
+| D10 | Distribution beyond GitHub and Flathub | **Decided (Jan 2, 2027): right after 2.0.0, before new features.** The list is in §3 |
 | D11 | A separate Android UI (QML, Kotlin/Compose or Flutter)? | **No: one UI for all platforms**, whichever toolkit D4 picks. Never Kotlin or Flutter. See [07 §10](07_PLATFORMS.md#10-should-the-android-ui-diverge-qml-kotlin-or-flutter). |
 | D12 | What comes after alpha1 | **Decided: the notebook (alpha2), then the UI, then sync** (§3) |
 | D13 | One window for everything | **Yes, on every platform** ([04 §6](04_UI_AND_PLATFORM.md#6-one-window)). System file pickers and share sheets stay native. |

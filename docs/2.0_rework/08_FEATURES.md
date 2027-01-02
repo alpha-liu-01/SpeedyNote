@@ -16,16 +16,18 @@
 | F2 | One notebook in two views (#198) | N2, U7 | beta1 | M |
 | F3 | Page layouts: horizontal, single page, fit width or page | — | alpha3 | M |
 | F4 | Free arrangement of panes in the window | U7 | beta1: two; more in 2.1 | M–L |
-| F5a | Page templates as files | S1 | 2.0.0 | M |
+| F5a | Page templates as files | S1 | 2.1 | M |
 | F5b | Template fields with OCR, template editor | F5a, O2 | 2.1 | L |
 | F6 | Shape tool | U1, S1 | beta1 | M |
 | F7 | Laser pointer | U1 | alpha3 | S |
 | F8 | New text tool, with formulas | S1, U4 | beta1 | L |
 | F8b | Formulas as in LaTeX: `$$…$$` on its own line. **Built** | F8 | 2.0.0 | S |
-| F9 | Converters from other apps | S1 | Xournal++ any time after alpha2, others 2.1+ | S–M each |
+| F9a | Notes from Xournal++ | S1 | 2.0.0 | S–M |
+| F9 | Converters from other apps | S1 | 2.1+ | S–M each |
 | F10 | Extensions | F5a, F9, N2 | 2.1+ | see §4 |
 | F11 | One notes folder, real folders, "Move to" and "Save a copy" | F1, U7 | beta1 | M |
 | F12 | Things beside the page | F8 | 2.1 | L |
+| F13 | More room on a page | S1 | 2.0.0 | M |
 | E1 | Complete PDF export | — | alpha2 | M |
 | E2 | Stroke outlines | — | alpha2 | M |
 | E3 | Dark mode rules | U2 | beta1 | S–M |
@@ -114,13 +116,19 @@ select a word and make it bold (#354), and Markdown can't express colours and si
   while scrolling or zooming the page moves and the text being edited stays where it was until
   the movement ends. The new editor moves, turns and scales with the page in every frame.
 
-**F9 Converters.** Separate programs in their own repository, so that they can be written in
+**F9a Notes from Xournal++.** *Decided Jan 2, 2027, for 2.0.0.* Many in the community come from there, so this one is part of the app
+and not a separate program: "Open" takes a `.xopp` like a PDF, on phones and tablets too, and `speedynote import` takes a whole folder.
+- A `.xopp` is compressed XML. Pages, layers, strokes with their pressure, highlighter, text, pictures, paper and the PDF behind it
+  become what they are in SpeedyNote. Formulas become formulas that can be edited, if the file has their source.
+- **The PDF isn't in the file**, only where it was. If it isn't found, the app asks for it, and the notes come in anyway.
+- What can't be taken over (recordings, for example) is named, not left out silently. The `.xopp` is never changed.
+
+**F9 Converters** from other apps. Separate programs in their own repository, so that they can be written in
 any language and break without breaking the app.
 - They don't write `.snb`. They write a small, documented **exchange format** (pages,
   strokes, images, text), and `speedynote import` turns it into a notebook. The internal
   format can then change without breaking them. The specification is part of alpha2. (That of the
   [internal format](../FORMAT_V4.md) is done.)
-- **Xournal++ first:** its files are compressed XML, and several users come from there.
 - **OneNote is harder.** Microsoft's web API can return a page's ink as InkML, but that
   needs a Microsoft account and an app registration. Try it with real notebooks before
   promising anything.
@@ -131,7 +139,7 @@ never sees it.
 - **One notes folder.** `Documents/SpeedyNote` on computers, the app's own storage on mobile. A new notebook is there from
   the first change on, under a name such as "Untitled 2". An empty one leaves nothing behind, as today.
 - **On computers, more folders can be added**, for example one that Syncthing shares, or one on an external drive.
-  On mobile, other folders come with A9 and I3 (2.0.0, [07](07_PLATFORMS.md)).
+  On mobile, other folders come with A9b and I3 (2.1, [07](07_PLATFORMS.md)).
 - **The folders in the launcher are the folders on disk.** Today they are only labels for starred notebooks, and
   another device doesn't get them. The star stays, as a mark.
 - **Sync is a setting of a folder**, not a second kind of folder ([06 §4](06_SYNC.md#for-the-app-200)). Nobody has to
@@ -157,6 +165,17 @@ never sees it.
 **F12 Beside the page.** Annotations use this space from beta1 on: a pinned card stays next to the page, at the height of its
 highlight. Later, pictures, text, ink and pieces of other pages can lie there too, like on a desk around the paper. *Open:* what
 happens to them with two pages side by side, on a phone and in the exported PDF.
+
+**F13 More room on a page.** *Decided Jan 2, 2027, for 2.0.0.* Textbooks leave little room for notes. A page can get empty space beside
+the PDF: to the right, or to the left for those who write with the left hand. For one page or for all of the notebook.
+- **The PDF keeps its size and place, and so does everything written on it.** Only the paper around it grows. Ink isn't moved, so undo is
+  simple, and sync doesn't see every stroke as changed.
+- **It needs a field in format v4.** Today a PDF is stretched to the width of its page, so a wider page alone would only make the PDF
+  larger. The field has to be in v4 before it becomes final, or an older 2.x would show such pages wrongly.
+- Everything that knows where a PDF lies has to know it: both canvases, search, links, selecting text, thumbnails, reading of handwriting and the
+  export. The exported page is as large as the page in the app.
+- Making it smaller again never deletes ink: the page doesn't get narrower than what is written on it.
+- How it looks and where the button is: mockups first.
 
 ## 3. Improvements to existing features
 

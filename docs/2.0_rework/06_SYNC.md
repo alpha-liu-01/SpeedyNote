@@ -297,13 +297,13 @@ this computer), never to another server than the one in the address, and it isn'
   its own setting. Notebooks outside of them aren't synced.
 - **A warning if another program already syncs the folder.** OneDrive and iCloud often do that with *Documents*, where
   the notes folder is by default. Two programs would then sync the same files.
-- *Still open:* a notebook deleted in the launcher goes to the recycle bin or "Deleted" (F11), but how the other devices learn of it
-  isn't decided. Changes they haven't sent yet must not get lost. Renaming and moving already reach them; a deleted notebook is only
-  named there and stays (see above).
+- **A notebook deleted on one device** goes to the recycle bin or "Deleted" on the others too (decided Jan 2, 2027). If one of them has changes
+  that weren't synced yet, the notebook stays, and the app says so. So a deletion has to be noted on the server: a notebook that is only missing
+  is still never a reason to delete one.
 - Launcher: a per-notebook sync badge (synced, pending, conflict, error) and a
   "Sync now" action.
-- A conflict centre listing conflicted pages, with "keep both", "keep mine" and
-  "keep theirs", and a link to version history.
+- **A list of what was merged**, with a link to the version history, which has both versions. No "keep mine" or "keep theirs" in 2.0.0
+  (decided Jan 2, 2027).
 
 ## 5. Sub-phases
 
@@ -313,4 +313,4 @@ this computer), never to another server than the one in the address, and it isn'
 | S1 | Format v4 (§2), including local version history | M–L | v3 to v4 migration tests. Fuzzed partial-write tests. 1.6.3 and alpha1 cannot open or change a v4 bundle. |
 | S2 ✅ | Merge engine (§3), built for alpha3, with a property-based test suite: random concurrent edit sequences, all three merge orders converge | L | Convergence tests pass, and no data is lost |
 | S3a ✅ | Folder-sync conflict handling (`speedynote sync`, alpha3). In the app by itself: 2.0.0. | M | Syncthing and Dropbox conflict files merged automatically |
-| S3b | WebDAV transport and CLI `sync` (built for alpha3), then GUI (2.0.0) | L | Two-device soak test on Nextcloud for a week of real use |
+| S3b | WebDAV transport and CLI `sync` (built for alpha3), then GUI (2.0.0) | L | No data lost in the tests with several devices and real servers. A week of real use isn't required for 2.0.0 (decided Jan 2, 2027) |
